@@ -2688,6 +2688,8 @@ pass	compiler/tests/events/loop_fake.hua	15 examples: 15 passed
 probe	compiler/tests/events/live.hua
 probe	compiler/tests/events/faults.hua
 probe	compiler/tests/events/live_ui.hua
+pass	compiler/tests/read_bytes/fake.hua	7 examples: 7 passed
+probe	compiler/tests/read_bytes/live.hua
 pass	compiler/tests/plugin_threads/entry.hua	2 examples: 2 passed
 probe	compiler/tests/plugin_threads/live.hua
 support	compiler/tests/plugin_threads/plugins/evdemo/evdemo.hua

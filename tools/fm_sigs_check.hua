@@ -286,7 +286,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "event:u"
         return "ui.fake([])"
     end
-    if key == "event:ms" or key == "event:id"
+    if key in ["event:ms", "event:id", "http:max", "proc:max", "proc:ms"]
         return "1"
     end
     if key == "hash:kind"

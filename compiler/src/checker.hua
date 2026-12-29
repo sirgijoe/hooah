@@ -2561,6 +2561,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "http.request" => return "T,T,TY,M"
         "http.stream" => return "T,T,T,M"
         "http.read" => return "I"
+        "http.read_bytes" => return "I,I,I"
         "http.state" => return "I"
         "http.status" => return "I"
         "http.header" => return "I,T"
@@ -2571,6 +2572,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "proc.run_args" => return "T,TL,I"
         "proc.start" => return "T,TL,T"
         "proc.poll" => return "I"
+        "proc.read_bytes" => return "I,I,I"
         "proc.state" => return "I"
         "proc.kill" => return "I"
         "proc.close" => return "I"
@@ -6905,6 +6907,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "http.Client" and mname in ["read", "state"]
                         ty = "Text"
+                    else if bt in ["http.Client", "proc.Runner"] and mname == "read_bytes"
+                        ty = "Bytes?"
                     else if bt == "http.Client" and mname == "close"
                         ty = "Nothing"
                     else if bt == "proc.Runner" and mname == "run" and args.len != 1
@@ -12512,6 +12516,7 @@ rule builtin_signatures() [Text]
         "`resp.header(name)` -> `Text?`",
         "`client.stream(method, url, body, headers)` -> `Int`",
         "`client.read(id)` -> `Text`",
+        "`client.read_bytes(id, max, ms)` -> `Bytes?`",
         "`client.state(id)` -> `Text`",
         "`client.close(id)` -> `Nothing`",
         "`client.status(id)` -> `Int?`",
@@ -12532,6 +12537,7 @@ rule builtin_signatures() [Text]
         "`runner.read_line(id)` -> `Text?`",
         "`runner.wait(id)` -> `Int?`",
         "`runner.poll(id)` -> `Text`",
+        "`runner.read_bytes(id, max, ms)` -> `Bytes?`",
         "`runner.state(id)` -> `Text`",
         "`runner.kill(id)` -> `Nothing`",
         "`runner.close(id)` -> `Nothing`",

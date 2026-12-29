@@ -12654,6 +12654,7 @@ typedef struct {
     char err[120];
     int64_t owner;             /* the proc.fake that started it; 0 = a real program */
     bool rw, in_closed;        /* start_rw: the program's input is a pipe; in_closed once close_input ran (or the program ended) */
+    bool raw;                  /* read_bytes was used: the event loop tells of any output, not only of whole lines */
     bool adopted;              /* runner.adopt: a program that is not our child. No pipes, no exit code, and closing it does not end it */
     int64_t born; char* token; /* adopted: when it started (with its id: which one it is); a fake's token */
 #ifdef _WIN32
@@ -13491,6 +13492,45 @@ HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
         return rest;
     }
     return ps_take(s);
+}
+
+static int64_t rb_max(HuaVal max);
+static int64_t rb_end(HuaVal ms);
+static int rb_left(int64_t end, int most);
+HuaVal hua_proc_read_bytes(HuaVal cap, HuaVal id, HuaVal max, HuaVal ms) {
+    (void)cap;
+    size_t want = (size_t)rb_max(max);
+    int64_t end = rb_end(ms);
+    PsSlot* s = ps_get(id);
+    if (!s || s->adopted) return hua_absent();
+    s->raw = true;
+    if (s->fake) {
+        size_t have = s->fakelen - s->fakepos;
+        if (have == 0 && s->state == 0 && s->rw && !s->in_closed) return hua_hold(hua_bytes_n("", 0));   /* nothing more comes by itself */
+        if (have == 0) { if (s->state == 0) { s->state = 1; s->code = s->fakecode; } return hua_absent(); }
+        if (have > want) have = want;
+        s->fakepos += have;
+        return hua_hold(hua_bytes_n(s->fakeout + s->fakepos - have, have));
+    }
+    for (;;) {
+        ps_pump(s);
+        if (s->len > 0) {
+            size_t n = s->len < want ? s->len : want;
+            HuaVal out = hua_bytes_n(s->buf, n);
+            ps_used_up(s, n);
+            return hua_hold(out);
+        }
+        if (s->state != 0) return hua_absent();
+        int left = rb_left(end, 100);
+        if (left == 0) return hua_hold(hua_bytes_n("", 0));
+#ifdef _WIN32
+        Sleep(left < 2 ? 1 : 2);
+#else
+        struct pollfd pf = { s->fd, POLLIN, 0 };
+        if (s->fd < 0) { usleep(2000); continue; }   /* it closed its output and still runs */
+        if (poll(&pf, 1, left) > 0 && !(pf.revents & POLLIN)) usleep(2000);
+#endif
+    }
 }
 
 /* Wait a moment (at most about 100 ms) for the program to write or end, so a blocking read does not spin.
@@ -15169,7 +15209,7 @@ HuaVal hua_event_timer(HuaVal cap, HuaVal ms) {
 static bool ev_proc_output(PsSlot* p) {
     if (p->fake) return !p->adopted && p->fakepos < p->fakelen;
     if (p->adopted || p->len == 0) return false;
-    return p->state != 0 || p->len >= PS_BUF_CAP || memchr(p->buf, '\n', p->len) != NULL;
+    return p->raw || p->state != 0 || p->len >= PS_BUF_CAP || memchr(p->buf, '\n', p->len) != NULL;
 }
 static bool ev_proc_ended(PsSlot* p) {
     if (p->state != 0) return true;
@@ -21026,6 +21066,8 @@ typedef struct {
     int stay;                  /* no_redirects */
     char* buf;                 /* data that has arrived and not been read yet */
     size_t len, cap;
+    size_t off;                /* how much at the front of buf was read already (read_bytes) */
+    int wants;                 /* not Windows: what the last pump waits for (HCW_*) */
     char err[1024];
     char* head; size_t headn;  /* the header lines of the final reply (malloc), NULL until they are here; `status` is set with them */
     char* method; char* url; char* body; char* hdrs;
@@ -21074,7 +21116,7 @@ static void rt_stream_free(RtStream* s) {
 #endif
     free(s->buf); free(s->method); free(s->url); free(s->body); free(s->hdrs); free(s->head);
     s->buf = s->head = NULL; s->method = s->url = s->body = s->hdrs = NULL;
-    s->len = s->cap = 0;
+    s->len = s->cap = s->off = 0;
     s->used = 0;
 }
 
@@ -21121,12 +21163,12 @@ static DWORD WINAPI rt_stream_worker(LPVOID arg) {
 /* Elsewhere the client of http_native_request is pumped a little each time the loop asks: it never waits (the sockets are
    non-blocking), so the program's own loop keeps running. */
 static void hc_sink_put(void* sp, const char* d, size_t n) { rt_stream_put((RtStream*)sp, d, n); }
-static void hc_sink_reset(void* sp) { RtStream* r = (RtStream*)sp; r->len = 0; if (r->buf) r->buf[0] = '\0'; }
+static void hc_sink_reset(void* sp) { RtStream* r = (RtStream*)sp; r->len = r->off = 0; if (r->buf) r->buf[0] = '\0'; }
 
 static void rt_stream_pump(RtStream* s) {
     if (s->state != 0 || !s->hc) return;
     HttpC* c = (HttpC*)s->hc;
-    int w = hc_pump(c);
+    int w = s->wants = hc_pump(c);
     if (c->head) { s->head = c->head; s->headn = c->headn; s->status = c->status; c->head = NULL; }
     if (w >= 0) return;
     if (c->failed) { snprintf(s->err, sizeof(s->err), "%s", c->ewhy); s->state = 2; }
@@ -21212,19 +21254,78 @@ static RtStream* rt_stream_get(HuaVal id) {
     return s->used && !s->orphan ? s : NULL;   /* a closed one may still wait for its thread */
 }
 
+/* What is before `off` was given out by read_bytes. Moved only when it is at least half, so many small reads stay cheap. */
+static void rt_stream_used(RtStream* s, size_t n) {
+    s->off += n;
+    if (s->off < s->len && s->off * 2 < s->len) return;
+    memmove(s->buf, s->buf + s->off, s->len - s->off);
+    s->len -= s->off;
+    s->off = 0;
+    s->buf[s->len] = '\0';
+}
+
+/* client.read_bytes(id, max, ms) and runner.read_bytes(id, max, ms): up to max bytes as soon as there is one; empty when none came within
+   ms (-1: no limit, 0: do not wait); Absent when it is over and everything was read. */
+static int64_t rb_max(HuaVal max) {
+    if (max.as.i < 1) hua_fault("R814", "read_bytes: max must be at least 1");
+    return max.as.i > (int64_t)8 * 1024 * 1024 ? (int64_t)8 * 1024 * 1024 : max.as.i;
+}
+/* ms until `end`, at most `most`; end < 0: no limit */
+static int rb_left(int64_t end, int most) {
+    int64_t left = end < 0 ? most : end - rt_mono_ms();
+    return left < 0 ? 0 : left > most ? most : (int)left;
+}
+static int64_t rb_end(HuaVal ms) { return ms.as.i < 0 ? -1 : rt_mono_ms() + (ms.as.i > 1000000000000LL ? 1000000000000LL : ms.as.i); }
+
+HuaVal hua_http_read_bytes(HuaVal cap, HuaVal id, HuaVal max, HuaVal ms) {
+    (void)cap;
+    size_t want = (size_t)rb_max(max);
+    int64_t end = rb_end(ms);
+    for (;;) {
+        RtStream* s = rt_stream_get(id);
+        if (!s) return hua_absent();
+#ifdef _WIN32
+        EnterCriticalSection(RT_CS(s));
+#else
+        rt_stream_pump(s);
+#endif
+        size_t have = s->len - s->off;
+        int state = s->state;
+        HuaVal out = hua_nothing();
+        if (have > want) have = want;
+        if (have > 0) { out = hua_bytes_n(s->buf + s->off, have); rt_stream_used(s, have); }
+#ifdef _WIN32
+        LeaveCriticalSection(RT_CS(s));
+#endif
+        if (have > 0) return hua_hold(out);
+        if (state != 0) return hua_absent();
+        int left = rb_left(end, 1000);
+        if (left == 0) return hua_hold(hua_bytes_n("", 0));
+#ifdef _WIN32
+        Sleep(left < 2 ? 1 : 2);
+#else
+        HttpC* c = (HttpC*)s->hc;
+        struct pollfd pf = { c->fd, s->wants == HCW_OUT ? POLLOUT : POLLIN, 0 };
+        int due = hc_wait_ms(c);
+        poll(&pf, 1, due < left ? due : left);
+#endif
+    }
+}
+
 HuaVal hua_http_read(HuaVal cap, HuaVal id) {
     (void)cap;
     RtStream* s = rt_stream_get(id);
     if (!s) return hua_text("");
 #ifdef _WIN32
     EnterCriticalSection(RT_CS(s));
-    HuaVal out = hua_text(s->buf ? s->buf : "");
-    s->len = 0;
+    HuaVal out = hua_text(s->buf ? s->buf + s->off : "");
+    s->len = s->off = 0;
     if (s->buf) s->buf[0] = '\0';
     LeaveCriticalSection(RT_CS(s));
     return out;
 #else
     rt_stream_pump(s);
+    if (s->off) { memmove(s->buf, s->buf + s->off, s->len - s->off); s->len -= s->off; s->off = 0; s->buf[s->len] = '\0'; }   /* what read_bytes took */
     size_t hold = 0;
     size_t give = s->len > hold ? s->len - hold : 0;
     char* tmp = (char*)malloc(give + 1);

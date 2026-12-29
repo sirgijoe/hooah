@@ -4285,6 +4285,13 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "read_at" and args.len == 3
                         return f"hua_cap_read_at({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
                     end
+                    if mname == "read_bytes" and args.len == 3 and ctx.prog.exprs[base_id].ty in ["http.Client", "proc.Runner"]
+                        who = "http"
+                        if ctx.prog.exprs[base_id].ty == "proc.Runner"
+                            who = "proc"
+                        end
+                        return f"hua_{who}_read_bytes({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                    end
                     if mname == "read_bytes" and args.len == 1
                         return f"hua_cap_read_bytes({be}, {_emit_expr(ctx, args[0])})"
                     end
