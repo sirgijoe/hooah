@@ -31,6 +31,10 @@ step "programs that outlive ours" sh compiler/tests/detached/run.sh
 step "records changed in place"  sh compiler/tests/inplace/run.sh
 step "checked run mode"         sh compiler/tests/verify/run.sh
 step "many examples compile fast" sh compiler/tests/big_tests/run.sh
+step "one event loop"            sh compiler/tests/events/run.sh
+step "raw bytes of streams"      sh compiler/tests/read_bytes/run.sh
+step "a plugin and the window"   sh compiler/tests/plugin_window/run.sh
+step "plugins with threads"      sh compiler/tests/plugin_threads/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
 step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh
 step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh

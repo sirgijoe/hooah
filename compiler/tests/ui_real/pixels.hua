@@ -1,0 +1,185 @@
+// Every pixel of a real window must be the one the fake window gives: all paint calls, clips, edges. Driven by run.sh and run.ps1 with pixels.c.
+//   dump    prints the picture of the fake window, one row of rrggbb values per line
+//   show    shows it in a real window until that is closed
+//   second  the same in a second window, which gets the title that pixels.c looks for
+//   image   how long one 96 x 96 half-transparent u.draw_image takes (microseconds, the middle one of 50 times 100)
+//   bench   how long a full redraw takes in a 1200 x 800 window (microseconds, the middle one of 200)
+use ui
+
+W = 320
+H = 200
+
+rule _image(n Int) Bytes
+    px = [Int]()
+    each y from 0..n
+        each x from 0..n
+            px.add(x * 255 div n)
+            px.add(y * 255 div n)
+            px.add(128)
+            px.add((x + y) * 255 div (2 * n - 2))
+        end
+    end
+    Bytes(px).or(Bytes("x"))
+end
+
+// 64 x 4 pixels with every alpha from 0 to 255 once
+rule _alphas() Bytes
+    px = [Int]()
+    each i from 0..256
+        px.add(255 - i)
+        px.add(i * 7 % 256)
+        px.add(200)
+        px.add(i)
+    end
+    Bytes(px).or(Bytes("x"))
+end
+
+rule _half(n Int) Bytes
+    b = Buffer(n * n * 4)
+    each i from 0..n * n
+        b[i * 4] = i % 256
+        b[i * 4 + 3] = 128
+    end
+    b.to_bytes
+end
+
+rule _scene(u ui.Ui)
+    u.clear(1056816)
+    u.rect(-5, -5, 30, 20, 16711680)
+    u.rect(300, 190, 50, 50, 255)
+    u.rect(40, 10, 0, 10, 16777215)
+    u.box(30, 20, 60, 40, 12, 65280)
+    u.box(-10, 60, 40, 30, 8, 16776960)
+    u.line(100, 10, 180, 50, 3, 16711935)
+    u.line(100, 50, 180, 10, 1, 65535)
+    u.line(310, 0, 340, 60, 5, 16777215)
+    u.draw_text(20, 100, 20, 16777215, 1056816, false, "Hello Hooah éß")
+    u.draw_text(290, 120, 16, 16776960, 255, true, "over the edge")
+    u.draw_text(-8, 140, 14, 65535, 1056816, true, "left edge")
+    u.glyph(200, 20, 2, 16777215, "FF818181818181FF000000000000FF00")
+    u.draw_image(200, 80, 24, 24, _image(24))
+    u.draw_image(308, 80, 24, 24, _image(24))
+    u.draw_image(-10, 170, 24, 24, _image(24))
+    u.clip(100, 130, 80, 40)
+    u.rect(90, 120, 40, 30, 8388608)
+    u.draw_text(110, 140, 20, 16777215, 8388608, false, "clipped text here")
+    u.clip(120, 150, 200, 200)
+    u.box(110, 145, 100, 40, 10, 32768)
+    u.line(100, 130, 200, 175, 4, 16744448)
+    u.draw_image(170, 155, 24, 24, _image(24))
+    u.unclip()
+    u.rect(100, 165, 90, 10, 8421504)
+    u.unclip()
+    u.rect(220, 150, 20, 20, 12632256)
+    u.rect(230, 60, 40, 8, 16777215)
+    u.draw_image(230, 60, 64, 4, _alphas())
+    u.draw_image(230, 64, 64, 4, _alphas())
+    u.present()
+end
+
+rule _hex(v Int) Text
+    digits = "0123456789abcdef".chars
+    out = ""
+    n = v
+    each i from 0..6
+        out = digits[n % 16] + out
+        n = n div 16
+    end
+    out
+end
+
+rule _frame(u ui.Ui, n Int)
+    u.clear(1056816)
+    each i from 0..300
+        u.rect((i * 37 + n) % 1200, (i * 53) % 800, 90, 24, i * 4099)
+    end
+    each i from 0..60
+        u.draw_text(20 + i % 3 * 380, 10 + i div 3 * 38, 16, 16777215, 1056816, false, "The quick brown fox jumps over it")
+        u.box(20 + i % 3 * 380, 32 + i div 3 * 38, 300, 12, 6, 65280)
+    end
+    u.present()
+end
+
+rule main(sys)
+    part = sys.args[0]
+    if part == "dump"
+        u = ui.fake([0, 0, 1024, 768])
+        _scene(u)
+        each y from 0..H
+            row = [Text]()
+            each x from 0..W
+                row.add(_hex(u.fake_pixel(x, y)))
+            end
+            sys.print(row.join(" "))
+        end
+        return
+    end
+    u = sys.ui
+    if part == "bench"
+        if u.open("hua pixels bench", 1200, 800)
+            took = [Int]()
+            each n from 0..200
+                _ = u.step(0)
+                t0 = sys.clock.mono_us()
+                _frame(u, n)
+                took.add(sys.clock.mono_us() - t0)
+            end
+            sys.print(took.sorted[100])
+        end
+        return
+    end
+    if part == "image"
+        if u.open("hua pixels image", 400, 300)
+            pic = _half(96)
+            took = [Int]()
+            each n from 0..50
+                t0 = sys.clock.mono_ms()
+                each k from 0..100
+                    u.draw_image(k * 3, k, 96, 96, pic)
+                end
+                took.add((sys.clock.mono_ms() - t0) * 10)
+                u.present()
+            end
+            sys.print(took.sorted[25])
+        end
+        return
+    end
+    if part == "second"
+        if not u.open("hua main", 200, 100)
+            sys.print("open false")
+            return
+        end
+        id = u.win_open("hua pixels", W, H)
+        defer u.win_close(id)
+        _ = u.target(id)
+        _scene(u)
+        while not u.step(1000).ends_with("close")
+            _ = Nothing
+        end
+        return
+    end
+    if not u.open("hua pixels", W, H)
+        sys.print("open false")
+        return
+    end
+    // grow and shrink first: the picture must follow
+    g = u.geometry()
+    _ = u.place(g[0], g[1], g[2] + 300, g[3] + 200, false)
+    sizes = 0
+    each i from 0..20
+        if u.step(50).starts_with("resize:")
+            sizes += 1
+        end
+    end
+    _ = u.place(g[0], g[1], g[2], g[3], false)
+    each i from 0..20
+        if u.step(50).starts_with("resize:")
+            sizes += 1
+        end
+    end
+    sys.print(f"sizes {sizes}")
+    _scene(u)
+    while u.step(1000) != "quit"
+        _ = Nothing
+    end
+end

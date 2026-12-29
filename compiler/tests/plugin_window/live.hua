@@ -1,0 +1,20 @@
+// A native plugin that `needs` ui gets the program's real window; one that does not gets nothing. Run by run.sh (Xvfb) and run.ps1.
+use nowin
+use windemo
+
+rule main(sys) fails Text
+    u = sys.ui
+    before = windemo.title(u)?
+    if not u.open("hooah plugin window", 200, 100)
+        return Fail("the window did not open")
+    end
+    _ = u.step(50)
+    got = windemo.title(u)?
+    other = nowin.title()?
+    if before == Absent and got == Hold("hooah plugin window") and other == Absent
+        sys.print("ok hp_window")
+    else
+        sys.print(f"FAIL hp_window: {before} {got} {other}")
+    end
+    Pass(Nothing)
+end

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "name": "evdemo",
+  "version": "1.0.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "evdemo",
+    "evdemo_raw"
+  ],
+  "fm": "FM-evdemo.md",
+  "fake": "",
+  "native": {"abi":2,"threads":true,"sources":["native/evdemo.c"],"include":[],"defines":[],"system_libs":{"linux":["pthread"]},"upstream":{},"audit":"native/AUDIT.txt"},
+  "files": {
+    "native/AUDIT-EXTRA.txt": "sha256:4aec12a40355b2747ce7657877365ec38b1923a26154b873af493b43c48142c3",
+    "evdemo.hua": "sha256:f598e28a36a9e172fd6ec427bcaf2d920f4ea613654e1ba574fba64f0267e358",
+    "evdemo_raw.hua": "sha256:e005f6215812ee490a14984a8db387e12ddf374b3a6ee9161dfe6d6b0a5724a3",
+    "FM-evdemo.md": "sha256:e81b12c3def35c92972e523df817b5b67c641e42d6ce7f1bb2a52cf0af0849bc",
+    "native/evdemo.c": "sha256:357b071503d43bbd8d17f3241c68b515b8e78ad7f9cd853fe3222f40148f736f",
+    "native/AUDIT.txt": "sha256:9ded2a357b7e3bf6a8237e3e6c9dcd05b04325788e188b6a0c550d9e83cfd0fd"
+  }
+}

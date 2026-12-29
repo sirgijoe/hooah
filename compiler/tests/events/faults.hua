@@ -1,0 +1,18 @@
+// The event loop's refusals at run time: run with a number, each ends with fault R814.
+use event
+use net
+use time
+
+rule main(sys)
+    ev = sys.events
+    fake = event.fake(time.fake_clock(0))
+    when sys.args[0]
+        "0" => sys.print(ev.next(-1))
+        "1" => sys.print(fake.next(-1))
+        "2" => ev.watch_net(net.fake(), 1)
+        "3" => fake.watch_net(sys.net, 1)
+        "4" => sys.print(ev.timer(0))
+        "5" => sys.print(event.fake(sys.clock).next(0))
+        _ => sys.print(ev.next(0))
+    end
+end

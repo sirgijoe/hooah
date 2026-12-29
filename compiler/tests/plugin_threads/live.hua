@@ -1,0 +1,170 @@
+// Handles of a native plugin that own a thread, driven by run.sh and run.ps1. The argument is the part:
+//   post     a thread posts a million events: none is lost
+//   echo     a megabyte through two small queues comes back the same
+//   once     one event after 300 ms ends one long wait
+//   gone     a closed handle leaves the wait; an id nobody has is a fault
+//   end, exit, fault, sleep, next, busy   two workers are open while the program ends in that way
+//   stuck    a worker that never stops
+use evdemo
+use event
+
+rule say(out io.Out, good Bool, what Text)
+    if good
+        out.print("ok " + what)
+    else
+        out.print("FAIL " + what)
+    end
+end
+
+rule sum(ev event.Loop, id Int, want Int) [Int] fails Text
+    total = 0
+    turns = 0
+    while total < want
+        when ev.next(5000)
+            event.Plugin(who, n) =>
+                if who != id
+                    return Fail("another source")
+                end
+                total += n
+                turns += 1
+            _ => return Fail(f"only {total} of {want} came")
+        end
+    end
+    Pass([total, turns])
+end
+
+rule post(out io.Out, ev event.Loop) fails Text
+    w = evdemo.open(0, 1000000, 16)?
+    defer evdemo.hold(w)
+    ev.watch(evdemo.source(w))
+    got = sum(ev, evdemo.source(w), 1000000)?
+    late = ev.next(200) == event.Idle
+    say(out, got[0] == 1000000 and late, f"{got[0]} of 1000000 posts")
+    Pass(Nothing)
+end
+
+rule echo(out io.Out, ev event.Loop) fails Text
+    w = evdemo.open(1, 1, 5000)?
+    defer evdemo.hold(w)
+    ev.watch(evdemo.source(w))
+    sent = Buffer(1000000)
+    each i from 0..sent.len
+        sent[i] = (i * 31 + i div 251) % 256
+    end
+    all = sent.to_bytes
+    back = [Bytes]()
+    put = 0
+    got = 0
+    while got < all.len
+        if put < all.len
+            put += evdemo.push(w, all[put..all.len.min(put + 3001)])
+        end
+        wait = 5000
+        if put < all.len
+            wait = 0
+        end
+        when ev.next(wait)
+            event.Plugin(_, _) =>
+                while true
+                    b = evdemo.take(w, 4096)
+                    if b.len == 0
+                        break
+                    end
+                    got += b.len
+                    back.add(b)
+                end
+            _ =>
+                if put == all.len
+                    return Fail(f"{got} of {all.len} bytes came back")
+                end
+        end
+    end
+    same = true
+    at = 0
+    each b from back
+        if b != all[at..at + b.len]
+            same = false
+        end
+        at += b.len
+    end
+    say(out, same, f"{got} bytes through a queue of 5000")
+    Pass(Nothing)
+end
+
+rule once(out io.Out, ev event.Loop, clock time.Clock) fails Text
+    w = evdemo.open(2, 300, 16)?
+    defer evdemo.hold(w)
+    ev.watch(evdemo.source(w))
+    t0 = clock.mono_ms()
+    first = ev.next(-1)
+    took = clock.mono_ms() - t0
+    say(out, first == event.Plugin(evdemo.source(w), 1) and took >= 250 and took < 2000, "one event after a wait")
+    Pass(Nothing)
+end
+
+rule short_lived(ev event.Loop) Int fails Text
+    w = evdemo.open(2, 0, 16)?
+    defer evdemo.hold(w)
+    ev.watch(evdemo.source(w))
+    Pass(evdemo.source(w))
+end
+
+rule gone(out io.Out, ev event.Loop) fails Text
+    id = short_lived(ev)?
+    say(out, ev.next(100) == event.Idle, "a closed handle is out of the wait")
+    ev.watch(id)
+    Pass(Nothing)
+end
+
+rule main(sys) fails Text
+    part = sys.args[0]
+    ev = sys.events
+    if part == "post"
+        return post(sys.out, ev)
+    end
+    if part == "echo"
+        return echo(sys.out, ev)
+    end
+    if part == "once"
+        return once(sys.out, ev, sys.clock)
+    end
+    if part == "gone"
+        return gone(sys.out, ev)
+    end
+    if part == "owner"
+        evdemo.no_owner()
+        return Pass(Nothing)
+    end
+    if part == "stuck"
+        s = evdemo.open(3, 9, 16)?
+        defer evdemo.hold(s)
+        ev.watch(evdemo.source(s))
+        sys.print("open")
+        sys.exit(3)
+    end
+    a = evdemo.open(1, 1, 16)?
+    b = evdemo.open(1, 2, 16)?
+    defer evdemo.hold(a)
+    defer evdemo.hold(b)
+    ev.watch(evdemo.source(a))
+    ev.watch(evdemo.source(b))
+    sys.print("open")
+    if part == "exit"
+        sys.exit(5)
+    end
+    if part == "fault"
+        zero = sys.args.len - 1
+        sys.print(Text(1 div zero))
+    end
+    if part == "sleep"
+        sys.clock.sleep(60000)
+    end
+    if part == "next"
+        _ = ev.next(-1)
+    end
+    n = 0
+    while part == "busy"
+        n = (n + 1) % 1000
+    end
+    Pass(Nothing)
+end

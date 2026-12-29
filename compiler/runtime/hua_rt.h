@@ -212,6 +212,7 @@ typedef enum {
     CAP_ENV,
     CAP_KEYRING,
     CAP_UI,
+    CAP_EVENTS,
     CAP_PLUGIN   /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
 } HuaCapKind;
 
@@ -265,9 +266,10 @@ struct HuaCap {
     int64_t world;     /* a fake network's private id */
     int sig_which;     /* a fake signal watcher's pending stop (0 none) */
     int64_t fake_seq;  /* a fake network's counter for the ports it hands out; a proc.fake runner's id */
-    void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer */
+    void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer; CAP_EVENTS: a fake's EvLoop */
     void (*close_fn)(void*);   /* CAP_PLUGIN: hp_<plugin>_<Handle>_close */
     const char* type_name;     /* CAP_PLUGIN: "<plugin>.<Handle>" (a string literal of the generated code) */
+    struct HpOwn* own;         /* CAP_PLUGIN of ABI version 2: its sources and queues, and its place in the list of open handles */
     void* pins;                /* CAP_PLUGIN: folders held for a handle whose plugin did not take them (HpPin list, Windows) */
 };
 
@@ -749,6 +751,7 @@ HuaVal hua_path_parent(HuaVal p);
 HuaVal hua_time_fake_clock(int64_t ms);
 int64_t hua_clock_now_ms(HuaVal cap);
 int64_t hua_clock_mono_ms(HuaVal cap);
+int64_t hua_clock_mono_us(HuaVal cap);
 int64_t hua_clock_offset_min(HuaVal cap, int64_t ms);
 HuaVal hua_time_from_ms(int64_t ms);
 HuaVal hua_time_iso(HuaVal dt);
@@ -943,6 +946,7 @@ HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type);
 HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers);
 HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers);
 HuaVal hua_http_read(HuaVal cap, HuaVal id);
+HuaVal hua_http_read_bytes(HuaVal cap, HuaVal id, HuaVal max, HuaVal ms);
 HuaVal hua_http_state(HuaVal cap, HuaVal id);
 HuaVal hua_http_status(HuaVal cap, HuaVal id);
 HuaVal hua_http_header(HuaVal cap, HuaVal id, HuaVal name);
@@ -971,7 +975,17 @@ void hua_ui_tick(int64_t ms);
 int hua_ui_tick_poll(int64_t now_ms, int ring_empty);
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd);
 HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd);
+HuaVal hua_sys_events(void);
+HuaVal hua_event_fake(HuaVal clock);
+HuaVal hua_event_next(HuaVal cap, HuaVal ms);
+HuaVal hua_event_timer(HuaVal cap, HuaVal ms);
+HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id);
+HuaVal hua_event_watch_proc(HuaVal cap, HuaVal runner, HuaVal id);
+HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch);
+HuaVal hua_event_watch_ui(HuaVal cap, HuaVal ui);
+HuaVal hua_event_watch(HuaVal cap, HuaVal id);
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id);
+HuaVal hua_proc_read_bytes(HuaVal cap, HuaVal id, HuaVal max, HuaVal ms);
 HuaVal hua_proc_read_line(HuaVal cap, HuaVal id);
 HuaVal hua_proc_wait(HuaVal cap, HuaVal id);
 HuaVal hua_proc_state(HuaVal cap, HuaVal id);
@@ -1125,6 +1139,9 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt);
 
 
 /* Native plugin glue (finish plan D1): the generated wrapper of each `native rule` calls these. See hua_plugin.h. */
+#ifndef HP_ABI
+#define HP_ABI 2
+#endif
 #include "hua_plugin.h"
 struct HpList { HuaVal v; };
 struct HpCall {
@@ -1135,6 +1152,9 @@ struct HpCall {
     HuaVal list;                /* a list result being built (tag HUA_LIST once started) */
     HpPin* pins;                /* the folders held for this call's limited paths */
     int refused;                /* a limited path was given and the plugin never asked for its folder */
+    int abi;                    /* 2: set by the generated code of a plugin of ABI version 2 */
+    int ui;                     /* its `needs` lists `ui`, so hp_window answers */
+    struct HpOwn* own;          /* the sources and queues made in this call */
 };
 enum { HP_R_NOTHING = 0, HP_R_INT, HP_R_FLOAT, HP_R_BOOL, HP_R_TEXT, HP_R_BYTES, HP_R_LIST_INT, HP_R_LIST_FLOAT, HP_R_LIST_TEXT, HP_R_HANDLE };
 void hua_hp_begin(HpCall* c, const char* where);

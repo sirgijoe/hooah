@@ -1,0 +1,65 @@
+// read_bytes on the fakes: pieces of at most `max`, then Absent.
+use http
+use proc
+
+RAW = [0, 1, 255, 0, 10, 13, 0]
+
+rule from_http(max Int) [Bytes]
+    c = http.fake({"http://a/x": Bytes(RAW).or(Bytes(""))})
+    id = c.stream("GET", "http://a/x", "", {})
+    defer c.close(id)
+    parts = [Bytes]()
+    while true
+        when c.read_bytes(id, max, -1)
+            Hold(b) => parts.add(b)
+            Absent => break
+        end
+    end
+    parts
+end
+
+rule from_proc(max Int) [Bytes]
+    r = proc.fake({"tool x": Bytes(RAW).or(Bytes(""))})
+    id = r.start("tool", ["x"], "")
+    defer r.close(id)
+    parts = [Bytes]()
+    while true
+        when r.read_bytes(id, max, -1)
+            Hold(b) => parts.add(b)
+            Absent => break
+        end
+    end
+    parts
+end
+
+>> lens(from_http(100)) == [7]
+>> lens(from_http(3)) == [3, 3, 1]
+>> lens(from_proc(3)) == [3, 3, 1]
+rule lens(parts [Bytes]) [Int]
+    parts.map(b => b.len)
+end
+
+>> whole(from_http(100))
+>> whole(from_proc(100))
+rule whole(parts [Bytes]) Bool
+    parts.len == 1 and parts[0] == Bytes(RAW).or(Bytes(""))
+end
+
+>> unknown() == [true, true]
+rule unknown() [Bool]
+    [http.fake({"http://a/x": "y"}).read_bytes(7, 10, 0) == Absent, proc.fake({"a": "b"}).read_bytes(999, 10, 0) == Absent]
+end
+
+// text and bytes from one stream: the text reader goes on where read_bytes stopped
+>> mixed() == ["ab", "cdef"]
+rule mixed() [Text]
+    c = http.fake({"http://a/x": "abcdef"})
+    id = c.stream("GET", "http://a/x", "", {})
+    defer c.close(id)
+    first = c.read_bytes(id, 2, 0).or(Bytes("")).as_text.or("?")
+    [first, c.read(id)]
+end
+
+rule main(sys)
+    sys.print("ok")
+end

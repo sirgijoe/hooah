@@ -23,6 +23,27 @@ try {
     cmd /c "${EnvCmd}cl /nologo /O2 `"$CheckC`" /Fe:`"$CheckExe`" /Fo:`"$Tmp\\`" user32.lib gdi32.lib"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    # every pixel of a real window is the fake window's
+    $PixExe = Join-Path $Tmp "pixels.exe"; $PixC = Join-Path $Tmp "pixels_c.exe"
+    & (Join-Path $Root "hua.cmd") build (Join-Path $Here "pixels.hua") -o $PixExe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cmd /c "${EnvCmd}cl /nologo /O1 `"$Here\pixels.c`" /Fe:`"$PixC`" /Fo:`"$Tmp\\`" user32.lib gdi32.lib"
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cmd /c "`"$PixExe`" dump > `"$Tmp\picture.txt`""
+    $show = Start-Process -FilePath $PixExe -ArgumentList "show" -PassThru -NoNewWindow -RedirectStandardOutput "$Tmp\show.txt"
+    $null = $show.Handle
+    & $PixC "$Tmp\picture.txt"
+    $prc = $LASTEXITCODE
+    if (-not $show.WaitForExit(20000)) { $show.Kill(); Write-Host "FAIL ui_real: pixels.hua did not end"; exit 1 }
+    if ($prc -ne 0) { exit $prc }
+    $show2 = Start-Process -FilePath $PixExe -ArgumentList "second" -PassThru -NoNewWindow
+    $null = $show2.Handle
+    & $PixC "$Tmp\picture.txt"
+    $prc = $LASTEXITCODE
+    if (-not $show2.WaitForExit(20000)) { $show2.Kill(); Write-Host "FAIL ui_real: pixels.hua second did not end"; exit 1 }
+    if ($prc -ne 0) { exit $prc }
+    if (-not ((Get-Content "$Tmp\show.txt") -match "^sizes 2")) { Write-Host "FAIL ui_real: pixels.hua: $(Get-Content "$Tmp\show.txt")"; exit 1 }
+
     $proc = Start-Process -FilePath $AppExe -PassThru
     try {
         & $CheckExe

@@ -1,0 +1,47 @@
+// clock.mono_us() is the clock of mono_ms in microseconds. `main` calls it a million times: it never goes back, and it agrees with mono_ms.
+use time
+
+rule waited(ms Int) Int
+    clock = time.fake_clock(500)
+    start = clock.mono_us()
+    clock.sleep(ms)
+    clock.mono_us() - start
+end
+
+>> waited(3) == 3000
+>> waited(0) == 0
+
+rule same_clock(clock time.Clock) Bool
+    low = clock.mono_ms()
+    us = clock.mono_us()
+    high = clock.mono_ms()
+    low <= us div 1000 and us div 1000 <= high
+end
+
+>> same_clock(time.fake_clock(9))
+
+rule main(sys)
+    clock = sys.clock
+    first = clock.mono_us()
+    last = first
+    back = 0
+    moved = 0
+    each i from 0..1000000
+        now = clock.mono_us()
+        if now < last
+            back += 1
+        end
+        if now > last
+            moved += 1
+        end
+        last = now
+    end
+    start = clock.mono_us()
+    clock.sleep(50)
+    slept = clock.mono_us() - start
+    if back == 0 and moved > 1000 and same_clock(clock) and slept >= 49000 and slept < 1000000
+        sys.print("clock_us ok")
+    else
+        sys.print(f"WRONG back {back}, moved {moved}, slept {slept} us")
+    end
+end

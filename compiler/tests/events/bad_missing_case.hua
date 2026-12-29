@@ -1,0 +1,13 @@
+// Without `_` every case must be there.
+use event
+
+rule name(e event.Event) Text
+    when e
+        event.Net(id) => "net"
+        event.Stop => "stop"
+    end
+end
+
+rule main(sys)
+    sys.print(name(sys.events.next(0)))
+end

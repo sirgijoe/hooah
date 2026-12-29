@@ -1,0 +1,5 @@
+# <symbol><TAB><why>
+dlopen	finds libX11, which the runtime has loaded already
+dlsym	finds libX11, which the runtime has loaded already
+GetWindowTextW	the title
+WideCharToMultiByte	the title as UTF-8

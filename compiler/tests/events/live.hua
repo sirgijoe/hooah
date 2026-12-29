@@ -1,0 +1,159 @@
+// The real event loop, driven by run.sh and run.ps1. The argument picks the part; each prints lines that start with `ok` or `FAIL`.
+//   mixed   TCP, a child's output and end, and a timer in one blocking wait (no window, plan row C01)
+//   idle    everything watched and nothing happens for as many ms as the second argument says
+//   stop    waits for a stop request; prints `ready` first (`clean` also writes the file it is given: what signal_win's helper waits for)
+//   child   what the parts start: says a line, waits for one, says another without its newline and ends
+//   many    40 connections and 12 children at once
+use event
+use net
+use proc
+
+rule say(out io.Out, good Bool, what Text)
+    if good
+        out.print("ok " + what)
+    else
+        out.print("FAIL " + what)
+    end
+end
+
+rule mixed(out io.Out, ev event.Loop, n net.Net, r proc.Runner, clock time.Clock, me Text) fails net.Error
+    srv = n.listen("127.0.0.1:0")?
+    defer n.close(srv)
+    ev.watch_net(n, srv)
+    kid = r.start_rw(me, ["child", "x"], "")
+    defer r.close(kid)
+    ev.watch_proc(r, kid)
+    say(out, ev.next(20000) == event.Proc(kid), "the child's first line wakes the wait")
+    say(out, r.poll(kid) == "up\n", "and is there to read")
+    say(out, ev.next(60) == event.Idle, "nothing more: the time runs out")
+    a = n.connect(f"127.0.0.1:{n.local_port(srv)}", 5000)?
+    defer n.close(a)
+    say(out, ev.next(20000) == event.Net(srv), "a connection wakes the wait")
+    b = n.accept(srv, 0)?
+    defer n.close(b)
+    ev.watch_net(n, b)
+    say(out, ev.next(30) == event.Idle, "an accepted connection with no data does not")
+    n.write(a, "0123456789")?
+    say(out, ev.next(20000) == event.Net(b), "data wakes the wait")
+    _ = n.read(b, 4, 0)?
+    say(out, ev.next(20000) == event.Net(b), "what was left unread still counts")
+    say(out, n.read(b, 100, 0)?.len == 6, "the rest is there")
+    say(out, ev.next(30) == event.Idle, "all read: idle again")
+    n.write(a, "again")?
+    say(out, ev.next(20000) == event.Net(b), "new data after that wakes it again")
+    _ = n.read(b, 100, 0)?
+    beat = ev.timer(40)
+    t0 = clock.mono_us()
+    late = 0
+    each i from 1..11
+        say(out, ev.next(-1) == event.Timer(beat), f"beat {i}")
+        late = late.max(clock.mono_us() - t0 - i * 40000)
+    end
+    say(out, late < 30000, f"no beat is over 30 ms late (worst {late} us)")
+    _ = r.write(kid, "go\n")
+    seen = [Text]()
+    while r.state(kid) == "running"
+        when ev.next(-1)
+            event.Proc(id) => seen.add(r.poll(id))
+            event.Timer(_) => Nothing
+            _ => seen.add("other")
+        end
+    end
+    seen.add(r.poll(kid))
+    say(out, seen.join("") == "bye", f"the last words of the child: {seen}")
+    n.close(a)
+    ends = 0
+    each i from 0..4
+        if ev.next(-1) == event.Net(b)
+            ends += 1
+        end
+    end
+    say(out, ends > 0 and n.read(b, 10, 0)?.len == 0, "the end of a connection wakes it")
+    Pass(Nothing)
+end
+
+rule many(out io.Out, ev event.Loop, n net.Net, r proc.Runner, me Text) fails net.Error
+    srv = n.listen("127.0.0.1:0")?
+    defer n.close(srv)
+    here = [Int]()
+    there = [Int]()
+    each i from 0..40
+        c = n.connect(f"127.0.0.1:{n.local_port(srv)}", 5000)?
+        here.add(c)
+        there.add(n.accept(srv, 5000)?)
+        ev.watch_net(n, there[i])
+    end
+    kids = [Int]()
+    each i from 0..12
+        kids.add(r.start_rw(me, ["child", "x"], ""))
+        ev.watch_proc(r, kids[i])
+    end
+    up = 0
+    got = 0
+    done = {Int}()
+    each i from 0..40
+        n.write(here[i], "x")?
+    end
+    while up < 12 or got < 40 or done.len < 12
+        when ev.next(20000)
+            event.Net(id) => got += n.read(id, 10, 0)?.len
+            event.Proc(id) =>
+                if r.poll(id).contains("up")
+                    up += 1
+                    _ = r.write(id, "go\n")
+                end
+                if r.state(id).starts_with("done")
+                    done.add(id)
+                end
+            _ =>
+                out.print(f"FAIL many: up {up}, bytes {got}, ended {done.len}")
+                return Pass(Nothing)
+        end
+    end
+    say(out, up == 12 and got == 40 and done.len == 12, "40 connections and 12 children in one wait")
+    each k from kids
+        r.close(k)
+    end
+    each c from here.concat(there)
+        n.close(c)
+    end
+    n.close(srv)
+    Pass(Nothing)
+end
+
+rule main(sys) fails net.Error
+    me = path.join(sys.app_dir(), sys.args[1])
+    ev = sys.events
+    when sys.args[0]
+        "child" =>
+            sys.print("up")
+            _ = sys.read_line()
+            sys.out.write_bytes(Bytes("bye"))
+        "mixed" => mixed(sys.out, ev, sys.net, sys.proc, sys.clock, me)?
+        "many" => many(sys.out, ev, sys.net, sys.proc, me)?
+        "idle" =>
+            n = sys.net
+            srv = n.listen("127.0.0.1:0")?
+            ev.watch_net(n, srv)
+            ev.watch_signal(sys.signals)
+            r = sys.proc
+            kid = r.start_rw(me, ["child", sys.args[1]], "")
+            ev.watch_proc(r, kid)
+            first = ev.next(20000)
+            _ = r.poll(kid)
+            sys.warn("idle from here")
+            ms = Int(sys.args[2]).or(1000)
+            say(sys.out, first == event.Proc(kid) and ev.next(ms) == event.Idle, "idle")
+            r.close(kid)
+            n.close(srv)
+        _ =>
+            w = sys.signals
+            ev.watch_signal(w)
+            sys.print("ready")
+            if sys.args[0] == "clean"
+                _ = sys.files.write(sys.args[1], "ready")
+            end
+            say(sys.out, ev.next(20000) == event.Stop, f"a stop request wakes the wait ({w.reason()})")
+    end
+    Pass(Nothing)
+end

@@ -1,0 +1,6 @@
+// Idle holds no value.
+use event
+
+rule main(sys)
+    sys.print(event.Idle(1))
+end

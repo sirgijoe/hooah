@@ -1,0 +1,212 @@
+// The event loop with a real window, driven by run.sh (Xvfb) and run.ps1. Arguments: the part, this program's file name, the key sender (send.c).
+//   mixed   a key, a connection, a child's line and a timer, all from one ev.next(-1) (plan row C01); then the window is closed from outside
+//   idle    a window nobody touches, for as many ms as the last argument says
+//   step    how long u.step(ms) really takes
+//   drag    a 10 ms timer while the window is held in a drag for as many ms as the last argument says (Windows): how late is the worst beat
+//   flood   sizes, pointer moves and characters from outside while the program paints and opens and closes second windows (Windows)
+//   child   says a line and ends
+use event
+use proc
+use ui
+
+rule say(out io.Out, good Bool, what Text)
+    if good
+        out.print("ok " + what)
+    else
+        out.print("FAIL " + what)
+    end
+end
+
+rule mixed(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, me Text, sender Text) fails net.Error
+    srv = n.listen("127.0.0.1:0")?
+    defer n.close(srv)
+    ev.watch_net(n, srv)
+    kid = r.start(me, ["child", "x"], "")
+    defer r.close(kid)
+    ev.watch_proc(r, kid)
+    beat = ev.timer(70)
+    a = n.connect(f"127.0.0.1:{n.local_port(srv)}", 5000)?
+    defer n.close(a)
+    keys = r.start(sender, ["key"], "")
+    defer r.close(keys)
+    seen = {Text}()
+    each i from 0..3000
+        when ev.next(-1)
+            event.Ui(t) => seen.add("ui " + t)
+            event.Net(id) =>
+                if id == srv
+                    n.close(n.accept(srv, 0)?)
+                    seen.add("net")
+                end
+            event.Proc(_) =>
+                if r.poll(kid).contains("up")
+                    seen.add("child")
+                end
+            event.Timer(id) =>
+                if id == beat
+                    seen.add("timer")
+                end
+            _ => seen.add("other")
+        end
+        if "ui key:k" in seen and "ui text:k" in seen and "net" in seen and "child" in seen and "timer" in seen
+            break
+        end
+    end
+    say(out, "ui key:k" in seen, "a key in the window wakes the wait")
+    say(out, "net" in seen, "a connection does")
+    say(out, "child" in seen, "a child's line does")
+    say(out, "timer" in seen, "a timer does")
+    say(out, not ("other" in seen), "nothing else came")
+    shut = r.start(sender, ["close"], "")
+    defer r.close(shut)
+    quits = 0
+    each i from 0..40
+        if ev.next(-1) == event.Ui("quit")
+            quits += 1
+        end
+    end
+    say(out, quits == 1, f"closing the window says quit once ({quits})")
+    ev.watch_ui(u)
+    again = 0
+    each i from 0..6
+        if ev.next(-1) == event.Ui("quit")
+            again += 1
+        end
+    end
+    say(out, again == 1, "watching a window that is not open says quit once")
+    Pass(Nothing)
+end
+
+rule steps(out io.Out, u ui.Ui, clock time.Clock)
+    each i from 0..20
+        _ = u.step(20)
+    end
+    each ms from [1, 5, 10, 33, 120]
+        took = [Int]()
+        each i from 0..15
+            t0 = clock.mono_us()
+            if u.step(ms) == ""
+                took.add(clock.mono_us() - t0)
+            end
+        end
+        s = took.sorted
+        good = s.len > 7 and s[0] >= ms * 1000 and s[s.len div 2] <= ms * 1000 + 2000
+        say(out, good, f"u.step({ms}) takes that long (us: {s})")
+    end
+end
+
+rule drag(out io.Out, ev event.Loop, r proc.Runner, clock time.Clock, sender Text, ms Int)
+    s = r.start(sender, ["drag", Text(ms)], "")
+    ev.watch_proc(r, s)
+    _ = ev.timer(10)
+    t0 = clock.mono_us()
+    beats = 0
+    worst = 0
+    over = 0
+    while r.state(s) == "running"
+        when ev.next(-1)
+            event.Timer(_) =>
+                beats += 1
+                late = clock.mono_us() - t0 - beats * 10000
+                worst = worst.max(late)
+                if late > 20000
+                    over += 1
+                end
+                beats += late div 10000
+            _ => Nothing
+        end
+    end
+    say(out, r.state(s) == "done:0", f"the window was in the drag all the time ({r.state(s)})")
+    say(out, over == 0 and beats * 10 > ms - 500, f"no beat is over 20 ms late in {beats} (worst {worst} us, {over} over)")
+    r.close(s)
+end
+
+rule flood(out io.Out, u ui.Ui, r proc.Runner, sender Text)
+    s = r.start(sender, ["flood", "4000"], "")
+    letters = [Text]()
+    sizes = 0
+    w = 200
+    h = 120
+    n = 0
+    quiet = 0
+    while quiet < 20
+        t = u.step(5)
+        if t.starts_with("text:")
+            letters.add(t.after("text:"))
+        else if t.starts_with("resize:")
+            wh = t.after("resize:").split(",")
+            w = Int(wh[0]).or(0)
+            h = Int(wh[1]).or(0)
+            sizes += 1
+        end
+        if t == "" and r.state(s) != "running"
+            quiet += 1
+        end
+        n += 1
+        u.clear(n * 77 % 16777216)
+        u.box(5, 5, w - 10, h - 10, 6, 255)
+        u.present()
+        if n % 40 == 0
+            id = u.win_open("second", 100 + n % 50, 80)
+            _ = u.target(id)
+            u.clear(65280)
+            u.present()
+            _ = u.target(0)
+            _ = u.geometry()
+            u.win_close(id)
+        end
+    end
+    r.close(s)
+    inorder = 0
+    each i from 1..letters.len
+        if letters[i] > letters[i - 1]
+            inorder += 1
+        end
+    end
+    say(out, letters.len == 2000 and inorder == 1999, f"{letters.len} of 2000 characters, {inorder + 1} in order")
+    say(out, sizes > 50, f"{sizes} sizes over {n} pictures")
+end
+
+rule main(sys) fails net.Error
+    part = sys.args[0]
+    if part == "child"
+        sys.print("up")
+        return Pass(Nothing)
+    end
+    u = sys.ui
+    if not u.open("hooah-events", 200, 120)
+        sys.print("FAIL the window did not open")
+        return Pass(Nothing)
+    end
+    u.clear(255)
+    u.present()
+    if part == "flood"
+        flood(sys.out, u, sys.proc, path.join(sys.app_dir(), sys.args[2]))
+        return Pass(Nothing)
+    end
+    if part == "step"
+        steps(sys.out, u, sys.clock)
+        return Pass(Nothing)
+    end
+    ev = sys.events
+    ev.watch_ui(u)
+    if part == "mixed"
+        return mixed(sys.out, u, ev, sys.net, sys.proc, path.join(sys.app_dir(), sys.args[1]), path.join(sys.app_dir(), sys.args[2]))
+    end
+    if part == "drag"
+        drag(sys.out, ev, sys.proc, sys.clock, path.join(sys.app_dir(), sys.args[2]), Int(sys.args[3]).or(1000))
+        return Pass(Nothing)
+    end
+    calm = 0
+    while calm < 3
+        if ev.next(300) == event.Idle
+            calm += 1
+        else
+            calm = 0
+        end
+    end
+    sys.warn("idle from here")
+    last = ev.next(Int(sys.args[3]).or(1000))
+    say(sys.out, last == event.Idle, f"idle with a window ({last})")
+    Pass(Nothing)
+end

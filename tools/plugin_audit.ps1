@@ -28,7 +28,7 @@ $allow = @{}
 foreach ($line in Get-Content -LiteralPath (Join-Path $Root "tools\plugin_audit.lists")) {
     if ($line.StartsWith("#")) { continue }
     $f = $line.Split("`t"); if ($f.Count -lt 2) { continue }
-    if ($f[0] -eq "base" -or $needs -contains $f[0]) { foreach ($s in $f[1].Split(" ")) { if ($s) { $allow[$s] = 1 } } }
+    if ($f[0] -eq "base" -or ($f[0] -eq "threads" -and $j.native.threads) -or $needs -contains $f[0]) { foreach ($s in $f[1].Split(" ")) { if ($s) { $allow[$s] = 1 } } }
 }
 # native\AUDIT-EXTRA.txt (optional): <symbol><TAB><why>; symbols the plugin's library needs although its `needs` do not cover them (see plugin_audit.sh)
 $extraFile = Join-Path $P "native\AUDIT-EXTRA.txt"
@@ -40,6 +40,7 @@ try {
     foreach ($s in $srcs) {
         $i++; $obj = Join-Path $T "o$i.obj"
         $args2 = @("/nologo", "/c", "/I", (Join-Path $Root "compiler\runtime"), "/FI", (Join-Path $Root "compiler\runtime\hua_plugin.h"))
+        if ($j.native.abi -eq 2) { $args2 += "/DHP_ABI=2" }
         foreach ($d in $inc) { $args2 += @("/I", (Join-Path $P $d)) }
         foreach ($d in $defs) { $args2 += @("/D", $d) }
         & cl.exe @args2 (Join-Path $P $s) "/Fo:$obj" | Out-Null
@@ -58,7 +59,7 @@ try {
     }
     foreach ($k in @($defd.Keys)) { $syms.Remove($k) }
     $msvcCrt = @("fltused", "dclass", "dsign", "msize", "localtime64_s", "RaiseException", "byteswap_uint64", "byteswap_ulong", "byteswap_ushort", "lrotl")   # byteswap_*, lrotl: reorder bits; calls only in the unoptimised audit build
-    $bad = @($syms.Keys | Where-Object { -not $_.StartsWith("hp_") -and -not $allow.ContainsKey($_) -and -not $_.StartsWith("__") -and -not $_.StartsWith("?_") -and -not ($msvcCrt -contains $_) } | Sort-Object)
+    $bad = @($syms.Keys | Where-Object { (-not $_.StartsWith("hp_") -or ($_ -eq "hp_window" -and $needs -notcontains "ui")) -and -not $allow.ContainsKey($_) -and -not $_.StartsWith("__") -and -not $_.StartsWith("?_") -and -not ($msvcCrt -contains $_) } | Sort-Object)
     if ($bad.Count -gt 0) { [Console]::Error.WriteLine("plugin_audit: $(Split-Path -Leaf $P) needs [$($needs -join ' ')] but its C code calls: $($bad -join ' ')"); exit 1 }
     Write-Host "plugin_audit: ok ($($syms.Count) symbols; compare with native\AUDIT.txt written on Linux, which lists the platform-independent ones)"
     exit 0

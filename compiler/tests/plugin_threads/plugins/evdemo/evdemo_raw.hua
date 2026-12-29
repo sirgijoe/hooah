@@ -1,0 +1,9 @@
+// the native half of evdemo
+native handle Worker
+
+native rule worker(kind Int, n Int, ring Int) Worker fails NativeError
+native rule source(w Worker) Int
+native rule push(w Worker, b Bytes) Int
+native rule take(w Worker, max Int) Bytes
+native rule hold(w Worker) Nothing
+native rule no_owner() Nothing

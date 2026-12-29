@@ -288,12 +288,13 @@ void hua_temp_sweep(size_t mark) {
 }
 
 /* The case that began at case_begin faulted: drop its temporaries, then free what the rules it left still held. */
+static void hp_handle_close(HuaCap* c);
 static void case_free(size_t mark) {
     hua_temp_sweep(mark);
     g_case_on = false;
     for (size_t k = 0; k < g_case_caps_n; k++) {
         HuaCap* c = g_case_caps[k];
-        if (c->close_fn && c->ptr) c->close_fn(c->ptr);
+        if (c->close_fn && c->ptr) hp_handle_close(c);
     }
     g_case_caps_n = 0;
     for (size_t i = 0; i < g_case_cap; i++) {
@@ -1536,6 +1537,10 @@ HuaVal hua_own(HuaVal v) {
 }
 
 static void rt_hp_pins_drop(void* p);
+static void ev_loop_gone(HuaCap* c);
+static int g_end_code = 1;   /* the exit code when a plugin's thread does not stop and the program is ended by force */
+static void rt_stop_point(void);
+static bool rt_nap(int64_t ms);
 static void drop_cap_box(HuaVal* p) {
     if (!p) return;
     HuaBox* bx = (HuaBox*)p;
@@ -1665,8 +1670,9 @@ static void drop_one(HuaVal v) {
             if (c && c->rc > 0 && --c->rc == 0) {
                 if (c->kind == CAP_NET && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
                 if (c->kind == CAP_UI && c->is_fake) px_fake_gone(c);
+                if (c->kind == CAP_EVENTS) ev_loop_gone(c);
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
-                if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) c->close_fn(c->ptr);   /* a native handle: its plugin frees it, once */
+                if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) hp_handle_close(c);   /* a native handle: its plugin frees it, once */
                 if (c->pins) rt_hp_pins_drop(c->pins);
                 xfree(c->root_dir);
                 xfree(c->sub_dir);
@@ -3540,6 +3546,7 @@ void hua_sys_exit(HuaVal code) {
     if (n < 0 || n > 255) hua_fault("R814", "exit code outside 0..255");
     fflush(stdout);
     fflush(stderr);
+    if (n) g_end_code = (int)n;
     exit((int)n);
 }
 
@@ -5636,21 +5643,30 @@ int64_t hua_clock_now_ms(HuaVal cap) {
 
 /* clock.mono_ms(): milliseconds on a clock that only moves forward (never set back by a clock change); the zero point is
    unspecified, so only differences mean something. A fake clock starts at FAKE_MONO_ZERO and moves with clock.sleep. */
-int64_t hua_clock_mono_ms(HuaVal cap) {
-    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_mono;
+/* Microseconds on that clock (clock.mono_us; the event loop's timers use it too). */
+static int64_t rt_mono_us(void) {
 #ifdef _WIN32
-    LARGE_INTEGER freq, cnt;
-    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 && QueryPerformanceCounter(&cnt)) {
-        int64_t whole = (int64_t)(cnt.QuadPart / freq.QuadPart);
-        int64_t rest = (int64_t)(cnt.QuadPart % freq.QuadPart);
-        return whole * 1000LL + (rest * 1000LL) / (int64_t)freq.QuadPart;
+    static int64_t freq = 0;   /* fixed while the system runs */
+    LARGE_INTEGER q;
+    if (freq == 0) freq = QueryPerformanceFrequency(&q) ? (int64_t)q.QuadPart : 0;
+    if (freq > 0 && QueryPerformanceCounter(&q)) {
+        int64_t cnt = (int64_t)q.QuadPart;
+        return cnt / freq * 1000000LL + cnt % freq * 1000000LL / freq;
     }
-    return (int64_t)GetTickCount64();
+    return (int64_t)GetTickCount64() * 1000LL;
 #else
     struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
-    return hua_clock_now_ms(hua_nothing());
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000);
 #endif
+}
+int64_t hua_clock_mono_ms(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_mono;
+    return rt_mono_us() / 1000;
+}
+int64_t hua_clock_mono_us(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return hua_imul(cap.as.cap->fake_mono, 1000);
+    return rt_mono_us();
 }
 
 /* clock.sleep(ms): a real clock waits (console and Joe programs only, never inside a window loop); a fake clock
@@ -5658,7 +5674,7 @@ int64_t hua_clock_mono_ms(HuaVal cap) {
 void hua_clock_sleep(HuaVal cap, int64_t ms) {
     if (ms < 0) ms = 0;
     if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms = hua_iadd(cap.as.cap->fake_ms, ms); cap.as.cap->fake_mono = hua_iadd(cap.as.cap->fake_mono, ms); return; }
-    if (ms == 0) return;
+    if (ms == 0 || rt_nap(ms)) return;
 #ifdef _WIN32
     Sleep((DWORD)(ms > 0x7fffffffLL ? 0x7fffffffLL : ms));
 #else
@@ -7785,21 +7801,52 @@ static int g_px_head = 0, g_px_tail = 0;
 static int g_px_cur_mods = 0;              /* mods of the event ui.step popped last: what ui.mods() answers */
 static int g_px_fake_mods = 0;             /* what events pushed without explicit mods carry (ui.fake_mods) */
 
+/* On Windows a thread of the runtime owns the windows, so that dragging one never stops the program (see "the window
+   thread"). It and the program share, under this lock: this ring, the held keys, the pointer positions, the front
+   pictures and the last geometry. The thread calls nothing else of the runtime: no Hooah value, no xmalloc, no fault. */
+#ifdef _WIN32
+static CRITICAL_SECTION g_px_cs;
+static DWORD g_px_tid = 0;                 /* the window thread, 0 = none was needed yet */
+static HANDLE g_px_new = NULL;             /* set when the thread has something for the program; ui_pump resets it */
+static void px_lock(void) { if (g_px_tid) EnterCriticalSection(&g_px_cs); }
+static void px_unlock(void) { if (g_px_tid) LeaveCriticalSection(&g_px_cs); }
+static void px_news(void) { if (g_px_new) SetEvent(g_px_new); }
+static bool g_px_fake;
+#elif defined(HUA_PX_THREAD_TEST)          /* compiler/tests/events/ring_race.c, under the thread sanitizer */
+#include <pthread.h>
+static pthread_mutex_t g_px_cs;
+static void px_lock(void) { pthread_mutex_lock(&g_px_cs); }
+static void px_unlock(void) { pthread_mutex_unlock(&g_px_cs); }
+static void px_news(void) {}
+#else
+static void px_lock(void) {}
+static void px_unlock(void) {}
+static void px_news(void) {}
+#endif
+
 void hua_px_event_push_m(const char* ev, int mods) {
     if (!ev) return;
     size_t n = strlen(ev);
     if (n >= PX_EV_LEN) return;
+#ifdef _WIN32
+    if (g_px_fake && g_px_tid && GetCurrentThreadId() == g_px_tid) return;      /* a real window's events are not the fake's */
+#endif
+    px_lock();
     int nxt = (g_px_tail + 1) % PX_EV_SLOTS;
-    if (nxt == g_px_head) return;
-    memcpy(g_px_ev[g_px_tail], ev, n + 1);
-    g_px_evm[g_px_tail] = mods & 7;
-    g_px_tail = nxt;
+    if (nxt != g_px_head) {
+        memcpy(g_px_ev[g_px_tail], ev, n + 1);
+        g_px_evm[g_px_tail] = mods & 7;
+        g_px_tail = nxt;
+        px_news();
+    }
+    px_unlock();
 }
 
 void hua_px_event_push(const char* ev) { hua_px_event_push_m(ev, g_px_fake_mods); }
 
 void hua_px_event_put_latest(const char* prefix, const char* ev, int mods) {
     size_t pl = strlen(prefix);
+    px_lock();
     int w = g_px_head;                       /* write index of the kept events, stable order */
     for (int r = g_px_head; r != g_px_tail; r = (r + 1) % PX_EV_SLOTS) {
         if (strncmp(g_px_ev[r], prefix, pl) == 0) continue;
@@ -7808,6 +7855,7 @@ void hua_px_event_put_latest(const char* prefix, const char* ev, int mods) {
     }
     g_px_tail = w;
     hua_px_event_push_m(ev, mods);
+    px_unlock();
 }
 
 /* Dragging a sizing edge or corner (hit 10 left, 11 right, 12 top, 13 top-left, 14 top-right, 15 bottom, 16 bottom-left,
@@ -7823,11 +7871,15 @@ void hua_px_size_rect(int hit, int l, int t, int r, int b, int dx, int dy, int m
 }
 
 int hua_px_event_pop(char* out, size_t cap) {
-    if (g_px_head == g_px_tail) return 0;
-    snprintf(out, cap, "%s", g_px_ev[g_px_head]);
-    g_px_cur_mods = g_px_evm[g_px_head];
-    g_px_head = (g_px_head + 1) % PX_EV_SLOTS;
-    return 1;
+    px_lock();
+    bool any = g_px_head != g_px_tail;
+    if (any) {
+        snprintf(out, cap, "%s", g_px_ev[g_px_head]);
+        g_px_cur_mods = g_px_evm[g_px_head];
+        g_px_head = (g_px_head + 1) % PX_EV_SLOTS;
+    }
+    px_unlock();
+    return any;
 }
 
 int hua_px_last_mods(void) { return g_px_cur_mods; }
@@ -7852,7 +7904,12 @@ int hua_px_dclick_note(PxClick* c, int x, int y, int64_t now_ms, int max_ms, int
 
 void hua_px_dclick_reset(PxClick* c) { memset(c, 0, sizeof(*c)); }
 
-int64_t hua_px_event_count(void) { return (g_px_tail - g_px_head + PX_EV_SLOTS) % PX_EV_SLOTS; }
+int64_t hua_px_event_count(void) {
+    px_lock();
+    int64_t n = (g_px_tail - g_px_head + PX_EV_SLOTS) % PX_EV_SLOTS;
+    px_unlock();
+    return n;
+}
 
 /* Put a saved window rectangle r = {x, y, w, h} back where a person can reach it. screens = work areas, 4 integers
    (x, y, w, h) per screen, the main screen first. Rules: no screens known = nothing changes. Size is at least 320 x 240.
@@ -8016,8 +8073,10 @@ void hua_px_keys_release(int win, int mods) {
 /* the window is gone: its keys are forgotten without events (win < 0 = every window's) */
 void hua_px_keys_forget(int win) {
     int w = 0;
+    px_lock();
     for (int i = 0; i < g_px_held_n; i++) if (win >= 0 && g_px_held[i].win != win) g_px_held[w++] = g_px_held[i];
     g_px_held_n = w;
+    px_unlock();
 }
 
 /* what ui.fake says about an event no real window sends: 1 and the reason, or 0 when a real window can send it */
@@ -8082,6 +8141,19 @@ int hua_px_move_flush(PxMove* m, int64_t now_ms, int force, char* out, size_t ca
     m->pend = 0; m->last_ms = now_ms ? now_ms : 1; m->lx = m->px; m->ly = m->py; m->lkind = m->pkind;
     px_move_fmt(out, cap, m->pkind, m->px, m->py);
     return 1;
+}
+
+/* microseconds until something of the window falls due by itself, -1 = nothing: the smaller of `best` and this pointer's waiting position */
+static int64_t ui_move_due(const PxMove* m, int64_t now_ms, int64_t best) {
+    if (!m->pend) return best;
+    int64_t left = (PX_MOVE_MS - (now_ms - m->last_ms)) * 1000;
+    if (left < 0) left = 0;
+    return best < 0 || left < best ? left : best;
+}
+static int64_t ui_tick_due(void) {
+    if (g_ui_tick_ms <= 0) return -1;
+    int64_t left = (g_ui_tick_next - hua_clock_now_ms(hua_nothing())) * 1000;
+    return left < 0 ? 0 : left;
 }
 
 /* forget the old position (pointer left the window or a new window opened) */
@@ -8627,9 +8699,6 @@ static int64_t g_px_resets = 0;         /* how often every window was reset (ui.
 #ifndef HUA_NO_FONT
 static uint32_t* g_px_fbs[PX_MAXWIN + 1];   /* fake pixel buffers parked while their window is not the target (0 = main) */
 #endif
-#ifdef _WIN32
-static void px_real_select(int from, int to);
-#endif
 static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h);
 static void px_real_win_close(int slot);
 
@@ -8645,9 +8714,6 @@ static bool px_target_select(int id) {
 #ifndef HUA_NO_FONT
     int oi = g_px_tgt ? px_wslot(g_px_tgt) + 1 : 0, ni = id ? px_wslot(id) + 1 : 0;
     if (g_px_tgt == 0 || oi > 0) { g_px_fbs[oi] = g_px_fb; g_px_fb = g_px_fbs[ni]; g_px_fbs[ni] = NULL; }
-#endif
-#ifdef _WIN32
-    if (!g_px_fake) px_real_select(g_px_tgt, id);
 #endif
     g_px_tgt = id;
     return true;
@@ -8801,18 +8867,156 @@ HuaVal hua_ui_fit(int64_t x, int64_t y, int64_t w, int64_t h) {
     return px_int_list(r, 4);
 }
 
+/* ---- the picture of a window: a software surface (0x00RRGGBB, one uint32 per pixel) the paint calls draw into and
+   be_present copies to the window, so it is the same on every system */
+typedef struct {
+    bool open;
+    uint32_t* px;                 /* cw * ch pixels, the window uses the top-left w * h */
+    int w, h, cw, ch;
+    uint32_t bg;                  /* the last ui.clear colour: fills what a resize exposes */
+    PxMove mv;
+    PxClick dc;
+    unsigned long xwin;           /* X11: the window */
+    void* xgc;                    /* X11: its graphics context */
+    void* nat;                    /* Cocoa: the NSWindow */
+} SwWin;
+static SwWin g_sw[PX_MAXWIN + 1];     /* 0 = the main window, slot + 1 = a second window */
+static void be_present(int idx);
+
+static void sw_fill(SwWin* s, int x0, int y0, int x1, int y1, uint32_t c) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > s->w) x1 = s->w;
+    if (y1 > s->h) y1 = s->h;
+    if (g_clip_n) {
+        const int64_t* k = g_clip[g_clip_n - 1];
+        if (x0 < k[0]) x0 = (int)k[0];
+        if (y0 < k[1]) y0 = (int)k[1];
+        if (x1 > k[2]) x1 = (int)k[2];
+        if (y1 > k[3]) y1 = (int)k[3];
+    }
+    for (int y = y0; y < y1; y++) {
+        uint32_t* row = s->px + (size_t)y * s->cw;
+        for (int x = x0; x < x1; x++) row[x] = c;
+    }
+}
+
+static bool sw_surface(SwWin* s, int w, int h) {
+    s->px = (uint32_t*)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    if (!s->px) return false;
+    s->w = s->cw = w; s->h = s->ch = h;
+    sw_fill(s, 0, 0, w, h, s->bg);
+    return true;
+}
+
+/* the surface follows the window size like on Windows: the picture is kept, the buffer only grows (with slack), and
+   what a resize exposes is painted in the last clear colour */
+static void sw_set_size(SwWin* s, int nw, int nh) {
+    int ow = s->w, oh = s->h;
+    if (nw > s->cw || nh > s->ch) {
+        int cw = nw > s->cw ? nw + 128 : s->cw, ch = nh > s->ch ? nh + 128 : s->ch;
+        uint32_t* np = (uint32_t*)malloc((size_t)cw * (size_t)ch * sizeof(uint32_t));
+        if (!np) return;
+        for (size_t i = 0; i < (size_t)cw * (size_t)ch; i++) np[i] = s->bg;
+        int cwid = ow < cw ? ow : cw, chgt = oh < ch ? oh : ch;
+        for (int y = 0; y < chgt; y++) memcpy(np + (size_t)y * cw, s->px + (size_t)y * s->cw, (size_t)cwid * sizeof(uint32_t));
+        free(s->px);
+        s->px = np; s->cw = cw; s->ch = ch;
+        s->w = nw; s->h = nh;
+        return;
+    }
+    s->w = nw; s->h = nh;
+    if (nw > ow) sw_fill(s, ow, 0, nw, nh, s->bg);
+    if (nh > oh) sw_fill(s, 0, oh, nw, nh, s->bg);
+}
+
+static void sw_free_win(int idx) {
+    SwWin* s = &g_sw[idx];
+    free(s->px);
+    memset(s, 0, sizeof(*s));
+}
+
+/* the window the paint calls draw into, NULL when it is gone */
+static SwWin* sw_cur(void) {
+    int idx = 0;
+    if (g_px_tgt) { idx = px_wslot(g_px_tgt) + 1; if (idx <= 0) return NULL; }
+    return g_sw[idx].open ? &g_sw[idx] : NULL;
+}
+
 #ifdef _WIN32
+/* ---- the window thread
+   Windows stops the thread that owns a window while a person drags it or holds its menu open. So the runtime makes one
+   thread, at the first ui.open, that owns every window: it handles the messages, queues the event texts and shows the
+   front picture. The program draws in g_sw, which is its own; be_present copies that to the front picture. What the thread
+   notes of a window (its size, that it was closed) the program takes over in ui_pump, so for a program nothing moves while
+   it works. Window calls that belong to the owning thread go there with win_call, never with the lock held. */
 static HWND g_ui_hwnd = NULL;
-static HDC g_ui_memdc = NULL;
-static HBITMAP g_ui_bmp = NULL;
-static int g_ui_w = 0, g_ui_h = 0;
-static int g_ui_cw = 0, g_ui_ch = 0;          /* the size the back buffer really has (>= g_ui_w, g_ui_h; it only grows) */
-static COLORREF g_ui_bg_ref = RGB(32, 32, 32); /* the last colour ui.clear used: fills what a resize exposes, never black */
+typedef struct {
+    int id;                 /* what its events say: 0 = the main window */
+    bool live, gone;        /* it can be resized; a person closed it and the program has not taken note yet */
+    int w, h;               /* the size it has now */
+    uint32_t* front;        /* the picture shown last: fw * fh pixels */
+    int fw, fh;
+    size_t room;
+    uint32_t bg;
+} WinT;
+static WinT g_wt[PX_MAXWIN + 1];
+static HWND g_px_helper = NULL;
+#define WM_HUA_CALL (WM_APP + 7)
+
+/* what a window procedure leaves to Windows may be a drag that lasts for minutes: never with the lock held */
+static LRESULT win_def(HWND h, UINT m, WPARAM w, LPARAM l) {
+    px_unlock();
+    LRESULT r = DefWindowProcW(h, m, w, l);
+    px_lock();
+    return r;
+}
+static LRESULT CALLBACK win_helper_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_HUA_CALL) return ((LRESULT (*)(void*))w)((void*)l);
+    return DefWindowProcW(h, m, w, l);
+}
+static DWORD WINAPI win_thread(LPVOID ready) {
+    WNDCLASSW wc = {0};
+    MSG msg;
+    wc.lpfnWndProc = win_helper_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"HooahUIHelper";
+    RegisterClassW(&wc);
+    g_px_helper = CreateWindowExW(0, L"HooahUIHelper", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    SetEvent((HANDLE)ready);
+    if (!g_px_helper) return 1;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}
+static bool win_thread_start(void) {
+    static bool tried = false;
+    if (tried) return g_px_helper != NULL;
+    tried = true;
+    HANDLE ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_px_new = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ready || !g_px_new) return false;
+    InitializeCriticalSection(&g_px_cs);
+    DWORD tid = 0;
+    HANDLE th = CreateThread(NULL, 0, win_thread, ready, CREATE_SUSPENDED, &tid);
+    if (th) {
+        g_px_tid = tid;                 /* from here on the lock works */
+        ResumeThread(th);
+        WaitForSingleObject(ready, INFINITE);
+        CloseHandle(th);
+    }
+    CloseHandle(ready);
+    return g_px_helper != NULL;
+}
+static LRESULT win_call(LRESULT (*fn)(void*), void* arg) { return SendMessageW(g_px_helper, WM_HUA_CALL, (WPARAM)fn, (LPARAM)arg); }
 static int g_rs_hit = 0;                        /* sizing edge being dragged by us (10..17) or 0 */
 static RECT g_rs_rect;
 static POINT g_rs_pt;
 static int g_ui_resizable = 0;
 static PxMove g_px_mv;
+static int g_px_mvm = 0;                        /* the modifier keys of the last pointer move */
 static PxClick g_px_dc;
 static bool g_px_tracking = false;
 static wchar_t g_ui_hi = 0;
@@ -8840,13 +9044,6 @@ static void px_win_note(HWND h) {
     g_px_max = false;
 }
 
-static COLORREF ui_colorref(int64_t hex) {
-    int r = (int)((hex >> 16) & 0xFF);
-    int g = (int)((hex >> 8) & 0xFF);
-    int b = (int)(hex & 0xFF);
-    return RGB(r, g, b);
-}
-
 static wchar_t* ui_utf8_to_wide(const char* s) {
     if (!s) s = "";
     int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
@@ -8856,26 +9053,21 @@ static wchar_t* ui_utf8_to_wide(const char* s) {
     return w;
 }
 
-static int ui_hexval(char ch) {
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-    return -1;
-}
-
 /* Clipboard text goes out as one or more "paste:<utf8>" events of at most 200 bytes each,
    cut at character boundaries, so a long paste still fits the 256-byte event slots. */
 static void ui_push_clipboard(int id) {
-    if (!OpenClipboard(g_ui_hwnd)) return;
+    bool got = false;
+    for (int i = 0; i < 6 && !got; i++) { if (i) Sleep(10); got = OpenClipboard(g_ui_hwnd); }   /* the program may just be using it */
+    if (!got) return;
     HANDLE h = GetClipboardData(CF_UNICODETEXT);
     if (h) {
         const wchar_t* w = (const wchar_t*)GlobalLock(h);
         if (w) {
             int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
             if (n > 1) {
-                char* u = (char*)xmalloc((size_t)n);
-                WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
-                size_t len = (size_t)n - 1, pos = 0;
+                char* u = (char*)malloc((size_t)n);
+                if (u) WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
+                size_t len = u ? (size_t)n - 1 : 0, pos = 0;
                 while (pos < len) {
                     size_t take = (len - pos > 200) ? 200 : (len - pos);
                     while (take > 0 && pos + take < len && (((unsigned char)u[pos + take]) & 0xC0) == 0x80) take--;
@@ -8887,7 +9079,7 @@ static void ui_push_clipboard(int id) {
                     ui_push_w(id, ev);
                     pos += take;
                 }
-                xfree(u);
+                free(u);
             }
             GlobalUnlock(h);
         }
@@ -9011,6 +9203,70 @@ static int ui_dpi_percent(HWND hwnd) {
     return (int)((dpi * 100) / 96);
 }
 
+static void win_pixels(HDC hdc, const uint32_t* px, int w, int h, int row) {
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = row;
+    bi.bmiHeader.biHeight = -h;           /* top-down */
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    SetDIBitsToDevice(hdc, 0, 0, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h, px, &bi, DIB_RGB_COLORS);
+}
+static HWND win_of(int idx);
+/* the program's picture is finished: keep a copy for the window thread and show it */
+static void be_present(int idx) {
+    SwWin* s = &g_sw[idx];
+    WinT* t = &g_wt[idx];
+    if (!s->open || s->w < 1 || s->h < 1) return;
+    size_t need = (size_t)s->w * (size_t)s->h;
+    px_lock();
+    HWND h = win_of(idx);
+    if (need > t->room) {
+        uint32_t* more = (uint32_t*)malloc(need * sizeof(uint32_t));
+        if (more) { free(t->front); t->front = more; t->room = need; }
+    }
+    if (need <= t->room) {
+        for (int y = 0; y < s->h; y++) memcpy(t->front + (size_t)y * s->w, s->px + (size_t)y * s->cw, (size_t)s->w * sizeof(uint32_t));
+        t->fw = s->w; t->fh = s->h; t->bg = s->bg;
+    }
+    px_unlock();
+    HDC hdc = h ? GetDC(h) : NULL;
+    if (!hdc) return;
+    win_pixels(hdc, s->px, s->w, s->h, s->cw);
+    ReleaseDC(h, hdc);
+}
+
+/* ---- on the window thread, with the lock held */
+/* the front picture, and the last clear colour where the window is larger: never a black box while the program catches up */
+static void win_show(HDC hdc, int idx) {
+    WinT* t = &g_wt[idx];
+    if (!t->live) return;
+    int fw = t->front ? t->fw : 0, fh = t->front ? t->fh : 0;
+    if (fw > 0 && fh > 0) win_pixels(hdc, t->front, fw, fh, fw);
+    if (t->w <= fw && t->h <= fh) return;
+    HBRUSH br = CreateSolidBrush(RGB((t->bg >> 16) & 255, (t->bg >> 8) & 255, t->bg & 255));
+    RECT right = { fw, 0, t->w, t->h }, below = { 0, fh, fw < t->w ? fw : t->w, t->h };
+    if (t->w > fw) FillRect(hdc, &right, br);
+    if (t->h > fh) FillRect(hdc, &below, br);
+    DeleteObject(br);
+}
+static bool win_resized(int idx, int nw, int nh) {
+    WinT* t = &g_wt[idx];
+    if (nw <= 0 || nh <= 0 || (nw == t->w && nh == t->h)) return false;
+    t->w = nw; t->h = nh;
+    HWND h = win_of(idx);
+    HDC hdc = GetDC(h);
+    win_show(hdc, idx);
+    ReleaseDC(h, hdc);
+    return true;
+}
+static void win_t_free(int idx) {
+    free(g_wt[idx].front);
+    memset(&g_wt[idx], 0, sizeof(WinT));
+}
+
 static void ui_close_all_wins(void);
 static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -9021,17 +9277,19 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             for (UINT i = 0; i < cnt; i++) {
                 UINT need = DragQueryFileW(hd, i, NULL, 0);
                 if (need == 0) continue;
-                wchar_t* w = (wchar_t*)xmalloc(((size_t)need + 1) * sizeof(wchar_t));
+                wchar_t* w = (wchar_t*)malloc(((size_t)need + 1) * sizeof(wchar_t));
+                if (!w) continue;
                 DragQueryFileW(hd, i, w, need + 1);
                 int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
                 if (k > 1) {
-                    char* ev = (char*)xmalloc((size_t)k + 8);
+                    char* ev = (char*)malloc((size_t)k + 8);
+                    if (!ev) { free(w); continue; }
                     memcpy(ev, "drop:", 5);
                     WideCharToMultiByte(CP_UTF8, 0, w, -1, ev + 5, k, NULL, NULL);
                     ui_push_event(ev);
-                    xfree(ev);
+                    free(ev);
                 }
-                xfree(w);
+                free(w);
             }
             DragFinish(hd);
             return 0;
@@ -9049,7 +9307,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                     if (hit) return hit;
                 }
             }
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
         }
         case WM_MOUSEMOVE: {
             char buf[64];
@@ -9070,6 +9328,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                 if (TrackMouseEvent(&te)) g_px_tracking = true;
             }
             if (hua_px_move_note(&g_px_mv, x, y, (wp & MK_LBUTTON) != 0, (int64_t)GetTickCount64(), buf, sizeof(buf))) ui_push_event(buf);
+            g_px_mvm = ui_mods_live();
             return 0;
         }
         case WM_MOUSELEAVE: {
@@ -9121,51 +9380,12 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         }
         case WM_SIZE: {
             px_win_note(hwnd);
-            if (!g_ui_memdc || wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
+            if (!g_wt[0].live || wp == SIZE_MINIMIZED) return win_def(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
-            if (nw > 0 && nh > 0 && (nw != g_ui_w || nh != g_ui_h)) {
-                int ow = g_ui_w, oh = g_ui_h;
-                bool ok = true;
-                if (nw > g_ui_cw || nh > g_ui_ch) {
-                    /* grow the back buffer with some slack, keep the old picture, paint the rest in the theme colour */
-                    int cw = nw > g_ui_cw ? nw + 128 : g_ui_cw, ch = nh > g_ui_ch ? nh + 128 : g_ui_ch;
-                    HDC scr = GetDC(hwnd);
-                    HBITMAP nb = CreateCompatibleBitmap(scr, cw, ch);
-                    ReleaseDC(hwnd, scr);
-                    if (nb) {
-                        HBITMAP old = (HBITMAP)SelectObject(g_ui_memdc, nb);
-                        HDC src = CreateCompatibleDC(NULL);
-                        HBRUSH br = CreateSolidBrush(g_ui_bg_ref);
-                        RECT all = {0, 0, cw, ch};
-                        FillRect(g_ui_memdc, &all, br);
-                        DeleteObject(br);
-                        if (src) {
-                            SelectObject(src, old);
-                            BitBlt(g_ui_memdc, 0, 0, ow < cw ? ow : cw, oh < ch ? oh : ch, src, 0, 0, SRCCOPY);
-                            DeleteDC(src);
-                        }
-                        if (g_ui_bmp) DeleteObject(g_ui_bmp);
-                        g_ui_bmp = nb;
-                        g_ui_cw = cw; g_ui_ch = ch;
-                    } else ok = false;
-                } else {
-                    /* the buffer is big enough: only the newly exposed strips need the theme colour */
-                    HBRUSH br = CreateSolidBrush(g_ui_bg_ref);
-                    if (nw > ow) { RECT r = {ow, 0, nw, nh}; FillRect(g_ui_memdc, &r, br); }
-                    if (nh > oh) { RECT r = {0, oh, nw, nh}; FillRect(g_ui_memdc, &r, br); }
-                    DeleteObject(br);
-                }
-                if (ok) {
-                    g_ui_w = nw;
-                    g_ui_h = nh;
-                    /* show the kept picture at once, so the window is never a black box while the app catches up */
-                    HDC hdc = GetDC(hwnd);
-                    BitBlt(hdc, 0, 0, g_ui_w, g_ui_h, g_ui_memdc, 0, 0, SRCCOPY);
-                    ReleaseDC(hwnd, hdc);
-                    char buf[48];
-                    snprintf(buf, sizeof(buf), "resize:%d,%d", nw, nh);
-                    hua_px_event_put_latest("resize:", buf, ui_mods_live());   /* only the newest size is worth a redraw */
-                }
+            if (win_resized(0, nw, nh)) {
+                char buf[48];
+                snprintf(buf, sizeof(buf), "resize:%d,%d", nw, nh);
+                hua_px_event_put_latest("resize:", buf, ui_mods_live());   /* only the newest size is worth a redraw */
             }
             return 0;
         }
@@ -9179,13 +9399,13 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                 SetCapture(hwnd);
                 return 0;
             }
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
         case WM_CAPTURECHANGED:
             g_rs_hit = 0;
             return 0;
         case WM_CANCELMODE:
             if (g_rs_hit) { g_rs_hit = 0; if (GetCapture() == hwnd) ReleaseCapture(); }
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
         case 0x02E0: { /* WM_DPICHANGED */
             if (g_ui_resizable) {
                 char buf[32];
@@ -9199,7 +9419,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
-            if (g_ui_memdc) BitBlt(hdc, 0, 0, g_ui_w, g_ui_h, g_ui_memdc, 0, 0, SRCCOPY);
+            win_show(hdc, 0);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -9208,103 +9428,61 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case WM_CLOSE:
             px_win_note(hwnd);
             hua_px_keys_release(0, ui_mods_live());
-            ui_push_event("quit");
-            DestroyWindow(hwnd);
+            DestroyWindow(hwnd);     /* its WM_DESTROY says quit, once */
             g_ui_hwnd = NULL;
             return 0;
         case WM_DESTROY:
-            ui_push_event("quit");
             g_ui_hwnd = NULL;
+            win_t_free(0);
+            g_wt[0].gone = true;
             ui_close_all_wins();   /* closing the main window closes every second window with it */
+            ui_push_event("quit");
             return 0;
         default:
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
     }
 }
 
 
-/* ---- second windows (Windows part). The paint calls draw into the globals g_ui_memdc/g_ui_w/g_ui_h; choosing another
-   target parks the main window's values in g_surf0 and loads the other window's. Both window procedures first move the
-   target back to the main window (so the saved values are the true ones and the main code sees its own buffer) and put
-   the target back afterwards. */
-typedef struct { HDC memdc; HBITMAP bmp; int w, h, cw, ch; COLORREF bg; } UiSurf;
-static UiSurf g_surf0;
-static UiSurf g_wsurf[PX_MAXWIN];
+/* ---- second windows (Windows part) */
 static HWND g_whwnd[PX_MAXWIN];
 static PxMove g_wmv[PX_MAXWIN];
 static PxClick g_wdc[PX_MAXWIN];
 static bool g_wtrack[PX_MAXWIN];
 static bool g_w2_registered = false;
 
-static UiSurf* px_surf(int id) { return id == 0 ? &g_surf0 : &g_wsurf[px_wslot(id)]; }
+static HWND win_of(int idx) { return idx == 0 ? g_ui_hwnd : g_whwnd[idx - 1]; }
 
-static void px_real_select(int from, int to) {
-    UiSurf* a = px_surf(from);
-    a->memdc = g_ui_memdc; a->bmp = g_ui_bmp; a->w = g_ui_w; a->h = g_ui_h; a->cw = g_ui_cw; a->ch = g_ui_ch; a->bg = g_ui_bg_ref;
-    UiSurf* b = px_surf(to);
-    g_ui_memdc = b->memdc; g_ui_bmp = b->bmp; g_ui_w = b->w; g_ui_h = b->h; g_ui_cw = b->cw; g_ui_ch = b->ch; g_ui_bg_ref = b->bg;
-}
-
-/* the buffer of a second window follows its size like the main one: keep the picture, only grow (with slack), paint
-   what is exposed in the window's background colour */
-static bool ui_surf_resize(UiSurf* sf, HWND hwnd, int nw, int nh) {
-    if (nw <= 0 || nh <= 0 || (nw == sf->w && nh == sf->h)) return false;
-    int ow = sf->w, oh = sf->h;
-    if (nw > sf->cw || nh > sf->ch) {
-        int cw = nw > sf->cw ? nw + 128 : sf->cw, ch = nh > sf->ch ? nh + 128 : sf->ch;
-        HDC scr = GetDC(hwnd);
-        HBITMAP nb = CreateCompatibleBitmap(scr, cw, ch);
-        HDC nd = CreateCompatibleDC(scr);
-        ReleaseDC(hwnd, scr);
-        if (!nb || !nd) { if (nb) DeleteObject(nb); if (nd) DeleteDC(nd); return false; }
-        HBITMAP o2 = (HBITMAP)SelectObject(nd, nb);
-        HBRUSH br = CreateSolidBrush(sf->bg);
-        RECT all = {0, 0, cw, ch};
-        FillRect(nd, &all, br);
-        DeleteObject(br);
-        BitBlt(nd, 0, 0, ow < cw ? ow : cw, oh < ch ? oh : ch, sf->memdc, 0, 0, SRCCOPY);
-        (void)o2;
-        DeleteDC(sf->memdc);
-        DeleteObject(sf->bmp);
-        sf->memdc = nd; sf->bmp = nb; sf->cw = cw; sf->ch = ch;
-    } else {
-        HBRUSH br = CreateSolidBrush(sf->bg);
-        if (nw > ow) { RECT r = {ow, 0, nw, nh}; FillRect(sf->memdc, &r, br); }
-        if (nh > oh) { RECT r = {0, oh, nw, nh}; FillRect(sf->memdc, &r, br); }
-        DeleteObject(br);
-    }
-    sf->w = nw; sf->h = nh;
-    return true;
-}
-
-static void ui_win_free(int slot) {
-    UiSurf* sf = &g_wsurf[slot];
-    if (sf->memdc) DeleteDC(sf->memdc);
-    if (sf->bmp) DeleteObject(sf->bmp);
-    memset(sf, 0, sizeof(*sf));
+static void ui_win_free(int slot) {       /* on the window thread */
+    win_t_free(slot + 1);
     g_whwnd[slot] = NULL;
     memset(&g_wmv[slot], 0, sizeof(PxMove));
     memset(&g_wdc[slot], 0, sizeof(PxClick));
     g_wtrack[slot] = false;
 }
 
-static void px_real_win_close(int slot) {
+static LRESULT win_do_close(void* arg) {
+    int slot = *(int*)arg;
+    px_lock();
     HWND h = g_whwnd[slot];
-    hua_px_keys_forget(g_px_wslot[slot]);
+    hua_px_keys_forget(g_wt[slot + 1].id);
     g_whwnd[slot] = NULL;           /* its WM_DESTROY finds no slot and does nothing */
     if (h) DestroyWindow(h);
     ui_win_free(slot);
+    px_unlock();
+    return 0;
+}
+
+static void px_real_win_close(int slot) {
+    win_call(win_do_close, &slot);
+    sw_free_win(slot + 1);
 }
 
 static void ui_close_all_wins(void) {
-    px_target_select(0);
-    for (int i = 0; i < PX_MAXWIN; i++) {
-        if (g_px_wslot[i]) { px_real_win_close(i); g_px_wslot[i] = 0; }
-    }
+    for (int i = 0; i < PX_MAXWIN; i++) if (g_whwnd[i]) win_do_close(&i);
 }
 
 static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    UiSurf* sf = &g_wsurf[slot];
     char buf[64];
     switch (msg) {
         case WM_MOUSEMOVE: {
@@ -9316,6 +9494,7 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
                 if (TrackMouseEvent(&te)) g_wtrack[slot] = true;
             }
             if (hua_px_move_note(&g_wmv[slot], x, y, (wp & MK_LBUTTON) != 0, (int64_t)GetTickCount64(), buf, sizeof(buf))) ui_push_w(id, buf);
+            g_px_mvm = ui_mods_live();
             return 0;
         }
         case WM_MOUSELEAVE:
@@ -9354,12 +9533,9 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
             return 0;
         }
         case WM_SIZE: {
-            if (wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
+            if (wp == SIZE_MINIMIZED) return win_def(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
-            if (ui_surf_resize(sf, hwnd, nw, nh)) {
-                HDC hdc = GetDC(hwnd);
-                BitBlt(hdc, 0, 0, sf->w, sf->h, sf->memdc, 0, 0, SRCCOPY);
-                ReleaseDC(hwnd, hdc);
+            if (g_wt[slot + 1].live && win_resized(slot + 1, nw, nh)) {
                 char pre[24], ev[64];
                 snprintf(pre, sizeof(pre), "w%d:resize:", id);
                 snprintf(ev, sizeof(ev), "w%d:resize:%d,%d", id, nw, nh);
@@ -9370,7 +9546,7 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
-            if (sf->memdc) BitBlt(hdc, 0, 0, sf->w, sf->h, sf->memdc, 0, 0, SRCCOPY);
+            win_show(hdc, slot + 1);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -9379,38 +9555,44 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
         case WM_CLOSE:
             hua_px_keys_release(id, ui_mods_live());
             ui_push_w(id, "close");
-            g_px_wslot[slot] = 0;           /* the id is gone: ui.target(id) answers false from now on */
             g_whwnd[slot] = NULL;
             DestroyWindow(hwnd);
             ui_win_free(slot);
+            g_wt[slot + 1].gone = true;
             return 0;
         default:
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
     }
 }
 
 static LRESULT CALLBACK hua_ui_wndproc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     int slot = -1;
-    for (int i = 0; i < PX_MAXWIN; i++) if (g_whwnd[i] == hwnd && g_px_wslot[i]) { slot = i; break; }
-    if (slot < 0) return DefWindowProcW(hwnd, msg, wp, lp);
-    int id = g_px_wslot[slot], keep = g_px_tgt;
-    if (keep) px_target_select(0);
-    LRESULT r = ui_key_msg(id, hwnd, msg, wp, lp) ? 0 : ui_win2_proc(slot, id, hwnd, msg, wp, lp);
-    if (keep && px_wslot(keep) >= 0) px_target_select(keep);
+    LRESULT r;
+    px_lock();
+    for (int i = 0; i < PX_MAXWIN; i++) if (g_whwnd[i] == hwnd) { slot = i; break; }
+    if (slot < 0) r = win_def(hwnd, msg, wp, lp);
+    else {
+        int id = g_wt[slot + 1].id;
+        r = ui_key_msg(id, hwnd, msg, wp, lp) ? 0 : ui_win2_proc(slot, id, hwnd, msg, wp, lp);
+        if (g_wmv[slot].pend) px_news();        /* a position that falls due by itself: the program's wait must know */
+    }
+    px_unlock();
     return r;
 }
 
 static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    int keep = g_px_tgt;
-    if (keep) px_target_select(0);
+    px_lock();
     LRESULT r = ui_key_msg(0, hwnd, msg, wp, lp) ? 0 : ui_wndproc_main(hwnd, msg, wp, lp);
-    if (keep && px_wslot(keep) >= 0) px_target_select(keep);
+    if (g_px_mv.pend) px_news();
+    px_unlock();
     return r;
 }
 
-static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h) {
-    (void)id;
-    if (!g_ui_hwnd) return false;           /* a second window needs the main one */
+typedef struct { int slot, id, w, h; const wchar_t* title; } WinOpen;
+static LRESULT win_do_open2(void* arg) {
+    WinOpen* o = (WinOpen*)arg;
+    int slot = o->slot;
+    if (!g_ui_hwnd) return 0;               /* a second window needs the main one */
     HINSTANCE hi = GetModuleHandleW(NULL);
     if (!g_w2_registered) {
         WNDCLASSW wc = {0};
@@ -9418,47 +9600,87 @@ static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t 
         wc.hInstance = hi;
         wc.lpszClassName = L"HooahUIClass2";
         wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-        if (!RegisterClassW(&wc)) return false;
+        if (!RegisterClassW(&wc)) return 0;
         g_w2_registered = true;
     }
-    RECT rc = {0, 0, (LONG)w, (LONG)h};
+    RECT rc = {0, 0, o->w, o->h};
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
-    g_px_wslot[slot] = id;                  /* so messages during creation find a slot, and ui_close_all_wins sees it */
-    HWND hw = CreateWindowExW(0, L"HooahUIClass2", wt, WS_OVERLAPPEDWINDOW,
+    HWND hw = CreateWindowExW(0, L"HooahUIClass2", o->title, WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
-    xfree(wt);
-    if (!hw) { g_px_wslot[slot] = 0; return false; }
-    memset(&g_wsurf[slot], 0, sizeof(UiSurf));
-    HDC scr = GetDC(hw);
-    HDC md = CreateCompatibleDC(scr);
-    HBITMAP bm = CreateCompatibleBitmap(scr, (int)w, (int)h);
-    ReleaseDC(hw, scr);
-    if (!md || !bm) {
-        if (md) DeleteDC(md);
-        if (bm) DeleteObject(bm);
-        DestroyWindow(hw);
-        g_px_wslot[slot] = 0;
-        return false;
-    }
-    SelectObject(md, bm);
-    UiSurf* sf = &g_wsurf[slot];
-    sf->memdc = md; sf->bmp = bm; sf->w = sf->cw = (int)w; sf->h = sf->ch = (int)h; sf->bg = RGB(32, 32, 32);
-    HBRUSH br = CreateSolidBrush(sf->bg);
-    RECT all = {0, 0, (LONG)w, (LONG)h};
-    FillRect(md, &all, br);
-    DeleteObject(br);
-    memset(&g_wmv[slot], 0, sizeof(PxMove));
-    memset(&g_wdc[slot], 0, sizeof(PxClick));
-    g_wtrack[slot] = false;
+    if (!hw) return 0;
+    px_lock();
+    ui_win_free(slot);
+    WinT* t = &g_wt[slot + 1];
+    t->id = o->id; t->w = o->w; t->h = o->h; t->bg = 0x202020; t->live = true;
     g_whwnd[slot] = hw;
+    px_unlock();
     ShowWindow(hw, SW_SHOWNOACTIVATE);   /* a pop-out must not steal the main window's focus */
     UpdateWindow(hw);
+    return 1;
+}
+
+static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h) {
+    SwWin* sf = &g_sw[slot + 1];
+    if (!g_sw[0].open) return false;
+    sw_free_win(slot + 1);
+    sf->bg = 0x202020;
+    if (!sw_surface(sf, (int)w, (int)h)) return false;
+    wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
+    WinOpen o = { slot, id, (int)w, (int)h, wt };
+    bool ok = win_call(win_do_open2, &o) != 0;
+    xfree(wt);
+    if (!ok) { sw_free_win(slot + 1); return false; }
+    sf->open = true;
     return true;
+}
+
+static LRESULT win_do_open(void* arg) {
+    WinOpen* o = (WinOpen*)arg;
+    HINSTANCE hi = GetModuleHandleW(NULL);
+    WNDCLASSW wc = {0};
+    wc.lpfnWndProc = hua_ui_wndproc;
+    wc.hInstance = hi;
+    wc.lpszClassName = L"HooahUIClass";
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    RegisterClassW(&wc);
+    RECT rc = {0, 0, o->w, o->h};
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    if (g_ui_resizable) style = WS_OVERLAPPEDWINDOW;
+    AdjustWindowRect(&rc, style, FALSE);
+    px_lock();
+    g_px_head = g_px_tail = 0;
+    hua_px_move_reset(&g_px_mv);
+    hua_px_dclick_reset(&g_px_dc);
+    hua_px_keys_forget(-1);
+    g_px_tracking = false;
+    g_ui_hi = 0;
+    g_px_have = false;
+    g_px_max = false;
+    g_rs_hit = 0;
+    win_t_free(0);
+    px_unlock();
+    HWND hw = CreateWindowExW(0, L"HooahUIClass", o->title, style | WS_VISIBLE,
+        CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
+    if (!hw) return 0;
+    px_lock();
+    g_ui_hwnd = hw;
+    g_wt[0].w = o->w; g_wt[0].h = o->h; g_wt[0].bg = 0x202020; g_wt[0].live = true;
+    px_win_note(hw);
+    px_unlock();
+    DragAcceptFiles(hw, TRUE);
+    ShowWindow(hw, SW_SHOW);
+    UpdateWindow(hw);
+    if (g_ui_resizable) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "scale:%d", ui_dpi_percent(hw));
+        ui_push_event(buf);
+    }
+    return 1;
 }
 
 void hua_ui_resizable(void) { g_ui_resizable = 1; }
 
+static void ui_pump(void);
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     if (g_px_fake) return hua_bool(false);          /* the fake window never opens a real one */
     if (g_ui_resizable) {
@@ -9468,57 +9690,19 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
         SetDpiCtxFn fn = u ? (SetDpiCtxFn)(void*)GetProcAddress(u, "SetProcessDpiAwarenessContext") : NULL;
         if (fn) fn((HANDLE)(intptr_t)-4);
     }
-    HINSTANCE hi = GetModuleHandleW(NULL);
-    WNDCLASSW wc = {0};
-    wc.lpfnWndProc = hua_ui_wndproc;
-    wc.hInstance = hi;
-    wc.lpszClassName = L"HooahUIClass";
-    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-    RegisterClassW(&wc);
-
-    RECT rc = {0, 0, (LONG)w, (LONG)h};
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    if (g_ui_resizable) style = WS_OVERLAPPEDWINDOW;
-    AdjustWindowRect(&rc, style, FALSE);
-    wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
-    g_ui_w = (int)w;
-    g_ui_h = (int)h;
-    g_px_head = g_px_tail = 0;
-    hua_px_move_reset(&g_px_mv);
-    hua_px_dclick_reset(&g_px_dc);
+    if (w < 1 || h < 1 || w > 16384 || h > 16384 || !win_thread_start()) return hua_bool(false);
+    ui_pump();                                      /* a window closed since the last step makes room */
+    if (g_sw[0].open) return hua_bool(false);
+    sw_free_win(0);
+    g_sw[0].bg = 0x202020;
+    if (!sw_surface(&g_sw[0], (int)w, (int)h)) return hua_bool(false);
     g_px_cur_mods = 0;
-    hua_px_keys_forget(-1);
-    g_px_tracking = false;
-    g_ui_hi = 0;
-    g_px_have = false;
-    g_px_max = false;
-    g_ui_hwnd = CreateWindowExW(0, L"HooahUIClass", wt, style | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
+    wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
+    WinOpen o = { 0, 0, (int)w, (int)h, wt };
+    bool ok = win_call(win_do_open, &o) != 0;
     xfree(wt);
-    if (!g_ui_hwnd) return hua_bool(false);
-
-    HDC scr = GetDC(g_ui_hwnd);
-    g_ui_memdc = CreateCompatibleDC(scr);
-    g_ui_bmp = CreateCompatibleBitmap(scr, g_ui_w, g_ui_h);
-    SelectObject(g_ui_memdc, g_ui_bmp);
-    g_ui_cw = g_ui_w; g_ui_ch = g_ui_h;
-    g_rs_hit = 0;
-    {
-        HBRUSH br0 = CreateSolidBrush(g_ui_bg_ref);
-        RECT r0 = {0, 0, g_ui_w, g_ui_h};
-        FillRect(g_ui_memdc, &r0, br0);
-        DeleteObject(br0);
-    }
-    ReleaseDC(g_ui_hwnd, scr);
-    px_win_note(g_ui_hwnd);
-    DragAcceptFiles(g_ui_hwnd, TRUE);
-    ShowWindow(g_ui_hwnd, SW_SHOW);
-    UpdateWindow(g_ui_hwnd);
-    if (g_ui_resizable) {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "scale:%d", ui_dpi_percent(g_ui_hwnd));
-        ui_push_event(buf);
-    }
+    if (!ok) { sw_free_win(0); return hua_bool(false); }
+    g_sw[0].open = true;
     return hua_bool(true);
 }
 
@@ -9528,185 +9712,90 @@ static HuaVal px_fake_step(void) {
     return hua_text("");
 }
 
-HuaVal hua_ui_step(int64_t timeout_ms) {
-    MSG msg;
-    if (g_px_fake) return px_fake_step();
-    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+/* a timer that ends `us` microseconds from now, for a wait (the milliseconds of the wait calls can be 15 late) */
+static HANDLE rt_tick_in(int64_t us) {
+    static HANDLE tick = NULL;
+    LARGE_INTEGER t;
+    if (!tick) tick = CreateWaitableTimerExW(NULL, NULL, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, Windows 10 1803 */, TIMER_ALL_ACCESS);
+    if (!tick) tick = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
+    t.QuadPart = -(us < 1 ? 1 : us) * 10;
+    if (!tick || !SetWaitableTimer(tick, &t, 0, NULL, NULL, FALSE)) return NULL;
+    return tick;
+}
+
+/* the window of this program that has the keyboard: the window thread's, or a console program's own */
+static HWND ui_active_window(void) {
+    GUITHREADINFO gi;
+    memset(&gi, 0, sizeof gi);
+    gi.cbSize = sizeof gi;
+    if (g_px_tid && GetGUIThreadInfo(g_px_tid, &gi)) return gi.hwndActive;
+    return GetActiveWindow();
+}
+
+static bool ui_is_open(void) { return g_sw[0].open; }
+/* takes over what the window thread noted since the last time: closed windows and new sizes */
+static void ui_pump(void) {
+    bool gone[PX_MAXWIN + 1];
+    int w[PX_MAXWIN + 1], h[PX_MAXWIN + 1];
+    if (!g_px_tid) return;
+    px_lock();
+    ResetEvent(g_px_new);
+    for (int i = 0; i <= PX_MAXWIN; i++) {
+        gone[i] = g_wt[i].gone || (i > 0 && g_wt[0].gone);
+        w[i] = g_wt[i].live ? g_wt[i].w : 0; h[i] = g_wt[i].h;
     }
-    if (hua_px_event_count() == 0 && timeout_ms > 0 && g_ui_hwnd) {
-        Sleep((DWORD)(timeout_ms > 50 ? 50 : timeout_ms));
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
+    for (int i = 0; i <= PX_MAXWIN; i++) g_wt[i].gone = false;
+    px_unlock();
+    for (int i = PX_MAXWIN; i >= 0; i--) {
+        SwWin* s = &g_sw[i];
+        if (!s->open) continue;
+        if (gone[i]) {
+            if (i == 0 || g_px_tgt == g_px_wslot[i - 1]) px_target_select(0);
+            if (i > 0) g_px_wslot[i - 1] = 0;           /* the id is gone: ui.target(id) answers false from now on */
+            sw_free_win(i);
+        } else if (w[i] > 0 && (w[i] != s->w || h[i] != s->h)) sw_set_size(s, w[i], h[i]);
     }
-    if (!g_ui_hwnd && hua_px_event_count() == 0) return hua_text("quit");
-    char ev[PX_EV_LEN];
-    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, sizeof(ev))) ui_push_event(ev);
+}
+static int64_t ui_due_us(void) {
+    px_lock();
+    int64_t now = (int64_t)GetTickCount64(), d = ui_move_due(&g_px_mv, now, ui_tick_due());
+    for (int i = 0; i < PX_MAXWIN; i++) if (g_whwnd[i]) d = ui_move_due(&g_wmv[i], now, d);
+    px_unlock();
+    return d;
+}
+static void ui_wait(int64_t us) {
+    HANDLE on[2] = { g_px_new, rt_tick_in(us) };
+    WaitForMultipleObjects(on[1] ? 2 : 1, on, FALSE, on[1] ? INFINITE : (DWORD)((us + 999) / 1000));
+}
+
+/* the next event of a window that was just pumped; false when there is none */
+static bool ui_take(char ev[PX_EV_LEN]) {
+    px_lock();
+    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) px_push_win(0, ev, g_px_mvm);
     for (int i = 0; i < PX_MAXWIN; i++) {
-        if (g_px_wslot[i] && g_whwnd[i] && hua_px_event_count() == 0 && hua_px_move_flush(&g_wmv[i], (int64_t)GetTickCount64(), 0, ev, sizeof(ev))) ui_push_w(g_px_wslot[i], ev);
+        if (g_whwnd[i] && hua_px_event_count() == 0 && hua_px_move_flush(&g_wmv[i], (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) px_push_win(g_wt[i + 1].id, ev, g_px_mvm);
     }
-    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
-    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) return hua_text("tick");
-    return hua_text("");
+    px_unlock();
+    if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
+    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) { strcpy(ev, "tick"); return true; }
+    return false;
 }
 
-void hua_ui_clear(int64_t hex) {
-    px_clip_reset();
-    if (g_px_fake) { px_fake_fill(0, 0, PX_FAKE_W, PX_FAKE_H, (uint32_t)(hex & 0xFFFFFF)); return; }
-    if (!g_ui_memdc) return;
-    g_ui_bg_ref = ui_colorref(hex);
-    HBRUSH br = CreateSolidBrush(ui_colorref(hex));
-    RECT r = {0, 0, g_ui_w, g_ui_h};
-    FillRect(g_ui_memdc, &r, br);
-    DeleteObject(br);
-}
-
-void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
-    if (g_px_fake) { if (w > 0 && h > 0) px_fake_fill(x, y, x + w, y + h, (uint32_t)(hex & 0xFFFFFF)); return; }
-    if (!g_ui_memdc) return;
-    HBRUSH br = CreateSolidBrush(ui_colorref(hex));
-    RECT r = {(LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h)};
-    FillRect(g_ui_memdc, &r, br);
-    DeleteObject(br);
-}
-
-static void win_fill(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t rgb) {
-    if (x1 <= x0 || y1 <= y0) return;
-    HBRUSH br = CreateSolidBrush(ui_colorref((int64_t)rgb));
-    RECT rc = {(LONG)x0, (LONG)y0, (LONG)x1, (LONG)y1};
-    FillRect(g_ui_memdc, &rc, br);
-    DeleteObject(br);
-}
-
-/* GDI has no smooth edges: copy the part of the picture out, mix the colour into it, copy it back (which obeys the clip) */
-static void win_shape(int64_t x0, int64_t y0, int64_t x1, int64_t y1, const PxShape* sh, uint32_t rgb) {
-    static HDC dc = NULL;
-    static HBITMAP bm = NULL;
-    static uint32_t* px = NULL;
-    static int cw = 0, ch = 0;
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > g_ui_w) x1 = g_ui_w;
-    if (y1 > g_ui_h) y1 = g_ui_h;
-    px_clip_cut(&x0, &y0, &x1, &y1);
-    if (x0 >= x1 || y0 >= y1) return;
-    int w = (int)(x1 - x0), h = (int)(y1 - y0);
-    if (!dc) dc = CreateCompatibleDC(NULL);
-    if (!dc) return;
-    if (w > cw || h > ch) {
-        int nw = w > cw ? w : cw, nh = h > ch ? h : ch;
-        BITMAPINFO bi;
-        memset(&bi, 0, sizeof(bi));
-        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bi.bmiHeader.biWidth = nw;
-        bi.bmiHeader.biHeight = -nh;           /* top-down */
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = BI_RGB;
-        void* bits = NULL;
-        HBITMAP nb = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-        if (!nb) return;
-        SelectObject(dc, nb);
-        if (bm) DeleteObject(bm);
-        bm = nb; px = (uint32_t*)bits; cw = nw; ch = nh;
+/* waits for exactly as long as asked, or until there is an event: the window's own, or a pointer position or tick that falls due */
+HuaVal hua_ui_step(int64_t timeout_ms) {
+    if (g_px_fake) return px_fake_step();
+    int64_t end = timeout_ms > 0 ? rt_mono_us() + (timeout_ms > 1000000000LL ? 1000000000LL : timeout_ms) * 1000 : 0;
+    for (;;) {
+        char ev[PX_EV_LEN];
+        rt_stop_point();
+        ui_pump();
+        if (!ui_is_open() && hua_px_event_count() == 0) return hua_text("quit");
+        if (ui_take(ev)) return hua_text(ev);
+        int64_t left = timeout_ms > 0 ? end - rt_mono_us() : 0, due = ui_due_us();
+        if (left <= 0) return hua_text("");
+        ui_wait(due >= 0 && due < left ? due : left);
     }
-    BitBlt(dc, 0, 0, w, h, g_ui_memdc, (int)x0, (int)y0, SRCCOPY);
-    GdiFlush();
-    for (int row = 0; row < h; row++)
-        for (int col = 0; col < w; col++) {
-            double v = px_cover(sh, x0 + col, y0 + row);
-            if (v > 0) px[(size_t)row * cw + col] = px_mix_cover(px[(size_t)row * cw + col] & 0xFFFFFFu, rgb, v);
-        }
-    BitBlt(g_ui_memdc, (int)x0, (int)y0, w, h, dc, 0, 0, SRCCOPY);
 }
-
-static void px_clip_apply(void) {
-    if (!g_ui_memdc) return;
-    if (!g_clip_n) { SelectClipRgn(g_ui_memdc, NULL); return; }
-    const int64_t* c = g_clip[g_clip_n - 1];
-    HRGN rg = CreateRectRgn((int)c[0], (int)c[1], (int)c[2], (int)c[3]);
-    SelectClipRgn(g_ui_memdc, rg);
-    DeleteObject(rg);
-}
-
-void hua_ui_line(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t t, int64_t hex) {
-    uint32_t c = (uint32_t)(hex & 0xFFFFFF);
-    if (g_px_fake) { px_line_parts(x1, y1, x2, y2, t, c, px_fake_shape); return; }
-    if (g_ui_memdc) px_line_parts(x1, y1, x2, y2, t, c, win_shape);
-}
-
-void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) {
-    if (g_px_fake) { px_fake_box(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF)); return; }
-    if (g_ui_memdc) px_box_parts(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF), win_fill, win_shape);
-}
-
-void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, HuaVal txt) {
-    if (!g_ui_memdc) return;
-    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
-    wchar_t* ws = ui_utf8_to_wide(s);
-    HFONT fnt = CreateFontW(-(int)size, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    HGDIOBJ of = SelectObject(g_ui_memdc, fnt);
-    SetBkMode(g_ui_memdc, TRANSPARENT);
-    SetTextColor(g_ui_memdc, ui_colorref(hex));
-    RECT r = {(LONG)x, (LONG)y, (LONG)(x + (w > 0 ? w : g_ui_w)), (LONG)g_ui_h};
-    DrawTextW(g_ui_memdc, ws, -1, &r, DT_LEFT | DT_TOP | (w > 0 ? DT_WORDBREAK : DT_SINGLELINE) | DT_NOPREFIX);
-    SelectObject(g_ui_memdc, of);
-    DeleteObject(fnt);
-    xfree(ws);
-}
-
-/* One 8x16 bitmap glyph: rows is 32 hex digits (16 rows, leftmost pixel = high bit). Each
-   horizontal run of set pixels is one fill, scaled by a whole number, with a single brush. */
-void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) {
-    if (g_px_fake) { px_fake_glyph(x, y, scale, (uint32_t)(hex & 0xFFFFFF), rows); return; }
-    if (!g_ui_memdc || scale < 1 || scale > 16) return;
-    const char* s = (rows.tag == HUA_TEXT && rows.as.t) ? rows.as.t : "";
-    if (strlen(s) < 32) return;
-    HBRUSH br = CreateSolidBrush(ui_colorref(hex));
-    for (int row = 0; row < 16; row++) {
-        int hi = ui_hexval(s[row * 2]), lo = ui_hexval(s[row * 2 + 1]);
-        if (hi < 0 || lo < 0) continue;
-        int bits = hi * 16 + lo;
-        int col = 0;
-        while (col < 8) {
-            if (!(bits & (0x80 >> col))) { col++; continue; }
-            int start = col;
-            while (col < 8 && (bits & (0x80 >> col))) col++;
-            RECT r = {(LONG)(x + start * scale), (LONG)(y + row * scale), (LONG)(x + col * scale), (LONG)(y + (row + 1) * scale)};
-            FillRect(g_ui_memdc, &r, br);
-        }
-    }
-    DeleteObject(br);
-}
-
-void hua_ui_present(void) {
-    HWND hw = g_ui_hwnd;
-    if (g_px_tgt) { int sl = px_wslot(g_px_tgt); hw = sl >= 0 ? g_whwnd[sl] : NULL; }   /* the target window */
-    if (!hw || !g_ui_memdc) return;
-    HDC hdc = GetDC(hw);
-    BitBlt(hdc, 0, 0, g_ui_w, g_ui_h, g_ui_memdc, 0, 0, SRCCOPY);
-    ReleaseDC(hw, hdc);
-}
-
-#ifndef HUA_NO_FONT
-static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) {
-    if (!g_ui_memdc) return;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof(bi));
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;           /* top-down */
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-    SetDIBitsToDevice(g_ui_memdc, (int)x, (int)y, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h, rgb, &bi, DIB_RGB_COLORS);
-}
-#endif
 
 HuaVal hua_ui_copy(HuaVal txt) {
     if (g_px_fake) {
@@ -9798,9 +9887,12 @@ static int64_t px_real_screens(int64_t* out, int64_t cap) {
    maximized); still answers after the window has closed; [] when no window was ever opened */
 HuaVal hua_ui_geometry(void) {
     if (g_px_fake) { int64_t v[5]; for (int i = 0; i < 5; i++) v[i] = g_px_fgeo[i]; return px_int_list(v, 5); }
+    px_lock();
     if (g_ui_hwnd) px_win_note(g_ui_hwnd);
-    if (!g_px_have) return hua_list_new();
+    bool have = g_px_have;
     int64_t v[5] = { g_px_norm[0], g_px_norm[1], g_px_norm[2], g_px_norm[3], g_px_max ? 1 : 0 };
+    px_unlock();
+    if (!have) return hua_list_new();
     return px_int_list(v, 5);
 }
 
@@ -9814,92 +9906,26 @@ HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) 
         g_px_fgeo[4] = maximized ? 1 : 0;
         return hua_bool(true);
     }
-    if (!g_ui_hwnd) return hua_bool(false);
-    if (IsIconic(g_ui_hwnd) || IsZoomed(g_ui_hwnd)) ShowWindow(g_ui_hwnd, SW_RESTORE);
-    SetWindowPos(g_ui_hwnd, NULL, (int)r[0], (int)r[1], (int)r[2], (int)r[3], SWP_NOZORDER | SWP_NOACTIVATE);
-    if (maximized) ShowWindow(g_ui_hwnd, SW_MAXIMIZE);
-    px_win_note(g_ui_hwnd);
+    HWND hw = g_sw[0].open ? g_ui_hwnd : NULL;
+    if (!hw) return hua_bool(false);
+    if (IsIconic(hw) || IsZoomed(hw)) ShowWindow(hw, SW_RESTORE);
+    SetWindowPos(hw, NULL, (int)r[0], (int)r[1], (int)r[2], (int)r[3], SWP_NOZORDER | SWP_NOACTIVATE);
+    if (maximized) ShowWindow(hw, SW_MAXIMIZE);
+    px_lock();
+    px_win_note(hw);
     if (maximized) g_px_max = true;
+    px_unlock();
+    ui_pump();
     return hua_bool(true);
 }
 
-/* ui.draw_image(x, y, w, h, pixels): w * h pixels of 4 bytes (red, green, blue, alpha), rows from the top, alpha 0 = clear.
-   A buffer shorter than w * h * 4 draws nothing. On the fake window the picture lands in the buffer ui.fake_pixel reads.
-   A pixel that is not opaque is mixed with what the window shows there (read back with GetPixel). */
-void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels) {
-    if (pixels.tag != HUA_BYTES || w <= 0 || h <= 0 || w > 16384 || h > 16384) return;
-    if ((int64_t)w * h * 4 > pixels.as.y->len) return;
-    const unsigned char* d = pixels.as.y->data;
-    if (g_px_fake) {
-#ifndef HUA_NO_FONT
-        if (!g_px_fb) g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t));
-        if (!g_px_fb) return;
-        for (int64_t row = 0; row < h; row++) {
-            int64_t yy = y + row;
-            if (yy < 0 || yy >= PX_FAKE_H) continue;
-            for (int64_t col = 0; col < w; col++) {
-                int64_t xx = x + col;
-                if (xx < 0 || xx >= PX_FAKE_W || px_clipped(xx, yy)) continue;
-                const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
-                if (q[3] == 0) continue;
-                uint32_t cur = g_px_fb[yy * PX_FAKE_W + xx];
-                uint32_t v = ((uint32_t)q[0] << 16) | ((uint32_t)q[1] << 8) | q[2];
-                if (q[3] < 255 && (cur & 0x1000000u)) {
-                    int dr = (cur >> 16) & 255, dg = (cur >> 8) & 255, db = cur & 255, a = q[3];
-                    v = ((uint32_t)((q[0] * a + dr * (255 - a) + 127) / 255) << 16) | ((uint32_t)((q[1] * a + dg * (255 - a) + 127) / 255) << 8) | (uint32_t)((q[2] * a + db * (255 - a) + 127) / 255);
-                }
-                g_px_fb[yy * PX_FAKE_W + xx] = v | 0x1000000u;
-            }
-        }
-#endif
-        return;
-    }
-    if (!g_ui_memdc) return;
-    uint32_t* buf = (uint32_t*)xmalloc((size_t)w * (size_t)h * sizeof(uint32_t));
-    for (int64_t row = 0; row < h; row++) {
-        for (int64_t col = 0; col < w; col++) {
-            const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
-            uint32_t v = ((uint32_t)q[0] << 16) | ((uint32_t)q[1] << 8) | q[2];
-            if (q[3] < 255) {
-                COLORREF cur = GetPixel(g_ui_memdc, (int)(x + col), (int)(y + row));
-                if (cur == CLR_INVALID) cur = 0;
-                int dr = GetRValue(cur), dg = GetGValue(cur), db = GetBValue(cur), a = q[3];
-                v = ((uint32_t)((q[0] * a + dr * (255 - a) + 127) / 255) << 16) | ((uint32_t)((q[1] * a + dg * (255 - a) + 127) / 255) << 8) | (uint32_t)((q[2] * a + db * (255 - a) + 127) / 255);
-            }
-            buf[(size_t)row * (size_t)w + (size_t)col] = v;
-        }
-    }
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof(bi));
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = (LONG)w;
-    bi.bmiHeader.biHeight = -(LONG)h;           /* top-down */
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-    SetDIBitsToDevice(g_ui_memdc, (int)x, (int)y, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h, buf, &bi, DIB_RGB_COLORS);
-    xfree(buf);
-}
 #else
 /* ---------------------------------------------------------------- real windows on Linux (X11) and macOS (Cocoa)
-   Windows draws with GDI; here every window has a software surface (0x00RRGGBB, one uint32 per pixel) that the paint
-   calls draw into and ui.present pushes to the window, so the picture is the same on every system. The events, the
+   The events, the
    throttled pointer moves, double-clicks, the paste chunks and the key names are shared with Windows (the same
    hua_px_* helpers); only the backend differs: X11 through libX11 loaded with dlopen at run time (a machine without it
    gets ui.open == false and a reason on stderr, never a link failure; Wayland desktops work through XWayland), Cocoa
    through the Objective-C runtime, AppKit and CoreGraphics, also loaded at run time (no -framework flags). */
-typedef struct {
-    bool open;
-    uint32_t* px;                 /* cw * ch pixels, the window uses the top-left w * h */
-    int w, h, cw, ch;
-    uint32_t bg;                  /* the last ui.clear colour: fills what a resize exposes */
-    PxMove mv;
-    PxClick dc;
-    unsigned long xwin;           /* X11: the window */
-    void* xgc;                    /* X11: its graphics context */
-    void* nat;                    /* Cocoa: the NSWindow */
-} SwWin;
-static SwWin g_sw[PX_MAXWIN + 1];     /* 0 = the main window, slot + 1 = a second window */
 static int g_sw_resizable = 0;
 static int g_sw_mods = 0;             /* modifier keys of the native event handled last */
 static char g_sw_err[300];
@@ -9918,66 +9944,14 @@ static bool be_create(int idx, const char* title, int w, int h);
 static void be_destroy(int idx);
 static void be_present(int idx);
 static void be_pump(int wait_ms);
+struct pollfd;
+static void be_wait(struct pollfd* pf, int n, int64_t us);   /* until the window has something, one of pf[0..n-1] is ready or `us` is up (-1: no limit); pf has room for one more */
 static bool be_clip_set(const char* utf8);
 static char* be_clip_get(void);
 static int64_t be_screens(int64_t* out, int64_t cap);
 static bool be_geometry(int64_t out[5]);      /* the outer rectangle in screen pixels and maximized (0 or 1) of the main window */
 static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
 static int be_scale(void);                    /* percent: 100 = 96 dpi */
-
-static void sw_fill(SwWin* s, int x0, int y0, int x1, int y1, uint32_t c) {
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > s->w) x1 = s->w;
-    if (y1 > s->h) y1 = s->h;
-    if (g_clip_n) {
-        const int64_t* k = g_clip[g_clip_n - 1];
-        if (x0 < k[0]) x0 = (int)k[0];
-        if (y0 < k[1]) y0 = (int)k[1];
-        if (x1 > k[2]) x1 = (int)k[2];
-        if (y1 > k[3]) y1 = (int)k[3];
-    }
-    for (int y = y0; y < y1; y++) {
-        uint32_t* row = s->px + (size_t)y * s->cw;
-        for (int x = x0; x < x1; x++) row[x] = c;
-    }
-}
-
-static bool sw_surface(SwWin* s, int w, int h) {
-    s->px = (uint32_t*)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
-    if (!s->px) return false;
-    s->w = s->cw = w; s->h = s->ch = h;
-    sw_fill(s, 0, 0, w, h, s->bg);
-    return true;
-}
-
-/* the surface follows the window size like on Windows: the picture is kept, the buffer only grows (with slack), and
-   what a resize exposes is painted in the last clear colour */
-static void sw_set_size(SwWin* s, int nw, int nh) {
-    int ow = s->w, oh = s->h;
-    if (nw > s->cw || nh > s->ch) {
-        int cw = nw > s->cw ? nw + 128 : s->cw, ch = nh > s->ch ? nh + 128 : s->ch;
-        uint32_t* np = (uint32_t*)malloc((size_t)cw * (size_t)ch * sizeof(uint32_t));
-        if (!np) return;
-        for (size_t i = 0; i < (size_t)cw * (size_t)ch; i++) np[i] = s->bg;
-        int cwid = ow < cw ? ow : cw, chgt = oh < ch ? oh : ch;
-        for (int y = 0; y < chgt; y++) memcpy(np + (size_t)y * cw, s->px + (size_t)y * s->cw, (size_t)cwid * sizeof(uint32_t));
-        free(s->px);
-        s->px = np; s->cw = cw; s->ch = ch;
-        s->w = nw; s->h = nh;
-        return;
-    }
-    s->w = nw; s->h = nh;
-    if (nw > ow) sw_fill(s, ow, 0, nw, nh, s->bg);
-    if (nh > oh) sw_fill(s, 0, oh, nw, nh, s->bg);
-}
-
-/* the window the paint calls draw into, NULL when it is gone */
-static SwWin* sw_cur(void) {
-    int idx = 0;
-    if (g_px_tgt) { idx = px_wslot(g_px_tgt) + 1; if (idx <= 0) return NULL; }
-    return g_sw[idx].open ? &g_sw[idx] : NULL;
-}
 
 /* ---- events from the backends (the same texts as the Windows window procedures send) */
 static int sw_id(int idx) { return idx <= 0 ? 0 : g_px_wslot[idx - 1]; }
@@ -10086,12 +10060,6 @@ static void sw_note_geometry(const int64_t g[5]) {
     g_sw_max = false;
 }
 
-static void sw_free_win(int idx) {
-    SwWin* s = &g_sw[idx];
-    free(s->px);
-    memset(s, 0, sizeof(*s));
-}
-
 /* closing the main window closes every second window with it; the geometry stays known */
 static void sw_close_main(bool push_quit) {
     int64_t g[5];
@@ -10180,21 +10148,45 @@ static HuaVal px_fake_step(void) {
     return hua_text("");
 }
 
-HuaVal hua_ui_step(int64_t timeout_ms) {
-    if (g_px_fake) return px_fake_step();
-    if (g_sw[0].open) be_pump(0);
-    if (hua_px_event_count() == 0 && timeout_ms > 0 && g_sw[0].open) be_pump(timeout_ms > 50 ? 50 : (int)timeout_ms);
-    if (!g_sw[0].open && hua_px_event_count() == 0) return hua_text("quit");
-    char ev[PX_EV_LEN];
+static bool ui_is_open(void) { return g_sw[0].open; }
+static void ui_pump(void) { if (g_sw[0].open) be_pump(0); }
+static int64_t ui_due_us(void) {
+    int64_t now = sw_now_ms(), d = ui_tick_due();
+    for (int i = 0; i <= PX_MAXWIN; i++) if (g_sw[i].open) d = ui_move_due(&g_sw[i].mv, now, d);
+    return d;
+}
+static void ui_wait(int64_t us) { be_wait(NULL, 0, us); }
+
+/* the next event of a window that was just pumped; false when there is none */
+static bool ui_take(char ev[PX_EV_LEN]) {
     int64_t now = sw_now_ms();
     for (int i = 0; i <= PX_MAXWIN; i++) {
-        if (g_sw[i].open && hua_px_event_count() == 0 && hua_px_move_flush(&g_sw[i].mv, now, 0, ev, sizeof(ev))) sw_push(i, ev, g_sw_mods);
+        if (g_sw[i].open && hua_px_event_count() == 0 && hua_px_move_flush(&g_sw[i].mv, now, 0, ev, PX_EV_LEN)) sw_push(i, ev, g_sw_mods);
     }
-    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
-    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) return hua_text("tick");
-    return hua_text("");
+    if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
+    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) { strcpy(ev, "tick"); return true; }
+    return false;
 }
 
+/* waits for exactly as long as asked, or until there is an event: the window's own, or a pointer position or tick that falls due */
+HuaVal hua_ui_step(int64_t timeout_ms) {
+    if (g_px_fake) return px_fake_step();
+    int64_t end = timeout_ms > 0 ? rt_mono_us() + (timeout_ms > 1000000000LL ? 1000000000LL : timeout_ms) * 1000 : 0;
+    for (;;) {
+        char ev[PX_EV_LEN];
+        rt_stop_point();
+        ui_pump();
+        if (!ui_is_open() && hua_px_event_count() == 0) return hua_text("quit");
+        if (ui_take(ev)) return hua_text(ev);
+        int64_t left = timeout_ms > 0 ? end - rt_mono_us() : 0, due = ui_due_us();
+        if (left <= 0) return hua_text("");
+        ui_wait(due >= 0 && due < left ? due : left);
+    }
+}
+
+#endif
+
+/* ---- the paint calls, the same on every system */
 void hua_ui_clear(int64_t hex) {
     px_clip_reset();
     if (g_px_fake) { px_fake_fill(0, 0, PX_FAKE_W, PX_FAKE_H, (uint32_t)(hex & 0xFFFFFF)); return; }
@@ -10490,6 +10482,7 @@ static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) {
 }
 #endif
 
+#ifndef _WIN32
 HuaVal hua_ui_copy(HuaVal txt) {
     const char* t = txt.tag == HUA_TEXT && txt.as.t ? txt.as.t : "";
     if (g_px_fake) {
@@ -11013,6 +11006,18 @@ static void x_handle(XEv* ev) {
     }
 }
 
+static int ev_poll_ms(int64_t us) { return us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000); }
+static void be_wait(struct pollfd* pf, int n, int64_t us) {
+    struct pollfd own;
+    if (!pf) pf = &own;
+    if (g_xdpy) {
+        if (X.Pending(g_xdpy)) return;          /* also sends what was drawn */
+        pf[n].fd = X.ConnectionNumber(g_xdpy); pf[n].events = POLLIN; pf[n].revents = 0;
+        n++;
+    }
+    poll(pf, (nfds_t)n, ev_poll_ms(us));
+}
+
 static bool x_outer_rect(int64_t out[5]);
 static void be_pump(int wait_ms) {
     if (!g_xdpy) return;
@@ -11470,6 +11475,67 @@ static void be_pump(int wait_ms) {
     mv0(pool, "release");
 }
 
+/* The window's events come from the run loop, so the other descriptors are put into it: one kqueue holds them all, a
+   CFFileDescriptor makes the run loop watch the kqueue, and its callback posts an empty event, which ends the wait. */
+#include <sys/event.h>
+static void* g_m_cffd = NULL;
+static void (*cf_arm)(void*, unsigned long);
+static void m_fd_ready(void* f, unsigned long what, void* info) {
+    (void)f; (void)what; (void)info;
+    MPt z = { 0, 0 };
+    id e = ((id (*)(id, SEL, unsigned long, MPt, unsigned long, double, long, id, short, long, long))mc_msg)(mc_cls("NSEvent"),
+        MS("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"), 15, z, 0, 0.0, 0, NULL, 0, 0, 0);
+    if (e) ((void (*)(id, SEL, id, signed char))mc_msg)(g_mapp, MS("postEvent:atStart:"), e, 1);
+}
+static int m_kq(void) {
+    static int kq = -1;
+    static bool tried = false;
+    if (tried) return kq;
+    tried = true;
+    void* cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 2);
+    if (!cf) return -1;
+    void* (*make)(void*, int, unsigned char, void (*)(void*, unsigned long, void*), const void*);
+    void* (*source)(void*, void*, long);
+    void* (*loop)(void);
+    void (*add)(void*, void*, void*);
+    *(void**)(void*)&make = dlsym(cf, "CFFileDescriptorCreate");
+    *(void**)(void*)&source = dlsym(cf, "CFFileDescriptorCreateRunLoopSource");
+    *(void**)(void*)&loop = dlsym(cf, "CFRunLoopGetMain");
+    *(void**)(void*)&add = dlsym(cf, "CFRunLoopAddSource");
+    *(void**)(void*)&cf_arm = dlsym(cf, "CFFileDescriptorEnableCallBacks");
+    void** modes = (void**)dlsym(cf, "kCFRunLoopCommonModes");
+    if (!make || !source || !loop || !add || !cf_arm || !modes) return -1;
+    int fd = kqueue();
+    if (fd < 0) return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    g_m_cffd = make(NULL, fd, 0, m_fd_ready, NULL);
+    void* src = g_m_cffd ? source(NULL, g_m_cffd, 0) : NULL;
+    if (!src) { close(fd); return -1; }
+    add(loop(), src, *modes);
+    kq = fd;
+    return kq;
+}
+static void be_wait(struct pollfd* pf, int n, int64_t us) {
+    int kq = n > 0 && g_mapp ? m_kq() : -1;
+    if (!g_mapp) { poll(pf, (nfds_t)n, us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000)); return; }
+    if (n > 0 && kq < 0 && (us < 0 || us > 20000)) us = 20000;      /* no way to put them into the run loop: look again soon */
+    struct kevent k;
+    struct timespec now = { 0, 0 };
+    for (int i = 0; kq >= 0 && i < n; i++) {
+        EV_SET(&k, (uintptr_t)pf[i].fd, (pf[i].events & POLLOUT) ? EVFILT_WRITE : EVFILT_READ, EV_ADD, 0, 0, NULL);
+        if (kevent(kq, &k, 1, NULL, 0, &now) < 0 && (us < 0 || us > 20000)) us = 20000;
+    }
+    if (kq >= 0) cf_arm(g_m_cffd, 1);
+    id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
+    id until = us < 0 ? mo0(mc_cls("NSDate"), "distantFuture") : mo_d(mc_cls("NSDate"), "dateWithTimeIntervalSinceNow:", (double)us / 1000000.0);
+    ((id (*)(id, SEL, unsigned long, id, id, signed char))mc_msg)(g_mapp, MS("nextEventMatchingMask:untilDate:inMode:dequeue:"), ~0UL, until, m_str("kCFRunLoopDefaultMode"), 0);
+    mv0(pool, "release");
+    for (int i = 0; kq >= 0 && i < n; i++) {
+        EV_SET(&k, (uintptr_t)pf[i].fd, (pf[i].events & POLLOUT) ? EVFILT_WRITE : EVFILT_READ, EV_DELETE, 0, 0, NULL);
+        kevent(kq, &k, 1, NULL, 0, &now);
+    }
+}
+
 static bool be_clip_set(const char* t) {
     id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
     if (!pb) return false;
@@ -11537,6 +11603,7 @@ static bool be_create(int idx, const char* title, int w, int h) { (void)idx; (vo
 static void be_destroy(int idx) { (void)idx; }
 static void be_present(int idx) { (void)idx; }
 static void be_pump(int wait_ms) { (void)wait_ms; }
+static void be_wait(struct pollfd* pf, int n, int64_t us) { poll(pf, (nfds_t)n, us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000)); }
 static bool be_clip_set(const char* t) { (void)t; return false; }
 static char* be_clip_get(void) { return NULL; }
 static int64_t be_screens(int64_t* out, int64_t cap) { (void)out; (void)cap; return 0; }
@@ -12653,11 +12720,14 @@ typedef struct {
     char err[120];
     int64_t owner;             /* the proc.fake that started it; 0 = a real program */
     bool rw, in_closed;        /* start_rw: the program's input is a pipe; in_closed once close_input ran (or the program ended) */
+    bool raw;                  /* read_bytes was used: the event loop tells of any output, not only of whole lines */
     bool adopted;              /* runner.adopt: a program that is not our child. No pipes, no exit code, and closing it does not end it */
     int64_t born; char* token; /* adopted: when it started (with its id: which one it is); a fake's token */
 #ifdef _WIN32
     HANDLE rd, proc, job, wr_in;
+    OVERLAPPED* told;          /* the event loop's empty read on rd: it ends when the program writes */
 #else
+    int end_fd;                /* the event loop: tells the program's end (see ad_watch); its descriptor + 1; 0 not made yet, -1 the system has none */
     int fd; pid_t pid; int infd;   /* adopted: fd tells its end (a pidfd or a kqueue), -1 when the system has none */
 #endif
 } PsSlot;
@@ -12719,14 +12789,28 @@ static void ps_stop(PsSlot* s) {
     s->state = 2;
 }
 
+#ifdef _WIN32
+static void ps_rd_close(PsSlot* s) {
+    if (s->told) {   /* the system writes into it until the read is over */
+        DWORD got;
+        if (s->rd && (CancelIoEx(s->rd, s->told) || GetLastError() != ERROR_NOT_FOUND)) GetOverlappedResult(s->rd, s->told, &got, TRUE);
+        free(s->told);
+        s->told = NULL;
+    }
+    if (s->rd) CloseHandle(s->rd);
+    s->rd = NULL;
+}
+#endif
+
 static void ps_release(PsSlot* s) {
     if (!s->used) return;
     ps_pump(s);   /* a program that has ended is not stopped: what it started goes on */
     ps_stop(s);
 #ifdef _WIN32
-    if (!s->fake) { if (s->rd) CloseHandle(s->rd); if (s->proc) CloseHandle(s->proc); if (s->job) CloseHandle(s->job); if (s->wr_in) CloseHandle(s->wr_in); }
+    if (!s->fake) { ps_rd_close(s); if (s->proc) CloseHandle(s->proc); if (s->job) CloseHandle(s->job); if (s->wr_in) CloseHandle(s->wr_in); }
 #else
     if (!s->fake && s->fd >= 0) close(s->fd);
+    if (s->end_fd > 0) close(s->end_fd - 1);
     if (!s->fake && s->rw && !s->in_closed && s->infd >= 0) close(s->infd);
 #endif
     free(s->base); free(s->fakeout); free(s->token);
@@ -12764,9 +12848,15 @@ static bool ps_read_some(PsSlot* s, size_t max) {
 #ifdef _WIN32
     DWORD avail = 0, got = 0;
     if (!s->rd) return false;
-    if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL)) { CloseHandle(s->rd); s->rd = NULL; return false; }
+    if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL)) { ps_rd_close(s); return false; }
     if (avail == 0) return false;
-    if (!ReadFile(s->rd, tmp, avail > max ? (DWORD)max : avail, &got, NULL) || got == 0) return false;
+    static HANDLE done = NULL;   /* the pipe is one that can be waited for, so a read needs an event even when the bytes are there */
+    if (!done && !(done = CreateEventW(NULL, TRUE, FALSE, NULL))) return false;
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    ov.hEvent = done;
+    if (!ReadFile(s->rd, tmp, avail > max ? (DWORD)max : avail, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) return false;
+    if (!GetOverlappedResult(s->rd, &ov, &got, TRUE) || got == 0) return false;
     ps_add(s, tmp, got);
 #else
     if (s->fd < 0) return false;
@@ -12898,8 +12988,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     SECURITY_ATTRIBUTES sa;
     sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
     HANDLE rd = NULL, wr = NULL, in_rd = NULL, in_wr = NULL;
-    if (!CreatePipe(&rd, &wr, &sa, PROC_PIPE_SIZE)) { xfree(wapp); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
-    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    if (!proc_wait_pipe(&rd, &wr, &sa)) { xfree(wapp); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
     if (rw) {   /* the program's input: a pipe whose write end stays with us */
         if (!CreatePipe(&in_rd, &in_wr, &sa, 65536)) { CloseHandle(rd); CloseHandle(wr); xfree(wapp); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
         SetHandleInformation(in_wr, HANDLE_FLAG_INHERIT, 0);
@@ -13471,6 +13560,45 @@ HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
     return ps_take(s);
 }
 
+static int64_t rb_max(HuaVal max);
+static int64_t rb_end(HuaVal ms);
+static int rb_left(int64_t end, int most);
+HuaVal hua_proc_read_bytes(HuaVal cap, HuaVal id, HuaVal max, HuaVal ms) {
+    (void)cap;
+    size_t want = (size_t)rb_max(max);
+    int64_t end = rb_end(ms);
+    PsSlot* s = ps_get(id);
+    if (!s || s->adopted) return hua_absent();
+    s->raw = true;
+    if (s->fake) {
+        size_t have = s->fakelen - s->fakepos;
+        if (have == 0 && s->state == 0 && s->rw && !s->in_closed) return hua_hold(hua_bytes_n("", 0));   /* nothing more comes by itself */
+        if (have == 0) { if (s->state == 0) { s->state = 1; s->code = s->fakecode; } return hua_absent(); }
+        if (have > want) have = want;
+        s->fakepos += have;
+        return hua_hold(hua_bytes_n(s->fakeout + s->fakepos - have, have));
+    }
+    for (;;) {
+        ps_pump(s);
+        if (s->len > 0) {
+            size_t n = s->len < want ? s->len : want;
+            HuaVal out = hua_bytes_n(s->buf, n);
+            ps_used_up(s, n);
+            return hua_hold(out);
+        }
+        if (s->state != 0) return hua_absent();
+        int left = rb_left(end, 100);
+        if (left == 0) return hua_hold(hua_bytes_n("", 0));
+#ifdef _WIN32
+        Sleep(left < 2 ? 1 : 2);
+#else
+        struct pollfd pf = { s->fd, POLLIN, 0 };
+        if (s->fd < 0) { usleep(2000); continue; }   /* it closed its output and still runs */
+        if (poll(&pf, 1, left) > 0 && !(pf.revents & POLLIN)) usleep(2000);
+#endif
+    }
+}
+
 /* Wait a moment (at most about 100 ms) for the program to write or end, so a blocking read does not spin.
    UNTESTED-MAC (poll on the pipe, same as Linux). */
 static void ps_wait_data(PsSlot* s) {
@@ -13680,23 +13808,49 @@ static volatile sig_atomic_t g_sig_which = 0;   /* 0 none, 1 SIGINT, 2 SIGTERM, 
 static bool g_sig_installed = false;
 static const char* const g_sig_names[] = { "", "SIGINT", "SIGTERM", "CTRL_C", "CTRL_BREAK", "CLOSE", "STOP" };
 
+/* What wakes the event loop from outside the program's own thread: a stop request. Made when a loop first watches one. */
 #ifdef _WIN32
+static HANDLE g_ev_wake = NULL;
+static void ev_wake(void) { if (g_ev_wake) SetEvent(g_ev_wake); }
 static BOOL WINAPI sig_ctrl(DWORD t) {
     if (t == CTRL_CLOSE_EVENT || t == CTRL_LOGOFF_EVENT || t == CTRL_SHUTDOWN_EVENT) {
         if (!g_sig_which) g_sig_which = 5;
+        ev_wake();
         Sleep(4000);   /* the system ends the program when this returns: give it time to finish its work */
         return TRUE;
     }
     if (g_sig_which) return FALSE;   /* second request: the default action ends the program */
     g_sig_which = (t == CTRL_BREAK_EVENT) ? 4 : 3;
+    ev_wake();
     return TRUE;
 }
 #else
+static int g_ev_wake[2] = { -1, -1 };
+static void ev_wake(void) {   /* also called in a signal handler: write only */
+    int keep = errno;
+    char c = 1;
+    if (g_ev_wake[1] >= 0 && write(g_ev_wake[1], &c, 1) < 0) {}   /* full: it will wake anyway */
+    errno = keep;
+}
 static void sig_handler(int sig) {
     if (g_sig_which) { signal(sig, SIG_DFL); raise(sig); return; }
     g_sig_which = (sig == SIGINT) ? 1 : 2;
+    ev_wake();
 }
 #endif
+
+static void ev_wake_make(void) {   /* before the first thread or signal that may use it */
+#ifdef _WIN32
+    if (!g_ev_wake) g_ev_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+#else
+    int fd[2];
+    if (g_ev_wake[0] < 0 && pipe(fd) == 0) {
+        for (int i = 0; i < 2; i++) { fcntl(fd[i], F_SETFD, FD_CLOEXEC); fcntl(fd[i], F_SETFL, fcntl(fd[i], F_GETFL) | O_NONBLOCK); }
+        g_ev_wake[0] = fd[0];
+        g_ev_wake[1] = fd[1];
+    }
+#endif
+}
 
 static void sig_install(void) {
     if (g_sig_installed) return;
@@ -14774,6 +14928,9 @@ HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
         if (c != NS_INVALID) {
             int cs = ns_alloc(false, 0, 2);
             if (cs < 0) { ns_closesock(c); return NS_FAILED(s->name, "too many open sockets (128)"); }
+#ifdef _WIN32
+            WSAEventSelect(c, NULL, 0);   /* it took over the listener's event, if the event loop watches that */
+#endif
             ns_tune(c);
 #ifdef TCP_NODELAY
             { int one = 1; setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one); }
@@ -15344,6 +15501,371 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
             return out;   /* nothing real to wait for, and a fake never really waits */
         }
         if (dl >= 0 && rt_mono_ms() >= dl) return out;
+    }
+}
+
+
+/* ---------------------------------------------------------------- the event loop (sys.events, event.fake(clock))
+   next(ms) sleeps in ONE system wait until something watched is ready, a timer is due or the time is up, and gives one event.Event.
+   A turn looks at every source without waiting (the sources take turns, so a busy one cannot starve the rest), and only when none is ready
+   it waits: Linux and macOS in poll, Windows in WaitForMultipleObjects. Readiness is always looked at again after a wait, so what woke it
+   never matters and a wake that finds nothing goes back to sleep. sys.events is one loop for the whole program; each fake has its own, moves its
+   clock instead of waiting, and may only watch fakes (as a real one only real things). */
+enum { EV_NET = 1, EV_PROC, EV_TIMER, EV_SIGNAL, EV_UI, EV_PLUGIN };
+static HpSource* hp_source_of(int64_t id);
+static int64_t hp_source_count(HpSource* s, bool take);
+typedef struct {
+    int kind;
+    int64_t id;
+    bool unknown;           /* the id was not open when it was given: reported once, so the program's next call says why */
+    bool told;              /* a program's end, or a stop request, was reported: it is reported once */
+    bool ready;             /* EV_NET, real: what the last look at the sockets said */
+    int64_t every, due;     /* EV_TIMER, in microseconds */
+    HuaVal* from;           /* a fake source: its capability, which must stay alive */
+} EvSrc;
+typedef struct { EvSrc* src; int n, room, at; int64_t timers; HuaVal* clock; } EvLoop;   /* clock: a fake's; NULL for the real loop */
+static EvLoop g_ev;
+
+HuaVal hua_sys_events(void) { return make_cap(CAP_EVENTS); }
+
+HuaVal hua_event_fake(HuaVal clock) {
+    if (clock.tag != HUA_CAP || !clock.as.cap->has_fake_ms) hua_fault("R814", "event.fake needs a fake clock: event.fake(time.fake_clock(0))");
+    HuaVal v = make_cap(CAP_EVENTS);
+    EvLoop* lp = (EvLoop*)xmalloc(sizeof *lp);
+    memset(lp, 0, sizeof *lp);
+    lp->clock = make_cap_box(clock);
+    v.as.cap->ptr = lp;
+    v.as.cap->is_fake = true;
+    return v;
+}
+
+static void ev_loop_gone(HuaCap* c) {
+    EvLoop* lp = (EvLoop*)c->ptr;
+    if (!lp) return;
+    c->ptr = NULL;
+    for (int i = 0; i < lp->n; i++) drop_cap_box(lp->src[i].from);
+    drop_cap_box(lp->clock);
+    xfree(lp->src);
+    xfree(lp);
+}
+
+static EvLoop* ev_loop(HuaVal cap) {
+    if (cap.tag != HUA_CAP || cap.as.cap->kind != CAP_EVENTS) hua_tag_fault("an event loop", cap);
+    return cap.as.cap->ptr ? (EvLoop*)cap.as.cap->ptr : &g_ev;
+}
+
+static EvSrc* ev_add(EvLoop* lp, int kind, int64_t id) {
+    if (lp->n == lp->room) {
+        int room = lp->room ? lp->room * 2 : 16;
+        size_t was = (size_t)lp->n * sizeof(EvSrc);
+        EvSrc* more = (EvSrc*)(lp->clock ? xmalloc((size_t)room * sizeof(EvSrc)) : malloc((size_t)room * sizeof(EvSrc)));   /* the real loop outlives every example */
+        if (!more) hua_fault("R809", "out of memory");
+        if (was) memcpy(more, lp->src, was);
+        if (lp->clock) xfree(lp->src); else free(lp->src);
+        lp->src = more;
+        lp->room = room;
+    }
+    EvSrc* s = &lp->src[lp->n++];
+    memset(s, 0, sizeof *s);
+    s->kind = kind;
+    s->id = id;
+    return s;
+}
+
+static EvSrc* ev_find(EvLoop* lp, int kind, int64_t id) {
+    for (int i = 0; i < lp->n; i++) if (lp->src[i].kind == kind && lp->src[i].id == id) return &lp->src[i];
+    return NULL;
+}
+
+static void ev_same_kind(EvLoop* lp, bool fake, const char* what) {
+    char why[160];
+    if (fake == (lp->clock != NULL)) return;
+    snprintf(why, sizeof why, fake ? "sys.events cannot watch a fake %s: use event.fake(clock)" : "event.fake cannot watch a real %s: use sys.events", what);
+    hua_fault("R814", why);
+}
+
+HuaVal hua_event_watch_ui(HuaVal cap, HuaVal ui) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, g_px_fake, "window");
+    if (ev_find(lp, EV_UI, 0)) return hua_nothing();
+    EvSrc* s = ev_add(lp, EV_UI, 0);
+    s->unknown = !lp->clock && !ui_is_open() && hua_px_event_count() == 0;
+    if (lp->clock) s->from = make_cap_box(ui);
+    return hua_nothing();
+}
+
+HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, ns_cap_fake(net), "network");
+    if (ev_find(lp, EV_NET, id.as.i)) return hua_nothing();
+    EvSrc* s = ev_add(lp, EV_NET, id.as.i);
+    s->unknown = !ns_get(net, id, NULL);
+    if (lp->clock) s->from = make_cap_box(net);
+    return hua_nothing();
+}
+
+HuaVal hua_event_watch_proc(HuaVal cap, HuaVal runner, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, runner.tag == HUA_CAP && runner.as.cap->fake_procs != NULL, "runner");
+    if (ev_find(lp, EV_PROC, id.as.i)) return hua_nothing();
+    EvSrc* s = ev_add(lp, EV_PROC, id.as.i);
+    s->unknown = !ps_get(id);
+    if (lp->clock) s->from = make_cap_box(runner);
+    return hua_nothing();
+}
+
+HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, watch.tag == HUA_CAP && watch.as.cap->is_fake, "stop signal");
+    if (!lp->clock) {
+        if (ev_find(lp, EV_SIGNAL, 0)) return hua_nothing();
+        ev_wake_make();
+    }
+    EvSrc* s = ev_add(lp, EV_SIGNAL, 0);
+    if (lp->clock) s->from = make_cap_box(watch);
+    return hua_nothing();
+}
+
+/* A plugin's source (hp_source_new), by the id its plugin gives. It leaves the loop when the handle that owns it is closed. */
+HuaVal hua_event_watch(HuaVal cap, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, false, "plugin source");
+    if (ev_find(lp, EV_PLUGIN, id.as.i)) return hua_nothing();
+    if (!hp_source_of(id.as.i)) hua_fault("R814", "ev.watch: no open plugin handle has an event source with this id");
+    ev_add(lp, EV_PLUGIN, id.as.i);
+    return hua_nothing();
+}
+
+static int64_t ev_now(EvLoop* lp) { return lp->clock ? hua_clock_mono_us(*lp->clock) : rt_mono_us(); }
+
+/* Every `ms` from now on, until the program ends. One that was missed is not made up for: the next is due at the next multiple. */
+HuaVal hua_event_timer(HuaVal cap, HuaVal ms) {
+    EvLoop* lp = ev_loop(cap);
+    if (ms.as.i < 1 || ms.as.i > 1000LL * 60 * 60 * 24 * 366) hua_fault("R814", "a timer takes 1 millisecond to 366 days");
+    EvSrc* s = ev_add(lp, EV_TIMER, ++lp->timers);
+    s->every = ms.as.i * 1000;
+    s->due = ev_now(lp) + s->every;
+    return hua_int(s->id);
+}
+
+/* Is there something for the program to take from it now: a whole line, or anything once it has ended? */
+static bool ev_proc_output(PsSlot* p) {
+    if (p->fake) return !p->adopted && p->fakepos < p->fakelen;
+    if (p->adopted || p->len == 0) return false;
+    return p->raw || p->state != 0 || p->len >= PS_BUF_CAP || memchr(p->buf, '\n', p->len) != NULL;
+}
+static bool ev_proc_ended(PsSlot* p) {
+    if (p->state != 0) return true;
+    return p->fake && !p->adopted && (!p->rw || p->in_closed);   /* a fake one ends when its output was taken */
+}
+
+/* Looks at every source without waiting. Drops what the program closed. */
+static void ev_look(EvLoop* lp) {
+    int keep = 0, at = 0;
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        bool gone = false;
+        if (s->kind == EV_NET) gone = !s->unknown && !ns_get_raw(s->id, NULL);
+        else if (s->kind == EV_PROC && !s->unknown) {
+            PsSlot* p = ps_get(hua_int(s->id));
+            if (p) ps_pump(p); else gone = true;
+        } else if (s->kind == EV_PLUGIN) gone = !hp_source_of(s->id);
+        else if (s->kind == EV_UI && !s->unknown && !lp->clock) {
+            ui_pump();
+            gone = !ui_is_open() && hua_px_event_count() == 0;
+        }
+        if (gone) { drop_cap_box(s->from); continue; }
+        if (i < lp->at) at++;
+        if (keep != i) lp->src[keep] = *s;
+        keep++;
+    }
+    lp->n = keep;
+    lp->at = at;
+    if (lp->clock) return;
+    ns_pollfd pf[NS_SLOTS];
+    EvSrc* who[NS_SLOTS];
+    int np = 0;
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        s->ready = false;
+        NsSlot* n = s->kind == EV_NET && !s->unknown ? ns_get_raw(s->id, NULL) : NULL;
+        if (!n || np == NS_SLOTS) continue;
+        memset(&pf[np], 0, sizeof pf[np]);
+        pf[np].fd = n->sock;
+        pf[np].events = n->pending ? POLLOUT : POLLIN;
+        who[np++] = s;
+    }
+    if (np > 0 && ns_poll(pf, np, 0) > 0)
+        for (int i = 0; i < np; i++) who[i]->ready = pf[i].revents != 0;
+}
+
+static bool ev_ready(EvLoop* lp, EvSrc* s, int64_t now) {
+    if (s->unknown) return true;
+    if (s->kind == EV_NET) return lp->clock ? ns_fake_ready(ns_get_raw(s->id, NULL)) : s->ready;
+    if (s->kind == EV_TIMER) return now >= s->due;
+    if (s->kind == EV_PLUGIN) return hp_source_count(hp_source_of(s->id), false) > 0;
+    if (s->kind == EV_SIGNAL) return !s->told && (s->from ? sig_get(*s->from) : (int)g_sig_which) != 0;
+    if (s->kind == EV_UI) return hua_px_event_count() > 0 || (!lp->clock && ui_due_us() == 0);
+    PsSlot* p = ps_get(hua_int(s->id));
+    return ev_proc_output(p) || (!s->told && ev_proc_ended(p));
+}
+
+/* The event of a source that is ready, and what giving it changes. */
+static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
+    EvSrc* s = &lp->src[i];
+    HuaVal id = hua_int(s->id);
+    lp->at = i + 1;
+    if (s->kind == EV_TIMER) {
+        s->due += ((now - s->due) / s->every + 1) * s->every;
+        return hua_choice_named("event.Timer", 3, "id", 1, id);
+    }
+    if (s->kind == EV_PLUGIN) return hua_choice_named("event.Plugin", 4, "id|count", 2, id, hua_int(hp_source_count(hp_source_of(s->id), true)));
+    if (s->kind == EV_SIGNAL) { s->told = true; return hua_choice_of("event.Stop", 5, 0); }
+    int kind = s->kind;
+    char text[PX_EV_LEN] = "quit";      /* what u.step says of a window that is not open */
+    if (kind == EV_UI && !s->unknown && !(lp->clock ? hua_px_event_pop(text, sizeof text) != 0 : ui_take(text))) text[0] = 0;
+    if (s->unknown) {
+        drop_cap_box(s->from);
+        memmove(s, s + 1, (size_t)(lp->n - i - 1) * sizeof *s);
+        lp->n--;
+        lp->at = i;
+    } else if (kind == EV_PROC && ev_proc_ended(ps_get(id))) s->told = true;
+    if (kind == EV_UI) return hua_choice_named("event.Ui", 0, "text", 1, hua_text(text));
+    if (kind == EV_NET) return hua_choice_named("event.Net", 1, "id", 1, id);
+    return hua_choice_named("event.Proc", 2, "id", 1, id);
+}
+
+#ifdef HUA_EV_TRACE
+static long g_ev_wakes = 0;   /* tests: how often the system wait came back */
+static void ev_trace(void) { fprintf(stderr, "ev: wake %ld\n", ++g_ev_wakes); }
+#else
+#define ev_trace() ((void)0)
+#endif
+
+/* The one wait: until something watched may be ready, or `until` (microseconds on rt_mono_us; -1: no limit). */
+#ifdef _WIN32
+static void ev_wait(EvLoop* lp, int64_t until) {
+    static HANDLE net = NULL, out = NULL;   /* one event for all sockets; one for all pipes */
+    HANDLE on[MAXIMUM_WAIT_OBJECTS];
+    DWORD n = 0;
+    bool unseen = false;   /* something here cannot be waited for: look again soon */
+    if (!net) { net = CreateEventW(NULL, TRUE, FALSE, NULL); out = CreateEventW(NULL, TRUE, FALSE, NULL); }
+    if (!net || !out) { Sleep(5); return; }
+    ResetEvent(net);
+    ResetEvent(out);
+    bool nets = false, outs = false;
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        if (s->kind == EV_NET) {
+            /* asked anew each time: the system then says at once what is ready already, so nothing is lost since the look */
+            NsSlot* k = ns_get_raw(s->id, NULL);
+            if (WSAEventSelect(k->sock, net, k->pending ? FD_CONNECT : FD_ACCEPT | FD_READ | FD_CLOSE) == 0) nets = true; else unseen = true;
+        } else if (s->kind == EV_PROC) {
+            PsSlot* p = ps_get(hua_int(s->id));
+            if (p->state == 0) { if (n < MAXIMUM_WAIT_OBJECTS - 5) on[n++] = p->proc; else unseen = true; }
+            if (p->rd && !p->told) {
+                char none;
+                p->told = (OVERLAPPED*)calloc(1, sizeof(OVERLAPPED));
+                if (!p->told) { unseen = true; continue; }
+                p->told->hEvent = out;
+                if (!ReadFile(p->rd, &none, 0, NULL, p->told) && GetLastError() != ERROR_IO_PENDING) { free(p->told); p->told = NULL; unseen = true; }
+            }
+            if (p->told) outs = true;
+        }
+    }
+    /* starting a read clears `out`, also when an earlier one had just ended: see for each whether it is over */
+    bool over = false;
+    for (int i = 0; outs && i < lp->n; i++) {
+        PsSlot* p = lp->src[i].kind == EV_PROC ? ps_get(hua_int(lp->src[i].id)) : NULL;
+        if (p && p->told && HasOverlappedIoCompleted(p->told)) { free(p->told); p->told = NULL; over = true; }
+    }
+    if (over) return;
+    if (nets) on[n++] = net;
+    if (outs) on[n++] = out;
+    if (g_ev_wake) on[n++] = g_ev_wake;
+    if (g_px_new && ev_find(lp, EV_UI, 0)) on[n++] = g_px_new;
+    int64_t left = until < 0 ? -1 : until - rt_mono_us();
+    if (until >= 0 && left <= 0) return;
+    if (unseen && (left < 0 || left > 20000)) left = 20000;
+    if (left >= 0) {
+        HANDLE t = rt_tick_in(left);
+        if (!t) { Sleep(5); return; }
+        on[n++] = t;
+    }
+    if (WaitForMultipleObjects(n, on, FALSE, INFINITE) == WAIT_FAILED) Sleep(5);
+    ev_trace();
+}
+#else
+static void ev_wait(EvLoop* lp, int64_t until) {
+    static struct pollfd* pf = NULL;
+    static int room = 0;
+    int n = 0;
+    bool unseen = false;   /* a program whose end the system cannot tell us: look again soon */
+    if (lp->n * 2 + 2 > room) {
+        room = lp->n * 2 + 32;
+        pf = (struct pollfd*)realloc(pf, (size_t)room * sizeof *pf);
+        if (!pf) hua_fault("R809", "out of memory");
+    }
+#define EV_FD(f, e) (pf[n].fd = (f), pf[n].events = (e), pf[n].revents = 0, n++)
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        if (s->kind == EV_NET) {
+            NsSlot* k = ns_get_raw(s->id, NULL);
+            EV_FD(k->sock, k->pending ? POLLOUT : POLLIN);
+        } else if (s->kind == EV_PROC) {
+            PsSlot* p = ps_get(hua_int(s->id));
+            if (p->adopted) {
+                if (p->state == 0) { if (p->fd >= 0) EV_FD(p->fd, POLLIN); else unseen = true; }
+                continue;
+            }
+            if (p->fd >= 0) EV_FD(p->fd, POLLIN);
+            if (p->state != 0) continue;
+            if (p->end_fd == 0) {
+                int fd = ad_watch(p->pid);
+                if (fd == -2) return;   /* it has just ended: the next look finds it */
+                if (fd >= 0) fcntl(fd, F_SETFD, FD_CLOEXEC);
+                p->end_fd = fd < 0 ? -1 : fd + 1;
+            }
+            if (p->end_fd > 0) EV_FD(p->end_fd - 1, POLLIN); else unseen = true;
+        }
+    }
+    if (g_ev_wake[0] >= 0) EV_FD(g_ev_wake[0], POLLIN);
+#undef EV_FD
+    int64_t left = until < 0 ? -1 : until - rt_mono_us();
+    if (until >= 0 && left <= 0) return;
+    if (unseen && (left < 0 || left > 20000)) left = 20000;
+    if (ev_find(lp, EV_UI, 0)) be_wait(pf, n, left);
+    else poll(pf, (nfds_t)n, left < 0 ? -1 : left > 2000000000LL ? 2000000 : (int)((left + 999) / 1000));
+    ev_trace();
+    char junk[64];
+    while (g_ev_wake[0] >= 0 && read(g_ev_wake[0], junk, sizeof junk) > 0) {}
+}
+#endif
+
+HuaVal hua_event_next(HuaVal cap, HuaVal ms) {
+    EvLoop* lp = ev_loop(cap);
+    int64_t now = ev_now(lp);
+    int64_t until = ms.as.i < 0 ? -1 : now + (ms.as.i > 1000000000000LL ? 1000000000000LL : ms.as.i) * 1000;
+    for (;;) {
+        rt_stop_point();
+        ev_look(lp);
+        now = ev_now(lp);
+        if (lp->at >= lp->n) lp->at = 0;
+        int64_t first = until;
+        for (int k = 0; k < lp->n; k++) {
+            int i = (lp->at + k) % lp->n;
+            if (ev_ready(lp, &lp->src[i], now)) return ev_give(lp, i, now);
+            if (lp->src[i].kind == EV_TIMER && (first < 0 || lp->src[i].due < first)) first = lp->src[i].due;
+            if (lp->src[i].kind == EV_UI && !lp->clock) {
+                int64_t due = ui_due_us();
+                if (due >= 0 && (first < 0 || now + due < first)) first = now + due;
+            }
+        }
+        if (until >= 0 && now >= until) return hua_choice_of("event.Idle", 6, 0);
+        if (until < 0 && lp->n == 0) hua_fault("R814", "event.next(-1) would wait for ever: nothing is watched (or all of it was closed) and there is no timer");
+        if (!lp->clock) { ev_wait(lp, first); continue; }
+        if (first < 0) return hua_choice_of("event.Idle", 6, 0);   /* nothing outside a fake can make anything ready */
+        hua_clock_sleep(*lp->clock, (first - now + 999) / 1000);
     }
 }
 
@@ -21487,6 +22009,8 @@ typedef struct {
     int stay;                  /* no_redirects */
     char* buf;                 /* data that has arrived and not been read yet */
     size_t len, cap;
+    size_t off;                /* how much at the front of buf was read already (read_bytes) */
+    int wants;                 /* not Windows: what the last pump waits for (HCW_*) */
     char err[1024];
     char* head; size_t headn;  /* the header lines of the final reply (malloc), NULL until they are here; `status` is set with them */
     char* method; char* url; char* body; char* hdrs;
@@ -21535,7 +22059,7 @@ static void rt_stream_free(RtStream* s) {
 #endif
     free(s->buf); free(s->method); free(s->url); free(s->body); free(s->hdrs); free(s->head);
     s->buf = s->head = NULL; s->method = s->url = s->body = s->hdrs = NULL;
-    s->len = s->cap = 0;
+    s->len = s->cap = s->off = 0;
     s->used = 0;
 }
 
@@ -21582,12 +22106,12 @@ static DWORD WINAPI rt_stream_worker(LPVOID arg) {
 /* Elsewhere the client of http_native_request is pumped a little each time the loop asks: it never waits (the sockets are
    non-blocking), so the program's own loop keeps running. */
 static void hc_sink_put(void* sp, const char* d, size_t n) { rt_stream_put((RtStream*)sp, d, n); }
-static void hc_sink_reset(void* sp) { RtStream* r = (RtStream*)sp; r->len = 0; if (r->buf) r->buf[0] = '\0'; }
+static void hc_sink_reset(void* sp) { RtStream* r = (RtStream*)sp; r->len = r->off = 0; if (r->buf) r->buf[0] = '\0'; }
 
 static void rt_stream_pump(RtStream* s) {
     if (s->state != 0 || !s->hc) return;
     HttpC* c = (HttpC*)s->hc;
-    int w = hc_pump(c);
+    int w = s->wants = hc_pump(c);
     if (c->head) { s->head = c->head; s->headn = c->headn; s->status = c->status; c->head = NULL; }
     if (w >= 0) return;
     if (c->failed) { snprintf(s->err, sizeof(s->err), "%s", c->ewhy); s->state = 2; }
@@ -21673,19 +22197,78 @@ static RtStream* rt_stream_get(HuaVal id) {
     return s->used && !s->orphan ? s : NULL;   /* a closed one may still wait for its thread */
 }
 
+/* What is before `off` was given out by read_bytes. Moved only when it is at least half, so many small reads stay cheap. */
+static void rt_stream_used(RtStream* s, size_t n) {
+    s->off += n;
+    if (s->off < s->len && s->off * 2 < s->len) return;
+    memmove(s->buf, s->buf + s->off, s->len - s->off);
+    s->len -= s->off;
+    s->off = 0;
+    s->buf[s->len] = '\0';
+}
+
+/* client.read_bytes(id, max, ms) and runner.read_bytes(id, max, ms): up to max bytes as soon as there is one; empty when none came within
+   ms (-1: no limit, 0: do not wait); Absent when it is over and everything was read. */
+static int64_t rb_max(HuaVal max) {
+    if (max.as.i < 1) hua_fault("R814", "read_bytes: max must be at least 1");
+    return max.as.i > (int64_t)8 * 1024 * 1024 ? (int64_t)8 * 1024 * 1024 : max.as.i;
+}
+/* ms until `end`, at most `most`; end < 0: no limit */
+static int rb_left(int64_t end, int most) {
+    int64_t left = end < 0 ? most : end - rt_mono_ms();
+    return left < 0 ? 0 : left > most ? most : (int)left;
+}
+static int64_t rb_end(HuaVal ms) { return ms.as.i < 0 ? -1 : rt_mono_ms() + (ms.as.i > 1000000000000LL ? 1000000000000LL : ms.as.i); }
+
+HuaVal hua_http_read_bytes(HuaVal cap, HuaVal id, HuaVal max, HuaVal ms) {
+    (void)cap;
+    size_t want = (size_t)rb_max(max);
+    int64_t end = rb_end(ms);
+    for (;;) {
+        RtStream* s = rt_stream_get(id);
+        if (!s) return hua_absent();
+#ifdef _WIN32
+        EnterCriticalSection(RT_CS(s));
+#else
+        rt_stream_pump(s);
+#endif
+        size_t have = s->len - s->off;
+        int state = s->state;
+        HuaVal out = hua_nothing();
+        if (have > want) have = want;
+        if (have > 0) { out = hua_bytes_n(s->buf + s->off, have); rt_stream_used(s, have); }
+#ifdef _WIN32
+        LeaveCriticalSection(RT_CS(s));
+#endif
+        if (have > 0) return hua_hold(out);
+        if (state != 0) return hua_absent();
+        int left = rb_left(end, 1000);
+        if (left == 0) return hua_hold(hua_bytes_n("", 0));
+#ifdef _WIN32
+        Sleep(left < 2 ? 1 : 2);
+#else
+        HttpC* c = (HttpC*)s->hc;
+        struct pollfd pf = { c->fd, s->wants == HCW_OUT ? POLLOUT : POLLIN, 0 };
+        int due = hc_wait_ms(c);
+        poll(&pf, 1, due < left ? due : left);
+#endif
+    }
+}
+
 HuaVal hua_http_read(HuaVal cap, HuaVal id) {
     (void)cap;
     RtStream* s = rt_stream_get(id);
     if (!s) return hua_text("");
 #ifdef _WIN32
     EnterCriticalSection(RT_CS(s));
-    HuaVal out = hua_text(s->buf ? s->buf : "");
-    s->len = 0;
+    HuaVal out = hua_text(s->buf ? s->buf + s->off : "");
+    s->len = s->off = 0;
     if (s->buf) s->buf[0] = '\0';
     LeaveCriticalSection(RT_CS(s));
     return out;
 #else
     rt_stream_pump(s);
+    if (s->off) { memmove(s->buf, s->buf + s->off, s->len - s->off); s->len -= s->off; s->off = 0; s->buf[s->len] = '\0'; }   /* what read_bytes took */
     size_t hold = 0;
     size_t give = s->len > hold ? s->len - hold : 0;
     char* tmp = (char*)malloc(give + 1);
@@ -22104,7 +22687,7 @@ static int dlg_run_file(HuaVal title, HuaVal exts, const char* deflt, int save, 
     file[0] = 0;
     if (deflt && deflt[0]) { wchar_t* wd = fs_wide(deflt); wcsncpy(file, wd, DLG_BUF - 2); file[DLG_BUF - 2] = 0; xfree(wd); }
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = GetActiveWindow();
+    ofn.hwndOwner = ui_active_window();
     ofn.lpstrFilter = filter;
     ofn.nFilterIndex = 1;
     ofn.lpstrFile = file;
@@ -22445,7 +23028,7 @@ HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title) {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     BROWSEINFOW bi;
     memset(&bi, 0, sizeof(bi));
-    bi.hwndOwner = GetActiveWindow();
+    bi.hwndOwner = ui_active_window();
     bi.lpszTitle = wt;
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     LPITEMIDLIST pidl = SHBrowseForFolderW(&bi);
@@ -23079,6 +23662,7 @@ static __thread HpCall* g_hp_call;
 #endif
 
 void hua_hp_begin(HpCall* c, const char* where) {
+    rt_stop_point();
     memset(c, 0, sizeof *c);
     c->where = where;
     g_hp_call = c;
@@ -23494,6 +24078,307 @@ const char* hp_list_text(const HpList* l, int64_t i, int64_t* n) {
 /* ---- the result ---- */
 static void hp_call_free(HpCall* c) { free(c->data); free(c->msg); c->data = NULL; c->msg = NULL; }
 
+/* ---- C interface 2: event sources, queues and threads that belong to a handle (see hua_plugin.h)
+   What a plugin's thread shares with the program is the count of a source, the two counters of a queue and the wake of the event loop,
+   nothing else: no value, no reference count and no allocation is ever touched there. Every open handle of such a plugin is in a list,
+   newest first; it leaves it when its last reference goes, and what is left is closed when the program ends. */
+#if defined(_MSC_VER) && !defined(__clang__)
+static int64_t hp_get(const volatile int64_t* p) { return ReadAcquire64((const volatile LONG64*)p); }
+static void hp_set(volatile int64_t* p, int64_t v) { WriteRelease64((volatile LONG64*)p, v); }
+static int64_t hp_add(volatile int64_t* p, int64_t v) { return InterlockedExchangeAdd64((volatile LONG64*)p, v); }
+static int64_t hp_swap(volatile int64_t* p, int64_t v) { return InterlockedExchange64((volatile LONG64*)p, v); }
+#else
+static int64_t hp_get(const volatile int64_t* p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+static void hp_set(volatile int64_t* p, int64_t v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+static int64_t hp_add(volatile int64_t* p, int64_t v) { return __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL); }
+static int64_t hp_swap(volatile int64_t* p, int64_t v) { return __atomic_exchange_n(p, v, __ATOMIC_ACQ_REL); }
+#endif
+
+struct HpSource { volatile int64_t count; int64_t id; HpSource* next; };
+struct HpQueue {
+    HpQueue* next; int64_t size;
+    char apart1[64]; volatile int64_t wrote;   /* bytes ever written: only the writer changes it */
+    char apart2[64]; volatile int64_t took;    /* bytes ever read: only the reader changes it */
+    char apart3[64]; uint8_t data[1];
+};
+typedef struct HpOwn { HpSource* src; HpQueue* q; HuaCap* cap; const char* where; struct HpOwn* newer; struct HpOwn* older; } HpOwn;
+static HpOwn* g_hp_newest = NULL;
+static volatile int64_t g_hp_open = 0;     /* how many are in the list */
+static volatile int64_t g_hp_stop = 0;     /* a stop signal the program did not ask to handle itself */
+static volatile int64_t g_hp_busy = 0;     /* the name (a string literal) of the handle being closed, for the message */
+
+static HpOwn* hp_own(HpCall* c) {
+    if (!c->own) c->own = (HpOwn*)calloc(1, sizeof(HpOwn));
+    return c->own;
+}
+
+static void hp_own_free(HpOwn* o) {
+    if (!o) return;
+    while (o->src) { HpSource* n = o->src->next; free(o->src); o->src = n; }
+    while (o->q) { HpQueue* n = o->q->next; free(o->q); o->q = n; }
+    free(o);
+}
+
+HpSource* hp_source_new(HpCall* c) {
+    static int64_t ids = 0;
+    HpOwn* o = c ? hp_own(c) : NULL;
+    HpSource* s = o ? (HpSource*)calloc(1, sizeof *s) : NULL;
+    if (!s) return NULL;
+    ev_wake_make();
+    s->id = ++ids;
+    s->next = o->src;
+    o->src = s;
+    return s;
+}
+int64_t hp_source_id(const HpSource* s) { return s ? s->id : 0; }
+void hp_source_post(HpSource* s, int64_t n) {
+    if (s && n > 0 && hp_add(&s->count, n) == 0) ev_wake();   /* the first since the program looked: a count that waits already has woken it */
+}
+
+static HpSource* hp_source_of(int64_t id) {
+    for (HpOwn* o = g_hp_newest; o; o = o->older)
+        for (HpSource* s = o->src; s; s = s->next) if (s->id == id) return s;
+    return NULL;
+}
+static int64_t hp_source_count(HpSource* s, bool take) { return !s ? 0 : take ? hp_swap(&s->count, 0) : hp_get(&s->count); }
+
+HpQueue* hp_queue_new(HpCall* c, int64_t bytes) {
+    if (!c || bytes < 1 || bytes > 1073741824) return NULL;
+    HpOwn* o = hp_own(c);
+    HpQueue* q = o ? (HpQueue*)calloc(1, sizeof *q + (size_t)bytes) : NULL;
+    if (!q) return NULL;
+    q->size = bytes;
+    q->next = o->q;
+    o->q = q;
+    return q;
+}
+
+int64_t hp_queue_write(HpQueue* q, const void* p, int64_t n) {
+    if (!q || !p) return 0;
+    int64_t w = q->wrote, room = q->size - (w - hp_get(&q->took));
+    if (n > room) n = room;
+    if (n <= 0) return 0;
+    int64_t at = w % q->size, one = n < q->size - at ? n : q->size - at;
+    memcpy(q->data + at, p, (size_t)one);
+    if (n > one) memcpy(q->data, (const uint8_t*)p + one, (size_t)(n - one));
+    hp_set(&q->wrote, w + n);
+    return n;
+}
+
+int64_t hp_queue_read(HpQueue* q, void* p, int64_t n) {
+    if (!q || !p) return 0;
+    int64_t r = q->took, have = hp_get(&q->wrote) - r;
+    if (n > have) n = have;
+    if (n <= 0) return 0;
+    int64_t at = r % q->size, one = n < q->size - at ? n : q->size - at;
+    memcpy(p, q->data + at, (size_t)one);
+    if (n > one) memcpy((uint8_t*)p + one, q->data, (size_t)(n - one));
+    hp_set(&q->took, r + n);
+    return n;
+}
+
+/* ---- closing. A guard thread ends the program when closing takes over 2 seconds; one guard covers all the handles closed at the end. */
+#define HP_CLOSE_MS 2000
+static size_t hp_late_line(char* buf, size_t room) {   /* no stdio: it also runs in a signal handler */
+    const char* part[3] = { "hua: a thread of the native plugin did not stop within 2 seconds (the handle of ", (const char*)(intptr_t)hp_get(&g_hp_busy), "); the program ends without it\n" };
+    size_t n = 0;
+    if (!part[1]) part[1] = "a native rule";
+    for (int i = 0; i < 3; i++) for (const char* s = part[i]; *s && n < room; s++) buf[n++] = *s;
+    return n;
+}
+#ifdef _WIN32
+static HANDLE g_hp_closed = NULL, g_hp_guard = NULL;
+static void hp_say_late(void) {
+    char line[300];
+    DWORD put;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)hp_late_line(line, sizeof line), &put, NULL);
+}
+static DWORD WINAPI hp_guard(LPVOID arg) {
+    (void)arg;
+    if (WaitForSingleObject(g_hp_closed, HP_CLOSE_MS) == WAIT_TIMEOUT) { hp_say_late(); TerminateProcess(GetCurrentProcess(), (UINT)g_end_code); }
+    return 0;
+}
+static bool hp_guard_on(void) {
+    if (g_hp_guard) return false;
+    if (!g_hp_closed) g_hp_closed = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (g_hp_closed) g_hp_guard = CreateThread(NULL, 0, hp_guard, NULL, 0, NULL);
+    return g_hp_guard != NULL;
+}
+static void hp_guard_off(void) {
+    SetEvent(g_hp_closed);
+    WaitForSingleObject(g_hp_guard, INFINITE);
+    CloseHandle(g_hp_guard);
+    g_hp_guard = NULL;
+}
+#else
+static int g_hp_closed[2];
+static pthread_t g_hp_guard;
+static bool g_hp_guarded = false;
+static void hp_say_late(void) {
+    char line[300];
+    if (write(2, line, hp_late_line(line, sizeof line)) < 0) {}
+}
+static void* hp_guard(void* arg) {
+    (void)arg;
+    struct pollfd p = { g_hp_closed[0], POLLIN, 0 };
+    if (poll(&p, 1, HP_CLOSE_MS) == 0) { hp_say_late(); _exit(g_end_code); }
+    return NULL;
+}
+static bool hp_guard_on(void) {
+    sigset_t all, was;
+    if (g_hp_guarded || pipe(g_hp_closed) != 0) return false;
+    fcntl(g_hp_closed[0], F_SETFD, FD_CLOEXEC);
+    fcntl(g_hp_closed[1], F_SETFD, FD_CLOEXEC);
+    sigfillset(&all);   /* signals stay with the program's own thread */
+    pthread_sigmask(SIG_SETMASK, &all, &was);
+    g_hp_guarded = pthread_create(&g_hp_guard, NULL, hp_guard, NULL) == 0;
+    pthread_sigmask(SIG_SETMASK, &was, NULL);
+    if (!g_hp_guarded) { close(g_hp_closed[0]); close(g_hp_closed[1]); }
+    return g_hp_guarded;
+}
+static void hp_guard_off(void) {
+    close(g_hp_closed[1]);   /* the guard sees the end of the pipe */
+    pthread_join(g_hp_guard, NULL);
+    close(g_hp_closed[0]);
+    g_hp_guarded = false;
+}
+#endif
+
+static void hp_handle_close(HuaCap* c) {
+    void* p = c->ptr;
+    HpOwn* o = c->own;
+    c->ptr = NULL;
+    c->own = NULL;
+    if (!o) { c->close_fn(p); return; }
+    if (o->newer) o->newer->older = o->older; else g_hp_newest = o->older;
+    if (o->older) o->older->newer = o->newer;
+    hp_set(&g_hp_busy, (int64_t)(intptr_t)o->where);
+    bool mine = hp_guard_on();
+    c->close_fn(p);
+    if (mine) hp_guard_off();
+    hp_add(&g_hp_open, -1);
+    hp_own_free(o);
+}
+
+static void hp_close_all(void) {
+    if (!g_hp_newest) return;
+    fflush(stdout);   /* the guard may end the program without the usual flush */
+    hp_set(&g_hp_busy, (int64_t)(intptr_t)g_hp_newest->where);
+    bool mine = hp_guard_on();
+    while (g_hp_newest) hp_handle_close(g_hp_newest->cap);
+    if (mine) hp_guard_off();
+}
+
+/* ---- the first stop signal of a program that does not use sys.signals: it only sets a flag, the program closes its handles at its next
+   call that may wait or that goes to a plugin (rt_stop_point), and then it ends by the signal as it always did. 2 seconds in all. */
+#ifdef _WIN32
+static HANDLE g_hp_stopped = NULL;
+static BOOL WINAPI hp_on_stop(DWORD t) {
+    (void)t;
+    if (hp_get(&g_hp_open) == 0 || hp_swap(&g_hp_stop, 1)) return FALSE;
+    ev_wake();
+    if (WaitForSingleObject(g_hp_stopped, HP_CLOSE_MS) == WAIT_TIMEOUT) hp_say_late();
+    return FALSE;   /* the default action ends the program */
+}
+static void hp_stop_install(void) {
+    if (g_sig_installed) return;
+    g_hp_stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (g_hp_stopped) SetConsoleCtrlHandler(hp_on_stop, TRUE);
+}
+static void rt_stop_point(void) {
+    if (!hp_get(&g_hp_stop)) return;
+    hp_close_all();
+    fflush(stdout);
+    SetEvent(g_hp_stopped);
+    Sleep(INFINITE);
+}
+#else
+static void hp_die(int sig) {
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void hp_on_alarm(int sig) { (void)sig; hp_say_late(); hp_die((int)hp_get(&g_hp_stop)); _exit(1); }
+static void hp_on_stop(int sig) {
+    if (hp_get(&g_hp_open) == 0 || hp_swap(&g_hp_stop, sig)) { hp_die(sig); return; }
+    ev_wake();
+    signal(SIGALRM, hp_on_alarm);
+    alarm(HP_CLOSE_MS / 1000);
+}
+static void hp_stop_install(void) {
+    if (g_sig_installed) return;
+    for (int i = 0; i < 2; i++) {
+        struct sigaction sa;
+        int sig = i ? SIGTERM : SIGINT;
+        if (sigaction(sig, NULL, &sa) != 0 || sa.sa_handler != SIG_DFL) continue;   /* ignored (nohup) stays ignored */
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = hp_on_stop;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        sigaction(sig, &sa, NULL);
+    }
+}
+static void rt_stop_point(void) {
+    int sig = (int)hp_get(&g_hp_stop);
+    if (!sig) return;
+    hp_close_all();
+    fflush(stdout);
+    hp_die(sig);
+}
+#endif
+
+/* clock.sleep while a plugin's handle is open: a stop signal, which may come to another thread, must end it. False: sleep as usual. */
+static bool rt_nap(int64_t ms) {
+    if (hp_get(&g_hp_open) == 0) return false;
+    int64_t end = rt_mono_ms() + ms;
+    if (end < ms) end = INT64_MAX;
+    for (;;) {
+        rt_stop_point();
+        int64_t left = end - rt_mono_ms();
+        if (left <= 0) return true;
+        if (left > 1000000000) left = 1000000000;
+#ifdef _WIN32
+        WaitForSingleObject(g_ev_wake, (DWORD)left);
+#else
+        struct pollfd p = { g_ev_wake[0], POLLIN, 0 };
+        char junk[64];
+        poll(&p, 1, (int)left);
+        while (read(g_ev_wake[0], junk, sizeof junk) > 0) {}
+#endif
+    }
+}
+
+static void hp_handle_open(HuaCap* cap, HpCall* c) {
+    static bool first = true;
+    HpOwn* o = hp_own(c);
+    if (!o) hua_fault("R809", "out of memory");
+    c->own = NULL;
+    if (first) { first = false; ev_wake_make(); atexit(hp_close_all); hp_stop_install(); }
+    o->cap = cap;
+    o->where = c->where;
+    o->older = g_hp_newest;
+    if (g_hp_newest) g_hp_newest->newer = o;
+    g_hp_newest = o;
+    cap->own = o;
+    hp_add(&g_hp_open, 1);
+}
+
+int32_t hp_window(HpCall* c, HpWindow* w) {
+    if (!c || !w) return 0;
+    w->window = w->display = NULL;
+    if (!c->ui || g_px_fake || !ui_is_open()) return 0;
+#ifdef _WIN32
+    px_lock();
+    w->window = g_ui_hwnd;
+    px_unlock();
+#elif defined(__APPLE__)
+    w->window = mo0((id)g_sw[0].nat, "contentView");   /* UNTESTED-MAC */
+#elif defined(__linux__) && ULONG_MAX > 0xffffffffUL && !defined(HUA_NO_X11)
+    w->window = (void*)g_sw[0].xwin;
+    w->display = g_xdpy;
+#endif
+    return w->window != NULL;
+}
+
 HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVal scalar, const char* type_name, void (*close_fn)(void*), void* hptr) {
     HuaVal out;
     const char* why = NULL;
@@ -23502,6 +24387,15 @@ HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVa
     int made = rc == 0 && !c->failed;
     HpPin* kept = NULL;
     hp_pins_settle(c, made && rkind == HP_R_HANDLE && hptr ? &kept : NULL);
+    if (c->abi >= 2) {
+        if (rkind != HP_R_HANDLE && c->own) { hp_own_free(c->own); hp_unfailable(c->where, "made an event source or a queue, but gives no handle that could own it"); }
+        if (!made || !hptr) {
+            if (hptr && close_fn) close_fn(hptr);
+            hptr = NULL;
+            hp_own_free(c->own);
+            c->own = NULL;
+        }
+    }
     if (c->refused && !made) {
         static const char no[] = "access denied: this native plugin cannot open files in a folder limited by within() or read_only()";
         const char* wh = c->where;
@@ -23559,6 +24453,7 @@ HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVa
             case_cap(val.as.cap);
             val.as.cap->type_name = type_name;
             val.as.cap->pins = kept;
+            if (c->abi >= 2) hp_handle_open(val.as.cap, c);
             break;
     }
     if (why) {

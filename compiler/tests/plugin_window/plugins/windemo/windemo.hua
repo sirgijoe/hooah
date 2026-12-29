@@ -1,0 +1,13 @@
+// windemo: reads the title of the program's real window through hp_window (ABI 2). For compiler/tests/plugin_window only.
+use windemo_raw
+use ui
+
+// Absent: no real window is open
+>> title(ui.fake()).or(Hold("?")) == Absent
+rule title(u ui.Ui) Text? fails Text
+    _ = u.mods()
+    when windemo_raw.title()
+        Pass(t) => Pass(t)
+        Fail(e) => Fail(e.msg)
+    end
+end

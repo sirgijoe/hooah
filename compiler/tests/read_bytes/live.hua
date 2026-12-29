@@ -1,0 +1,115 @@
+// read_bytes for real, on every system: every byte value comes back from an HTTP server (this program itself) and from a child, in pieces.
+// Run by run.sh and run.ps1 as `live <this program's file name>`.
+use event
+
+// n bytes with every value in them but `without`
+rule pattern(n Int, without Int) Bytes
+    b = Buffer(n)
+    each i from 0..n
+        x = (i * 7 + i div 256) % 256
+        if x == without
+            x = 0
+        end
+        b[i] = x
+    end
+    b.to_bytes
+end
+
+rule say(out io.Out, good Bool, what Text)
+    if good
+        out.print("ok " + what)
+    else
+        out.print("FAIL " + what)
+    end
+end
+
+rule same(parts [Bytes], whole Bytes) Bool
+    at = 0
+    each b from parts
+        if at + b.len > whole.len or whole[at..at + b.len] != b
+            return false
+        end
+        at += b.len
+    end
+    at == whole.len
+end
+
+rule from_http(out io.Out, n net.Net, c http.Client, clock time.Clock) fails net.Error
+    body = pattern(300000, -1)
+    srv = n.listen("127.0.0.1:0")?
+    defer n.close(srv)
+    id = c.stream("GET", f"http://127.0.0.1:{n.local_port(srv)}/x", "", {})
+    defer c.close(id)
+    t0 = clock.mono_ms()
+    none = c.read_bytes(id, 100, 60).or(Bytes("?"))
+    say(out, none.len == 0 and clock.mono_ms() - t0 >= 55, "nothing within ms is empty, after ms")
+    conn = n.accept(srv, 5000)?
+    defer n.close(conn)
+    _ = n.read(conn, 10000, 5000)?
+    n.write(conn, f"HTTP/1.1 200 OK\r\nContent-Length: {body.len}\r\nContent-Type: application/octet-stream\r\n\r\n")?
+    got = [Bytes]()
+    total = 0
+    most = 0
+    each k from 0..6
+        n.write(conn, body[k * 50000..k * 50000 + 50000])?
+        while total < k * 50000 + 50000
+            b = c.read_bytes(id, 7001, 5000).or(Bytes(""))
+            if b.len == 0
+                say(out, false, f"HTTP: stuck after {total} bytes, {c.state(id)}")
+                return Pass(Nothing)
+            end
+            most = most.max(b.len)
+            total += b.len
+            got.add(b)
+        end
+    end
+    say(out, same(got, body) and most <= 7001 and got.len >= 43, f"{total} bytes from HTTP in pieces")
+    say(out, c.read_bytes(id, 10, 5000) == Absent and c.state(id) == "done:200", "then Absent, " + c.state(id))
+    Pass(Nothing)
+end
+
+rule from_child(out io.Out, r proc.Runner, ev event.Loop, me Text)
+    want = pattern(200000, 10)
+    kid = r.start(me, ["child"], "")
+    defer r.close(kid)
+    say(out, r.read_bytes(kid, 10, 0).or(Bytes("?")).len == 0, "a child that said nothing yet")
+    ev.watch_proc(r, kid)
+    got = [Bytes]()
+    turns = 0
+    ended = false
+    while not ended
+        if ev.next(10000) == event.Idle
+            break
+        end
+        turns += 1
+        while true
+            when r.read_bytes(kid, 6000, 0)
+                Hold(b) =>
+                    if b.len == 0
+                        break
+                    end
+                    got.add(b)
+                Absent =>
+                    ended = true
+                    break
+            end
+        end
+    end
+    say(out, same(got, want) and turns >= 4, "200000 bytes without a line end from a child, as they come")
+    say(out, r.state(kid) == "done:0", "the child: " + r.state(kid))
+end
+
+rule main(sys) fails net.Error
+    if sys.args[0] == "child"
+        b = pattern(200000, 10)
+        sys.clock.sleep(300)
+        each i from 0..4
+            sys.out.write_bytes(b[i * 50000..i * 50000 + 50000])
+            sys.clock.sleep(60)
+        end
+        return Pass(Nothing)
+    end
+    from_http(sys.out, sys.net, sys.http, sys.clock)?
+    from_child(sys.out, sys.proc, sys.events, path.join(sys.app_dir(), sys.args[0]))
+    Pass(Nothing)
+end
