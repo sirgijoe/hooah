@@ -119,7 +119,7 @@
     },
     "stream": {
       "version": "0.1.0",
-      "manifest": "sha256:8b6c18420584abcd5f634ff2cfcb27f27bef2d44a331a91369d55dada2c5ad10"
+      "manifest": "sha256:22f3d1afcdef74efea13c83df6e90685a1b0a15c158e9f4745c50adb592b1682"
     },
     "sysinfo": {
       "version": "0.1.0",

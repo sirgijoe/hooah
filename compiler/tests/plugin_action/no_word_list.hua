@@ -1,0 +1,6 @@
+// a plugin that takes a list of actions needs the word
+use actlist
+
+rule main(sys)
+    sys.print(actlist.size(2))
+end

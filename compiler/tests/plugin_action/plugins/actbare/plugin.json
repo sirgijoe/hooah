@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "actbare",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "actbare"
+  ],
+  "fm": "FM-actbare.md",
+  "fake": "",
+  "files": {
+    "actbare.hua": "sha256:ea678b3480da07b63f11d3da6d154f1f75a09ee616f8b2f489479f6b900e9209",
+    "FM-actbare.md": "sha256:2310d6e0be292318d1c121853b4d81bb26a82e7c7465a27fc826813c1e334c7a"
+  }
+}

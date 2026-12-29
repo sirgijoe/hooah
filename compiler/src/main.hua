@@ -282,8 +282,8 @@ rule _manifest_errors(m Manifest, keys [Text], nkeys [Text], folder Text) [Text]
     errs = _native_errors(m, nkeys, errs)
     errs = _data_errors(m, errs)
     each need from m.needs
-        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "event", "env", "keyring", "local", "audio", "mic", "midi", "ui"])
-            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, local, audio, mic, midi, ui")
+        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "event", "env", "keyring", "local", "audio", "mic", "midi", "ui", "action"])
+            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, local, audio, mic, midi, ui, action")
         end
     end
     each rq from m.requires
@@ -1240,7 +1240,12 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
                             bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin cannot open dialogs")
                         end
                         if tw == "action"
-                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{ast.show_types(pa.ty)}`; an `action` may hold any capability, so a plugin takes a `rule` value instead")
+                            // what it holds is said by the call that hands it over, so the manifest has to say that it takes one
+                            if "action" in m.needs
+                                used.add("action")
+                            else
+                                bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{ast.show_types(pa.ty)}`, which is or holds an `action`; an action may hold any capability: add \"action\" to needs, or take a `rule` value")
+                            end
                         end
                         cw = _cap_word(tw)
                         if cw != ""
@@ -1381,7 +1386,7 @@ rule _trust(folder Text, files fs.Files, app_dir Text, env_root Text?, out io.Ou
     out.print(f"trusted {m.name} {m.version} in {tpath}")
     out.print(f"note: `{m.name}` is native code. It runs with full access to this machine and your account; its `needs` list does not limit it. Keep this trust only if you trust whoever wrote it.")
     each nd from m.needs
-        what = {"audio": "play sound", "mic": "use the microphone", "midi": "use the MIDI ports"}.get(nd).or("")
+        what = {"audio": "play sound", "mic": "use the microphone", "midi": "use the MIDI ports", "action": "be handed actions (its Hooah code can then use whatever your program puts in one; its C code is never handed one)"}.get(nd).or("")
         if what != ""
             out.print(f"note: `{m.name}` asks to {what} (`{nd}` in its needs).")
         end

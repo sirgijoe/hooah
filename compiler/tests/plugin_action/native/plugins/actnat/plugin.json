@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "name": "actnat",
+  "version": "1.0.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "action"
+  ],
+  "requires": [],
+  "modules": [
+    "actnat",
+    "actnat_raw"
+  ],
+  "fm": "FM-actnat.md",
+  "fake": "",
+  "native": {
+    "abi": 1,
+    "sources": [
+      "native/actnat.c"
+    ],
+    "include": [],
+    "defines": [],
+    "system_libs": {},
+    "upstream": {},
+    "audit": "native/AUDIT.txt"
+  },
+  "files": {
+    "actnat.hua": "sha256:cff7e6a0cc7e12fe11a89aa280f98247a37e2a6b4cba388b19da430e6251307f",
+    "FM-actnat.md": "sha256:6969df87a779326694d440424c5b2a5fc48deb5d4f72d2936e95afc43f777288",
+    "actnat_raw.hua": "sha256:51437cb51870be852b65875dd4f865f01f96e051c1d9a2ccc2b233bd8283b8e4",
+    "native/actnat.c": "sha256:e31fa0a71d4c8bfef4a3cd142b4ec019c03b5ccf4e4dbfaad346cb3574d9b22e",
+    "native/AUDIT.txt": "sha256:c63de4c3af26817acbdbcf3b680204d3f721915eb14cf2f6d4e03310b8df736e"
+  }
+}

@@ -9,7 +9,7 @@
 - **`stream.Error`:** `Closed` (used after `close`), `TimedOut` (nothing within `ms`; over TLS also while the handshake goes on), `Failed(reason)` (the text of the error underneath). Closing twice is harmless.
 - **Waiting:** `s.watch(ev)`, then `ev.next(ms)` gives `event.Net(s.id)` when there is something to read or accept (`event.Proc(s.id)` for a child). `s.unwatch(ev)` stops that until the next `watch`: use it while you must not read yet, or `next` gives the same event at once, for ever; what waits stays there. No event says that a slow peer takes bytes again: while you owe it some, wait a few ms at a time.
 - **Test:** `stream.fake()` -> `stream.Pair`: what `.a` writes, `.b` reads. An `event.fake` loop can watch both.
-- A record of actions is a capability: keep it in a variable, a record or a list, and go through a list with `each` (`.any` and `.keep` take no actions). A plugin cannot take a `stream.Stream` as a parameter (a plugin takes no `action`), so code that is given streams belongs to your program.
+- A record of actions is a capability: keep it in a variable, a record or a list, and go through a list with `each` (`.any` and `.keep` take no actions). A plugin takes a stream only when its `needs` lists `action`.
 
 ```
 use stream

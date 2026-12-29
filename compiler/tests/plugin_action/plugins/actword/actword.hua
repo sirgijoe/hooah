@@ -1,0 +1,4 @@
+// actword: a word that is not one.
+rule size(n Int) Int
+    n * 2
+end

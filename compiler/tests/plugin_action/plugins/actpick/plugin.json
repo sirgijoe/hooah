@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "actpick",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "action"
+  ],
+  "requires": [],
+  "modules": [
+    "actpick"
+  ],
+  "fm": "FM-actpick.md",
+  "fake": "",
+  "files": {
+    "actpick.hua": "sha256:e0a2ebe57fd3e684e6ef6de4cb76deb4d757d2bf42c28f8307c343b94a39b8db",
+    "FM-actpick.md": "sha256:4cc3b1e429563ee7c4122a91821b7591ab7a0bb983a8438013bdaccb637c3b32"
+  }
+}

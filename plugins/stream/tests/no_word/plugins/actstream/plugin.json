@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "actstream",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "net",
+    "local",
+    "proc",
+    "event"
+  ],
+  "requires": [
+    "stream 0.1.0"
+  ],
+  "modules": [
+    "actstream"
+  ],
+  "fm": "FM-actstream.md",
+  "fake": "",
+  "files": {
+    "actstream.hua": "sha256:fe1c21958d188c99a810359c310a8bd761aefff2a144321ff770aab5f757c4d7",
+    "FM-actstream.md": "sha256:2ef918518c03a3cd1fac444a805778fde5bd300e1d874505ee59460708ad6a20"
+  }
+}

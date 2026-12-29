@@ -1,0 +1,6 @@
+// a plugin that takes a stream.Stream needs the word
+use actstream
+
+rule main(sys)
+    sys.print(actstream.size(2))
+end

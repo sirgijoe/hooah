@@ -1,0 +1,14 @@
+// actout: nor to the output.
+use io
+
+rule go(f action())
+    f()
+end
+
+rule all(out io.Out)
+    out.print(1)
+end
+
+rule size(n Int) Int
+    n * 2
+end

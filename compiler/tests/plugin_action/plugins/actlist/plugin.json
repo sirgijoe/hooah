@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "actlist",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "actlist"
+  ],
+  "fm": "FM-actlist.md",
+  "fake": "",
+  "files": {
+    "actlist.hua": "sha256:b524c2f9847c3f949a60860e9160bc0a269a33ccf8ee79ea42205d0a957ecccb",
+    "FM-actlist.md": "sha256:23fad04ca648fb292e39f7827b2d7fd06ef1df35e0fc70807c8c33445452bbfa"
+  }
+}

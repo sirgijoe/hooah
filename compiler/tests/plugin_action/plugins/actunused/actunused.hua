@@ -1,0 +1,4 @@
+// actunused: lists `action`, and no rule takes one.
+rule size(n Int) Int
+    n * 2
+end

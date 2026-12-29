@@ -1,0 +1,12 @@
+// actsys: `action` does not open the way to the whole system.
+rule go(f action())
+    f()
+end
+
+rule all(s System) Int
+    1
+end
+
+rule size(n Int) Int
+    n * 2
+end

@@ -1,0 +1,3 @@
+// the native half of actnat
+native rule twice(n Int) Int
+native rule bad(f action()) Int

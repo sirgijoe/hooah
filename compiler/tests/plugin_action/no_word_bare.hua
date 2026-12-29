@@ -1,0 +1,6 @@
+// a plugin that takes a bare action needs the word
+use actbare
+
+rule main(sys)
+    sys.print(actbare.size(2))
+end

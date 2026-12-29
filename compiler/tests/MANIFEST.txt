@@ -2577,7 +2577,7 @@ support	compiler/tests/big_tests/few.hua
 reject	compiler/tests/codex1/bad_local_absent.hua	is a value
 reject	compiler/tests/codex1/bad_param_variant.hua	is a value
 pass	compiler/tests/codex1/regex_split_empty.hua	5 examples: 5 passed
-reject	compiler/tests/codex1/plug/entry.hua	an `action` may hold any capability
+reject	compiler/tests/codex1/plug/entry.hua	which is or holds an `action`; an action may hold any capability
 pass	compiler/tests/codex1/short_circuit_sibling.hua	3 examples: 3 passed
 pass	compiler/tests/codex1/regex_deep.hua	3 examples: 3 passed
 support	compiler/tests/codex1/plug/plugins/deep/deep.hua
@@ -2763,6 +2763,32 @@ probe	compiler/tests/local_socks/leak.hua	the connection from `l.connect` on lin
 reject	compiler/tests/local_socks/reject_kind.hua	argument `l` of `open` expects local.Local, found net.Net
 reject	compiler/tests/local_socks/reject_watch.hua	argument 1 of `event.Loop.watch_net` must be net.Net, found local.Local
 reject	compiler/tests/local_socks/reject_udp.hua	`local.Local` has no method `.udp_bind(..)`
+# the `needs` word `action`; also compiler/tests/plugin_action/run.sh
+support	compiler/tests/plugin_action/plugins/actbare/actbare.hua
+reject	compiler/tests/plugin_action/no_word_bare.hua	plugin `actbare`: rule `go` takes `action()`, which is or holds an `action`; an action may hold any capability: add "action" to needs, or take a `rule` value
+support	compiler/tests/plugin_action/plugins/actlist/actlist.hua
+reject	compiler/tests/plugin_action/no_word_list.hua	plugin `actlist`: rule `go` takes `[action(Int)]`, which is or holds an `action`; an action may hold any capability: add "action" to needs, or take a `rule` value
+support	compiler/tests/plugin_action/plugins/actdeep/actdeep.hua
+reject	compiler/tests/plugin_action/no_word_deep.hua	plugin `actdeep`: rule `go` takes `Window`, which is or holds an `action`; an action may hold any capability: add "action" to needs, or take a `rule` value
+support	plugins/stream/tests/no_word/plugins/actstream/actstream.hua
+reject	plugins/stream/tests/no_word/entry.hua	plugin `actstream`: rule `go` takes `stream.Stream`, which is or holds an `action`; an action may hold any capability: add "action" to needs, or take a `rule` value
+support	compiler/tests/plugin_action/plugins/actok/actok.hua
+pass	compiler/tests/plugin_action/with_word.hua	2 examples: 2 passed
+support	compiler/tests/plugin_action/plugins/actunused/actunused.hua
+reject	compiler/tests/plugin_action/word_unused.hua	plugin `actunused` lists "action" in needs but no rule takes it
+support	compiler/tests/plugin_action/plugins/actword/actword.hua
+reject	compiler/tests/plugin_action/word_unknown.hua	needs lists `actions`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, local, audio, mic, midi, ui, action
+support	compiler/tests/plugin_action/plugins/actsys/actsys.hua
+reject	compiler/tests/plugin_action/still_system.hua	rule `all` takes `System`; a plugin gets authority only through the capabilities in `needs`
+support	compiler/tests/plugin_action/plugins/actout/actout.hua
+reject	compiler/tests/plugin_action/still_out.hua	rule `all` takes `io.Out`; a plugin gets authority only through the capabilities in `needs`
+support	compiler/tests/plugin_action/plugins/actpick/actpick.hua
+reject	compiler/tests/plugin_action/still_picker.hua	rule `all` takes `dialogs.Picker`; a plugin cannot open dialogs
+support	compiler/tests/plugin_action/plugins/actfiles/actfiles.hua
+reject	compiler/tests/plugin_action/still_files.hua	plugin `actfiles` takes `fs.Files` in rule `all` but plugin.json needs only ["action"]; add "fs" to needs or remove the parameter
+support	compiler/tests/plugin_action/native/plugins/actnat/actnat.hua
+support	compiler/tests/plugin_action/native/plugins/actnat/actnat_raw.hua
+reject	compiler/tests/plugin_action/native/entry.hua	native rule `bad`: parameter `f action()` cannot cross to C
 # sys.audio, sys.mic, sys.midi (module sound); also compiler/tests/sound_caps/run.sh
 pass	compiler/tests/sound_caps/entry.hua	3 examples: 3 passed
 support	compiler/tests/sound_caps/plugins/snddemo/snddemo.hua

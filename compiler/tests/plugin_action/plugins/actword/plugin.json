@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "actword",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "actions"
+  ],
+  "requires": [],
+  "modules": [
+    "actword"
+  ],
+  "fm": "FM-actword.md",
+  "fake": "",
+  "files": {
+    "actword.hua": "sha256:09feab28a3cc2210b9267cc3b9328bb19f1df41f0556bdc66ad3f240b46c3394",
+    "FM-actword.md": "sha256:adc1c9f7e2d07f87d3adc7b3649d1286d142b8ee20fa568e150ea7e08780160b"
+  }
+}

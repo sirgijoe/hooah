@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "actsys",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "action"
+  ],
+  "requires": [],
+  "modules": [
+    "actsys"
+  ],
+  "fm": "FM-actsys.md",
+  "fake": "",
+  "files": {
+    "actsys.hua": "sha256:04be0c91f61db31dcf16d4faaebb9f386362474d8450e8df53f0bb24cb23db24",
+    "FM-actsys.md": "sha256:04d48b0ec33631fb33fc90af78a5778fcb62d9832c792b6371fcb15a6b499013"
+  }
+}

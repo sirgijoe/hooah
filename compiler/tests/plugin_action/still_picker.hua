@@ -1,0 +1,6 @@
+// `action` is not a wildcard: dialogs.Picker
+use actpick
+
+rule main(sys)
+    sys.print(actpick.size(2))
+end

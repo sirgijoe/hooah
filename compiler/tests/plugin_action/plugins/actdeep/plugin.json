@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "actdeep",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "actdeep"
+  ],
+  "fm": "FM-actdeep.md",
+  "fake": "",
+  "files": {
+    "actdeep.hua": "sha256:271026e729695b0e5d3f315bbe1e81d4ed4be19f6709c48b8a36093b3cb25559",
+    "FM-actdeep.md": "sha256:b5dd1a4bf7048c428e1ef54268df0c1d8bd57a11c4e78d3cc404933f6a5eaf48"
+  }
+}

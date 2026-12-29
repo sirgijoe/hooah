@@ -1,0 +1,14 @@
+// actpick: nor to dialogs.
+use dialogs
+
+rule go(f action())
+    f()
+end
+
+rule all(d dialogs.Picker) Int
+    1
+end
+
+rule size(n Int) Int
+    n * 2
+end

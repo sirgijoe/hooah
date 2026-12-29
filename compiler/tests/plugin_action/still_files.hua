@@ -1,0 +1,6 @@
+// a capability still needs its own word
+use actfiles
+
+rule main(sys)
+    sys.print(actfiles.size(2))
+end

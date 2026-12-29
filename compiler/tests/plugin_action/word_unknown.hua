@@ -1,0 +1,6 @@
+// an unknown word: the message names `action` among the allowed ones
+use actword
+
+rule main(sys)
+    sys.print(actword.size(2))
+end
