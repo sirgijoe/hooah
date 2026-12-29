@@ -4641,11 +4641,8 @@ rule _const_int(prog ast.ProgramAst, env Env, id Int, depth Int) Int?
             if op == "-"
                 rv = _const_int(prog, env, rhs, depth + 1)
                 when rv
-                    Hold(x) =>
-                        if x == -9223372036854775807 - 1
-                            return Absent
-                        end
-                        return Hold(0 - x)
+                    Hold(-9223372036854775808) => return Absent   // its negative is no Int
+                    Hold(x) => return Hold(0 - x)
                     Absent => return Absent
                 end
             end

@@ -576,12 +576,8 @@ rule _load_plugin(files fs.Read, shipped fs.Read, name Text, is_shipped Bool, st
                     raw = json.parse<{Text: json.Value}>(txt).or({Text: json.Value}())
                     nkeys = [Text]()
                     when raw.get("native")
-                        Hold(nv) =>
-                            when nv.as_map
-                                Hold(nmap) => nkeys = nmap.keys
-                                Absent => _ = 0
-                            end
-                        Absent => _ = 0
+                        Hold(json.Map(nmap)) => nkeys = nmap.keys
+                        _ => _ = 0
                     end
                     errs = _manifest_errors(m, raw.keys, nkeys, name)
                     each er from errs
