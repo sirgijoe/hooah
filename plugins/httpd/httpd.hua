@@ -5,6 +5,8 @@
 //       srv = httpd.respond(n, srv, job, resp)
 // Parsing is strict and limited (Limits); every refusal is a typed ParseError with a status and a short text.
 // Pure parts (parse_request, render, dispatch, helpers) need no capability and are tested without sockets.
+use event
+use stream
 use url
 
 // ---- types ---------------------------------------------------------------------------------------------
@@ -963,4 +965,258 @@ rule respond(n net.Net, srv Server, job Job, resp Response) Server
         n.close(job.conn)
     end
     Server(srv.listener, kept, srv.limits, srv.stopping)
+end
+
+// ---- the server over streams and an event loop ----------------------------------------------------------
+//
+// The same server as `step` and `respond`, over whatever a `stream.Listener` gives (TCP, TLS, a local socket), in a program that waits in
+// one place for everything: the program calls `ev.next`, and hands every event to `turn`.
+
+// `pending`: its request waits for the answer, or part of an answer is still owed; it is not watched then. `more`: the last read gave all
+// it was asked for, so bytes may be waiting that no event will report.
+data _Peer
+    s stream.Stream
+    buf Bytes
+    served Int
+    pending Bool
+    need_more Bool
+    more Bool
+    out Bytes
+    last Bool
+    stalls Int
+end
+
+// Hold it in a variable and take the new one from every `turn`, `reply` and `stop`.
+data Service
+    ev event.Loop
+    lis stream.Listener
+    peers [_Peer]
+    limits Limits
+    stopping Bool
+end
+
+data Turned
+    service Service
+    jobs [Job]
+    done Bool
+end
+
+data _Seen
+    peer _Peer
+    alive Bool
+    job Job?
+end
+
+// A server on a listener that is open already. It watches it on `ev`, and closes it at `stop`.
+rule serve(ev event.Loop, lis stream.Listener, lim Limits) Service
+    lis.watch(ev)
+    Service(ev, lis, [_Peer](), lim, false)
+end
+
+// How long `ev.next` may wait: `ms`; at most 20 while a client has not taken all of its answer (no event says that it takes bytes again);
+// 0 when a request or more bytes are known to be waiting, or when the server has stopped and nothing is left to wait for.
+rule wait_ms(svc Service, ms Int) Int
+    if svc.stopping and svc.peers.is_empty
+        return 0
+    end
+    out = ms
+    each p from svc.peers
+        if not p.pending and (p.more or (not p.buf.is_empty and not p.need_more))
+            return 0
+        end
+        if not p.out.is_empty and (ms < 0 or ms > 20)
+            out = 20
+        end
+    end
+    out
+end
+
+rule _more_peers(svc Service) [_Peer]
+    peers = svc.peers
+    k = 0
+    while k < 16 and peers.len < svc.limits.max_conns
+        when svc.lis.accept(0)
+            Fail(_) => break
+            Pass(s) =>
+                s.watch(svc.ev)
+                peers.add(_Peer(s, Bytes(""), 0, false, false, false, Bytes(""), false, 0))
+        end
+        k += 1
+    end
+    // over the connection limit: accept and close at once rather than leave them queued
+    if peers.len >= svc.limits.max_conns
+        when svc.lis.accept(0)
+            Fail(_) => Nothing
+            Pass(s) => s.close()
+        end
+    end
+    peers
+end
+
+// Reads once when there is something, then tries to parse one request from what has arrived.
+rule _hear(ev event.Loop, p0 _Peer, readable Bool, lim Limits) _Seen
+    p = p0
+    if readable
+        when p.s.read(lim.read_size, 0)
+            Pass(chunk) =>
+                if chunk.is_empty
+                    p.s.close()
+                    return _Seen(p, false, Absent)
+                end
+                p.buf = p.buf.concat(chunk)
+                p.need_more = false
+                p.more = chunk.len >= lim.read_size
+            Fail(e) =>
+                // nothing yet: a TLS handshake that goes on, for one
+                if e != stream.TimedOut
+                    p.s.close()
+                    return _Seen(p, false, Absent)
+                end
+                p.more = false
+        end
+    end
+    if p.buf.is_empty or p.need_more
+        return _Seen(p, true, Absent)
+    end
+    when parse_request(p.buf, lim)
+        Fail(e) =>
+            _ = p.s.write_some(render(error_response(e), "GET", false), 0)
+            p.s.close()
+            return _Seen(p, false, Absent)
+        Pass(got) =>
+            when got
+                NeedMore =>
+                    p.need_more = true
+                    return _Seen(p, true, Absent)
+                Got(req, used) =>
+                    p.buf = p.buf[used..p.buf.len]
+                    p.served += 1
+                    p.pending = true
+                    p.s.unwatch(ev)
+                    return _Seen(p, true, Hold(Job(p.s.id, req)))
+            end
+    end
+end
+
+// Offers a client what is still owed to it, without waiting. While stopping, one that takes nothing for 250 turns is dropped.
+rule _offer(ev event.Loop, p0 _Peer, stopping Bool) _Seen
+    p = p0
+    sent = 0
+    when p.s.write_some(p.out, 0)
+        Pass(k) => sent = k
+        Fail(e) =>
+            if e != stream.TimedOut
+                p.s.close()
+                return _Seen(p, false, Absent)
+            end
+    end
+    if sent >= p.out.len
+        if p.last or stopping
+            p.s.close()
+            return _Seen(p, false, Absent)
+        end
+        p.out = Bytes("")
+        p.pending = false
+        p.s.watch(ev)
+        return _Seen(p, true, Absent)
+    end
+    if sent > 0
+        p.out = p.out[sent..p.out.len]
+        p.stalls = 0
+    else if stopping
+        p.stalls += 1
+        if p.stalls > 250
+            p.s.close()
+            return _Seen(p, false, Absent)
+        end
+    end
+    _Seen(p, true, Absent)
+end
+
+// One event of the loop, also one that is not the server's (it then only offers what is owed and looks at what has arrived already).
+// Accepts, reads and parses without waiting. Answer each of `jobs` with `reply`, now or later. `done`: stopped, and every answer is out.
+rule turn(svc Service, e event.Event) Turned
+    s = svc
+    if not s.stopping and e == event.Net(s.lis.id)
+        s.peers = _more_peers(s)
+    end
+    kept = [_Peer]()
+    jobs = [Job]()
+    each p from s.peers
+        seen = _Seen(p, true, Absent)
+        if not p.out.is_empty
+            seen = _offer(s.ev, p, s.stopping)
+        else if not p.pending
+            seen = _hear(s.ev, p, p.more or e == event.Net(p.s.id), s.limits)
+        end
+        if seen.alive
+            kept.add(seen.peer)
+        end
+        when seen.job
+            Hold(j) => jobs.add(j)
+            Absent => Nothing
+        end
+    end
+    s.peers = kept
+    Turned(s, jobs, s.stopping and kept.is_empty)
+end
+
+// Send the answer to a job (keep-alive unless the client, the request limit or a stop says close). It never waits: what the client does not
+// take now is offered again by every `turn`. A job whose connection is gone is ignored.
+rule reply(svc Service, job Job, resp Response) Service
+    s = svc
+    kept = [_Peer]()
+    each p0 from s.peers
+        p = p0
+        if p.s.id != job.conn or not p.pending
+            kept.add(p)
+            continue
+        end
+        keep = wants_keep_alive(job.req) and p.served < s.limits.max_requests and not s.stopping
+        wire = p.out.concat(render(resp, job.req.method, keep))
+        sent = 0
+        when p.s.write_some(wire, 0)
+            Pass(k) => sent = k
+            Fail(e) =>
+                if e != stream.TimedOut
+                    p.s.close()
+                    continue
+                end
+        end
+        if sent < wire.len
+            p.out = wire[sent..wire.len]
+            p.last = not keep
+            p.stalls = 0
+            kept.add(p)
+        else if keep
+            p.pending = false
+            p.s.watch(s.ev)
+            kept.add(p)
+        else
+            p.s.close()
+        end
+    end
+    s.peers = kept
+    s
+end
+
+// Stop: closes the listener and every connection that waits for nothing; answers still owed go out with `connection: close`. Go on calling
+// `turn` until it is `done`. Call it on `event.Stop`; calling it twice is harmless.
+rule stop(svc Service) Service
+    s = svc
+    if s.stopping
+        return s
+    end
+    s.lis.close()
+    kept = [_Peer]()
+    each p from s.peers
+        if p.pending
+            kept.add(p)
+        else
+            p.s.close()
+        end
+    end
+    s.peers = kept
+    s.stopping = true
+    s
 end

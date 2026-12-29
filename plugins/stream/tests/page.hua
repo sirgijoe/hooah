@@ -1,13 +1,18 @@
 // One small web server and one client, both written against the stream plugin, over TCP, TLS, a local socket, a child's pipes and memory.
 // The parsing and the answers are httpd's (parse_request, render). Driven by run.sh and run.ps1:
 //   serve net|tls|local <name>     prints `at <where>`, answers /small and /big (3 MB) until somebody asks for /quit
+//   httpd net|tls|local <name>     the same pages from httpd.serve, and /huge (4 MB), /upload (what was posted), /later (after 2 s)
 //   get net|tls|local <where> <page>        a page through a stream; prints its size and checksum
+//   put net|tls|local <where>      posts 3 MB to /upload; prints what the server says of it
+//   stall net|tls <where>          a client that does not read, and one that says nothing, hold up nobody
+//   late net|tls|local <where>     two requests at once, the first answered after 2 s
 //   http <url>                     a page through sys.http
 //   memory                         the server over the two ends of stream.fake()
 //   child <this program>           a stream over a child, and its end in an event loop
 //   slow                           TLS to a peer that reads nothing: the writer is told 0 and is not held up
 use certs
 use event
+use fs
 use httpd
 use io
 use local
@@ -144,9 +149,146 @@ rule serve(ev event.Loop, lis stream.Listener) Int
     pages
 end
 
-// the body of the page at `path`, or what went wrong
+// ---- the same with httpd.serve: the plugin does the reading and the writing
+
+// processor time used so far, in ticks of 10 ms; 0 where there is no /proc
+rule _ticks(files fs.Files) Int
+    t = files.read("/proc/self/stat").or("")
+    parts = t.after(") ").split(" ")
+    if parts.len < 13
+        return 0
+    end
+    Int(parts[11]).or(0) + Int(parts[12]).or(0)
+end
+
+rule pages(req httpd.Request) httpd.Response
+    when req.path
+        "/huge" => httpd.bytes_response(200, "application/octet-stream", big().concat(big()[0..1048576]))
+        "/upload" => httpd.text_response(200, _show(req.body))
+        _ => answer(req)
+    end
+end
+
+rule service(out io.Out, files fs.Files, ev event.Loop, lis stream.Listener) Int
+    svc = httpd.serve(ev, lis, httpd.Limits(8192, 16384, 64, 4000000, 100, 100, 16384))
+    count = 0
+    held = [httpd.Job]()
+    timer = 0
+    turns = 0
+    ticks = 0
+    while true
+        e = ev.next(httpd.wait_ms(svc, -1))
+        turns += 1
+        t = httpd.turn(svc, e)
+        svc = t.service
+        each job from t.jobs
+            count += 1
+            if job.req.path == "/later"
+                held.add(job)
+                timer = ev.timer_once(2000)
+                turns = 0
+                ticks = _ticks(files)
+                out.print("holding")
+                continue
+            end
+            if job.req.path == "/quit"
+                svc = httpd.stop(svc)
+            end
+            svc = httpd.reply(svc, job, pages(job.req))
+        end
+        if timer > 0 and e == event.Timer(timer)
+            used = _ticks(files) - ticks
+            say(out, turns == 1 and used < 5, f"an unanswered job for 2 s: {turns} turn, {used} ticks")
+            each job from held
+                svc = httpd.reply(svc, job, httpd.text_response(200, "late"))
+            end
+            held = [httpd.Job]()
+            timer = 0
+        end
+        if t.done
+            break
+        end
+    end
+    count
+end
+
+// ---- clients
+
+rule open_to(n net.Net, l local.Local, kind Text, where Text) stream.Stream fails Text
+    when kind
+        "local" =>
+            c = l.connect(where, 5000).or_err("connect")?
+            return Pass(stream.of_local(l, c))
+        "tls" =>
+            o = tls.with_roots(tls.default_options(), _pem(certs.CA_CERT))
+            tc = tls.start_client(n, "localhost", Int(where).or(0), o).or_err("connect")?
+            return Pass(tls.stream(n, tc))
+        _ =>
+            nc = n.connect(f"127.0.0.1:{where}", 5000).or_err("connect")?
+            return Pass(stream.of_net(n, nc))
+    end
+end
+
+rule _send_all(s stream.Stream, what Bytes) fails Text
+    left = what
+    while not left.is_empty
+        when s.write_some(left, 1000)
+            Pass(k) => left = left[k..left.len]
+            Fail(e) =>
+                if e != stream.TimedOut
+                    return Fail(Text(e))
+                end
+        end
+    end
+    Pass(Nothing)
+end
+
+// reads until `size` bytes are there or nothing comes for 10 s
+rule _read_some(s stream.Stream, size Int) Bytes
+    got = Bytes("")
+    while got.len < size
+        b = s.read(65536, 10000).or(Bytes(""))
+        if b.is_empty
+            break
+        end
+        got = got.concat(b)
+    end
+    got
+end
+
+rule stall(out io.Out, clock time.Clock, n net.Net, l local.Local, kind Text, where Text) fails Text
+    a = open_to(n, l, kind, where)?
+    defer a.close()
+    _send_all(a, Bytes("GET /huge HTTP/1.1\r\nhost: x\r\n\r\n"))?
+    quiet = n.connect(f"127.0.0.1:{where}", 5000).or_err("connect")?
+    defer n.close(quiet)
+    clock.sleep(300)
+    t0 = clock.mono_ms()
+    b = open_to(n, l, kind, where)?
+    page = get(b, "/small")?
+    took = clock.mono_ms() - t0
+    say(out, page == Bytes("small page\n") and took < 3000, f"a second client is served in {took} ms")
+    whole = _read_some(a, 4194304)
+    say(out, whole.len > 4194304 - 1 and whole.len < 4194304 + 300, f"the slow one gets all of it: {whole.len}")
+    Pass(Nothing)
+end
+
+rule late(out io.Out, s stream.Stream) fails Text
+    _send_all(s, Bytes("GET /later HTTP/1.1\r\nhost: x\r\n\r\n"))?
+    _send_all(s, Bytes("GET /small HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"))?
+    t = _read_some(s, 1000000).as_text.or("")
+    s.close()
+    say(out, t.contains("\r\n\r\nlateHTTP/1.1 200 OK\r\n") and t.ends_with("small page\n"), "both answers, in order")
+    Pass(Nothing)
+end
+
 rule get(s stream.Stream, path Text) Bytes fails Text
-    ask = Bytes(f"GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+    fetch(s, f"GET {path} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n", Bytes(""))
+end
+
+// the body of the answer to a request, or what went wrong
+rule fetch(s stream.Stream, head_text Text, posted Bytes) Bytes fails Text
+    ask = Bytes(head_text).concat(posted)
     got = Bytes("")
     size = -1
     at = 0
@@ -325,20 +467,31 @@ rule main(sys) fails Text
                     end
                     out.print(f"served {serve(sys.events, lis)}")
             end
-        "get" =>
-            when a[1]
-                "local" =>
-                    l2 = sys.local
-                    c = l2.connect(a[2], 5000).or_err("connect")?
-                    out.print(_show(get(stream.of_local(l2, c), "/" + a[3])?))
-                "tls" =>
-                    o = tls.with_roots(tls.default_options(), _pem(certs.CA_CERT))
-                    tc = tls.start_client(n, "localhost", Int(a[2]).or(0), o).or_err("connect")?
-                    out.print(_show(get(tls.stream(n, tc), "/" + a[3])?))
-                _ =>
-                    nc = n.connect(f"127.0.0.1:{a[2]}", 5000).or_err("connect")?
-                    out.print(_show(get(stream.of_net(n, nc), "/" + a[3])?))
+        "httpd" =>
+            if a[1] == "local"
+                l3 = sys.local
+                id3 = l3.listen(a[2]).or_err("listen")?
+                out.print(f"at {a[2]}")
+                out.print(f"served {service(out, sys.files, sys.events, stream.listen_local(l3, id3))}")
+                return Pass(Nothing)
             end
+            id4 = n.listen("127.0.0.1:0").or_err("listen")?
+            out.print(f"at {n.local_port(id4)}")
+            lis4 = stream.listen_net(n, id4)
+            if a[1] == "tls"
+                lis4 = tls.listener(n, id4, _pem(certs.EC_CERT), _pem(certs.EC_KEY))
+            end
+            out.print(f"served {service(out, sys.files, sys.events, lis4)}")
+        "get" =>
+            s = open_to(n, sys.local, a[1], a[2])?
+            out.print(_show(get(s, "/" + a[3])?))
+        "put" =>
+            s2 = open_to(n, sys.local, a[1], a[2])?
+            body = big()
+            head = f"POST /upload HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\ncontent-length: {body.len}\r\n\r\n"
+            out.print(fetch(s2, head, body)?.as_text.or("?"))
+        "stall" => return stall(out, sys.clock, n, sys.local, a[1], a[2])
+        "late" => return late(out, open_to(n, sys.local, a[1], a[2])?)
         "http" =>
             r = sys.http.get(a[1]).or_err("http")?
             out.print(_show(r.bytes))

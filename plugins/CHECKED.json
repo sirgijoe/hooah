@@ -35,7 +35,7 @@
     },
     "httpd": {
       "version": "0.1.0",
-      "manifest": "sha256:12ea7b2f33ad7dd07c17de4aafb43b199bab3f4679ed9ca551833272bf69c1fb"
+      "manifest": "sha256:efd1b6fadb5bd6661b1c22290dfbb97fb79316c8386b1c27c567772638d7e7be"
     },
     "image": {
       "version": "0.1.0",

@@ -1,6 +1,6 @@
 # FM-httpd
 
-`use httpd` is an HTTP/1.1 server in Hooah over `net.Net`. It needs `net` and `signal` (both come from `main`: `sys.net`, `sys.signals`; tests use `net.fake()` and `signal.fake()`). It also uses the `url` plugin (`requires`). Hooah has no rule values, so the server cannot call your handler: you write the loop, one `httpd.step` per turn, and answer each ready request with `httpd.respond`.
+`use httpd` is an HTTP/1.1 server in Hooah over `net.Net`. It needs `net` and `signal` (both come from `main`: `sys.net`, `sys.signals`; tests use `net.fake()` and `signal.fake()`). It also uses the `url` and `stream` plugins (`requires`); its `needs` list `event` and `action` for `httpd.serve`. Hooah has no rule values, so the server cannot call your handler: you write the loop, one `httpd.step` per turn, and answer each ready request with `httpd.respond`. For TLS, a local socket, or a program that also waits for other things (timers, a window, children), use `httpd.serve` (below).
 
 ```
 use httpd
@@ -75,8 +75,42 @@ A handler that can fail: `when may_fail(req)  Pass(r) => r  Fail(why) => httpd.s
 - `respond(n, srv, job, resp)` -> `Server`: writes the answer without waiting; what the client does not take at once is kept and sent by later `step` calls, so keep calling `step`. The connection stays open when the client wants keep-alive, fewer than `max_requests` were served on it, and no stop is pending; else it is closed after the write. A job whose connection is gone is ignored; a failed write drops the connection.
 - Stop: when `stop.requested()` the listener and idle connections close, answers still owed go out with `connection: close`, and `done` is true when no connection is left. Keep calling `step` until `done`.
 
+## Over streams, in an event loop: `httpd.serve`
+
+The same server (parsing, limits, keep-alive, answers in order) over any `stream.Listener`: `stream.listen_net(n, id)`, `stream.listen_local(l, id)`, `tls.listener(n, id, cert, key)`. Your program does the one wait and hands over every event.
+
+```
+use event
+use httpd
+use tls
+
+rule serve_all(ev event.Loop, n net.Net, id Int, cert Bytes, key Bytes)
+    svc = httpd.serve(ev, tls.listener(n, id, cert, key), httpd.default_limits())
+    while true
+        e = ev.next(httpd.wait_ms(svc, -1))
+        if e == event.Stop                      // after ev.watch_signal(sys.signals)
+            svc = httpd.stop(svc)
+        end
+        t = httpd.turn(svc, e)                  // every event, also those that are not the server's
+        svc = t.service
+        each job from t.jobs
+            svc = httpd.reply(svc, job, httpd.text_response(200, "hi " + job.req.path))
+        end
+        if t.done
+            break
+        end
+    end
+end
+```
+
+- `serve(ev, lis, limits)` -> `Service`: watches the listener on `ev`; `lis` is open already, and closed by `stop`. A `Service` holds actions, so it is a capability: keep it in a variable and take the new one from every call.
+- `wait_ms(svc, ms)` -> `Int`: give this to `ev.next`, always: `ms`, but at most 20 while a client has not taken all of its answer, and 0 when more is known to be waiting (TLS holds bytes no event reports).
+- `turn(svc, e)` -> `Turned` (`.service`, `.jobs [Job]`, `.done Bool`): never waits. `reply(svc, job, resp)` -> `Service`: never waits; answer now or many turns later (a child, a timer). Until then that client is not watched, so what else it sends wakes nobody.
+- `stop(svc)` -> `Service`: closes the listener and idle connections; answers still owed go out with `connection: close`, then `done` is true.
+- A TLS client that says nothing, or one that does not read, holds up nobody. It still holds one of the `max_conns` places: there is no timeout unless you make one (`ev.timer_once`).
+
 ## Limits in v0.1
 
 - One thread, one loop: a handler that is slow holds up every connection. A client that reads slowly does not. There is no idle, read or write timeout (no clock): a silent client, or one that never takes its answer, holds one of the `max_conns` slots (and the answer in memory) until it closes. While stopping, a client that takes nothing is dropped after about 5 s.
-- `Expect: 100-continue` is not answered (the client sends the body after a delay); no `Upgrade` or WebSockets, no TLS (use a TLS plugin in front), no `Range`, compression, `Date` or HTTP/2. Absolute-form targets and `CONNECT` are 400. Request header values may hold any character except CR, LF and NUL (no other control-character check). Non-UTF-8 head bytes are 400 (no Latin-1 headers).
+- `Expect: 100-continue` is not answered (the client sends the body after a delay); no `Upgrade` or WebSockets, no TLS with `start` / `step` (use `httpd.serve`), no `Range`, compression, `Date` or HTTP/2. Absolute-form targets and `CONNECT` are 400. Request header values may hold any character except CR, LF and NUL (no other control-character check). Non-UTF-8 head bytes are 400 (no Latin-1 headers).
 - A `Server` holds a list of connections, so each `step` is linear in the number of connections (fine for 100).
