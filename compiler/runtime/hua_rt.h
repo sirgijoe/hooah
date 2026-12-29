@@ -61,6 +61,7 @@ typedef struct {
     int64_t variant_tag;
     const char* msg;
     int64_t is_variant; /* 1 for a choice variant that carries fields (json.emit wraps it as {"Name":{...}}) */
+    int64_t from_slab;  /* 1 when carved from g_data_slabs (returned to g_data_pool on drop, never individually freed) */
 } HuaData;
 
 struct HuaVal {
@@ -221,6 +222,7 @@ typedef enum {
 } HuaCapKind;
 
 #define HUA_IMMORTAL 1
+#define HUA_MOVED 2
 
 typedef struct {
     int64_t rc;
@@ -347,14 +349,29 @@ HuaVal hua_or_val(void);
 double hua_as_float(HuaVal v);
 HuaVal hua_clone(HuaVal v);
 HuaVal hua_own(HuaVal v);
-HuaVal hua_move(HuaVal* v);
-void hua_adopt(HuaVal* v);
 void hua_drop(HuaVal v);
 void hua_set(HuaVal* dst, HuaVal val);
+void hua_set_take(HuaVal* dst, HuaVal val, size_t mark);
 HuaVal hua_immortal(HuaVal v);
 HuaVal hua_track(HuaVal v);
-size_t hua_temp_mark(void);
-void hua_temp_sweep(size_t mark);
+extern size_t g_temp_len;
+void hua_temp_sweep_slow(size_t mark);
+static inline size_t hua_temp_mark(void) { return g_temp_len; }
+static inline void hua_temp_sweep(size_t mark) {
+    if (g_temp_len > mark) hua_temp_sweep_slow(mark);
+}
+static inline HuaVal hua_move(HuaVal* v) {
+    HuaVal t = *v;
+    if ((t.flags & HUA_IMMORTAL) || t.tag <= HUA_BOOL) return t;
+    HuaVal z = {0};
+    *v = z;
+    t.flags |= HUA_MOVED;
+    return t;
+}
+static inline void hua_adopt(HuaVal* v) {
+    if (v->flags & HUA_MOVED) { v->flags &= (uint8_t)~HUA_MOVED; return; }
+    (void)hua_own(*v);
+}
 void hua_rt_check_leaks(void);
 void hua_rt_jobs_shutdown(void);
 bool hua_eq(HuaVal a, HuaVal b);
@@ -611,6 +628,72 @@ static inline double huaT_fcheck(double v) { return hua_fcheck(v); }
 static inline double huaT_fdiv(double a, double b) { if (b == 0.0) hua_fault("R802", "division by zero"); return hua_fcheck(a / b); }
 /* Float order, the cmp_hua_val formula: -1, 0 or 1 (a NaN cannot occur: every Float is checked finite) */
 static inline int huaT_fcmp(double a, double b) { return (a < b) ? -1 : (a > b ? 1 : 0); }
+/* Direct indexed record field reads and writes (typed mode): bypasses linear strcmp lookup and unnecessary temp/tag churn. */
+void hua_cow_data(HuaVal* rec);
+static inline HuaVal huaT_field_at(HuaVal rec, int64_t idx) {
+    if (rec.tag == HUA_DATA && rec.as.d && idx >= 0 && idx < rec.as.d->count) return rec.as.d->fields[idx];
+    hua_fault("R809", "not a record");
+    return hua_nothing();
+}
+static inline HuaVal huaT_field_get_idx(HuaVal rec, int64_t idx) {
+    if (rec.tag == HUA_DATA && rec.as.d && idx >= 0 && idx < rec.as.d->count) return hua_clone(rec.as.d->fields[idx]);
+    return hua_nothing();
+}
+static inline HuaVal* huaT_field_ptr_idx(HuaVal* rec, int64_t idx) {
+    if (!rec || rec->tag != HUA_DATA || !rec->as.d || idx < 0 || idx >= rec->as.d->count) hua_fault("R809", "not a record");
+    if (rec->as.d->rc != 1) hua_cow_data(rec);
+    return &rec->as.d->fields[idx];
+}
+static inline void huaT_field_set_i(HuaVal* rec, int64_t idx, int64_t v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_INT) { p->as.i = v; return; }
+    hua_set(p, huaT_int(v));
+}
+static inline void huaT_field_set_f(HuaVal* rec, int64_t idx, double v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_FLOAT) { p->as.f = v; return; }
+    hua_set(p, huaT_float(v));
+}
+static inline void huaT_field_set_b(HuaVal* rec, int64_t idx, bool v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_BOOL) { p->as.b = v; return; }
+    hua_set(p, huaT_bool(v));
+}
+static inline void huaT_field_iadd(HuaVal* rec, int64_t idx, int64_t v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_INT) { p->as.i = huaT_iadd(p->as.i, v); return; }
+    hua_set(p, huaT_int(huaT_iadd(huaT_i(*p), v)));
+}
+static inline void huaT_field_isub(HuaVal* rec, int64_t idx, int64_t v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_INT) { p->as.i = huaT_isub(p->as.i, v); return; }
+    hua_set(p, huaT_int(huaT_isub(huaT_i(*p), v)));
+}
+static inline void huaT_field_imul(HuaVal* rec, int64_t idx, int64_t v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_INT) { p->as.i = huaT_imul(p->as.i, v); return; }
+    hua_set(p, huaT_int(huaT_imul(huaT_i(*p), v)));
+}
+static inline void huaT_field_fadd(HuaVal* rec, int64_t idx, double v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_FLOAT) { p->as.f = huaT_fcheck(p->as.f + v); return; }
+    hua_set(p, huaT_float(huaT_fcheck(huaT_f(*p) + v)));
+}
+static inline void huaT_field_fsub(HuaVal* rec, int64_t idx, double v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_FLOAT) { p->as.f = huaT_fcheck(p->as.f - v); return; }
+    hua_set(p, huaT_float(huaT_fcheck(huaT_f(*p) - v)));
+}
+static inline void huaT_field_fmul(HuaVal* rec, int64_t idx, double v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_FLOAT) { p->as.f = huaT_fcheck(p->as.f * v); return; }
+    hua_set(p, huaT_float(huaT_fcheck(huaT_f(*p) * v)));
+}
+static inline void huaT_field_fdiv(HuaVal* rec, int64_t idx, double v) {
+    HuaVal* p = huaT_field_ptr_idx(rec, idx);
+    if (p->tag == HUA_FLOAT) { p->as.f = huaT_fdiv(p->as.f, v); return; }
+    hua_set(p, huaT_float(huaT_fdiv(huaT_f(*p), v)));
+}
 HuaVal hua_want_int(HuaVal v);
 HuaVal hua_want_float(HuaVal v);
 HuaVal hua_want_text(HuaVal v);
@@ -652,6 +735,7 @@ HuaVal hua_parse_float(HuaVal txt);
 
 /* Text operations */
 HuaVal hua_text_cat(HuaVal a, HuaVal b);
+HuaVal hua_fstr(int64_t count, ...);
 int64_t hua_text_len(HuaVal t);
 HuaVal hua_text_at(HuaVal t, int64_t idx);
 HuaVal hua_text_slice(HuaVal t, int64_t a, int64_t b);
@@ -792,6 +876,9 @@ HuaVal hua_list_sorted_field(HuaVal l, const char* fname, bool desc);
 HuaVal hua_list_sorted_by_fn(HuaVal l, HuaVal (*key_fn)(HuaVal), bool desc);
 HuaVal hua_list_map_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_keep_fn(HuaVal l, HuaVal (*fn)(HuaVal));
+HuaVal hua_list_keep_i(HuaVal l, bool (*fn)(int64_t));
+HuaVal hua_list_map_ii(HuaVal l, int64_t (*fn)(int64_t));
+int64_t hua_list_fold_i(HuaVal l, int64_t start, int64_t (*fn)(int64_t, int64_t));
 HuaVal hua_list_any_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_all_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_fold_fn(HuaVal l, HuaVal start, HuaVal (*fn)(HuaVal, HuaVal));
@@ -938,6 +1025,7 @@ void hua_sys_exit(HuaVal code);
 void hua_px_dirname(const char* path, char* out, size_t cap);
 HuaVal hua_sys_read_line(void);
 HuaVal hua_sys_stdin_bytes(void);
+HuaVal hua_sys_stdin_read(int64_t n);
 void hua_cap_out_write_bytes(HuaVal cap, HuaVal b);
 HuaVal hua_cap_written(HuaVal cap);
 HuaVal hua_sys_http(void);

@@ -398,6 +398,13 @@ rule _method_hint(name Text) Text
         "substring" => "use `s[lo..hi]` slicing in Hooah"
         "slice" => "use `xs[lo..hi]` slicing in Hooah"
         "sort" => "use `.sorted` in Hooah"
+        "filter" => "use `.keep(x => ...)` on lists in Hooah"
+        "reduce" => "use `.fold(start, (acc, x) => ...)` on lists in Hooah"
+        "is_present" => "use `.is_hold` on an Option in Hooah"
+        "is_ok" => "use `.is_pass` on a Result in Hooah"
+        "is_err" => "use `.is_fail` on a Result in Hooah"
+        "unwrap_or" => "use `.or(default)` in Hooah"
+        "to_string" => "use `Text(x)` in Hooah"
         "has" => "use `.contains(x)` in Hooah"
         "includes" => "use `.contains(x)` in Hooah"
         "has_key" => "use `.contains(k)` in Hooah"
@@ -3031,6 +3038,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "sys.warn" => return "A"
         "sys.exit" => return "I"
         "sys.stdin_bytes" => return "-"
+        "sys.stdin_read" => return "I"
         "io.write_bytes" => return "Y"
         "sys.read_line" => return "-"
         "sys.env" => return "T"
@@ -4774,7 +4782,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return m in ["fill", "write"] or ast.wire_write(m) != ""
     end
     if cty == "System"
-        return m in ["read_line", "exit", "stdin_bytes"]
+        return m in ["read_line", "exit", "stdin_bytes", "stdin_read"]
     end
     true
 end
@@ -6032,6 +6040,19 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 prog.errors.add(f"line {ln}: range bounds must be Int, found {bound_bad}")
             end
+            when prog.exprs[lo].kind
+                ast.EInt(ls) =>
+                    when prog.exprs[hi].kind
+                        ast.EInt(hs) =>
+                            lv = Int(ls).or(0)
+                            hv = Int(hs).or(0)
+                            if lv > hv
+                                prog.errors.add(f"line {ln}: range `{ls}..{hs}` is empty because {ls} > {hs}; ranges count upward only (use a `while` loop to count down)")
+                            end
+                        _ => _ = 0
+                    end
+                _ => _ = 0
+            end
             ty = "[Int]"
         ast.EBinary(op, lhs, rhs) =>
             prog = _check_expr(prog, env, lhs, "")
@@ -6110,7 +6131,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if op == "+" and lt == "Bytes" and rt == "Bytes"
                         hint = "; use `.concat(other)` to join Bytes"
                     else if op == "*" and (lt == "Text" or rt == "Text")
-                        hint = "; Hooah has no text repetition"
+                        hint = "; use `.repeat(n)` to repeat Text"
                     end
                     prog.errors.add(f"line {ln}: `{op}` needs Int or Float, found {lt} and {rt}{hint}")
                     ty = "?"
@@ -6178,8 +6199,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                     prog.errors.add(f"line {ln}: `{op}` compares {full} with `Pass(Nothing)`, which are never equal: its `Pass` holds {_res_side(full, "Pass")}, not Nothing (test `.is_pass` when the value does not matter)")
                 end
-                if op in ["and", "or"] and ((_plain_type(lt) and lt != "Bool") or (_plain_type(rt) and rt != "Bool"))
-                    prog.errors.add(f"line {ln}: `{op}` needs Bool operands, found {lt} and {rt}")
+                if op in ["and", "or"] and ((_known_ty(lt) and lt != "Bool") or (_known_ty(rt) and rt != "Bool"))
+                    bo_hint = ""
+                    if _is_opt(lt) or _is_opt(rt) or lt.contains("!") or rt.contains("!")
+                        bo_hint = "; unwrap an Option or Result first (`.or(default)` or `.is_hold`/`.is_pass`)"
+                    end
+                    prog.errors.add(f"line {ln}: `{op}` needs Bool operands, found {lt} and {rt}{bo_hint}")
                 end
                 if op in ["in", "not in"] and _is_set(rt) and rt.ends_with("}") and _known_ty(rt) and _known_ty(lt) and not _value_fits(lt, _elem_type(rt))
                     prog.errors.add(f"line {ln}: this set holds {_elem_type(rt)}, so `{op}` cannot look for {lt}")
@@ -7281,6 +7306,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "System" and mname == "stdin_bytes" and args.len == 0
                         ty = "Bytes"
+                    else if bt == "System" and mname == "stdin_read" and args.len == 1
+                        ty = "Bytes"
                     else if bt == "io.Out" and mname == "write_bytes" and args.len == 1
                         ty = "Nothing"
                     else if bt == "System" and mname in ["print", "warn", "exit"]
@@ -7430,7 +7457,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt == "StdMod:math" and mname in ["floor", "ceil", "round", "abs_int", "min_i", "max_i", "clamp_i"]
                         ty = "Int"
                     else if bt == "StdMod:math"
-                        prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
+                        prog.errors.add(f"line {ln}: `math` has no function `{mname}`; available: pow, sqrt, exp, log, log10, log2, sin, cos, tan, asin, acos, atan, atan2, abs, min_f, max_f, clamp_f, pi, e, floor, ceil, round, abs_int, min_i, max_i, clamp_i")
                     else if bt == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_div", "u_rem", "from_float"]
                         ty = "Int"
                     else if bt == "StdMod:bits" and mname == "to_float"
@@ -7459,7 +7486,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if smod == "http" and mname == "Response"
                             prog.errors.add(f"line {ln}: `http` has no function `Response`: " + "a program cannot build a response; in a test, get one from a fake: `http.fake({\"http://x\": \"body\"})` (a second map gives a status: `{\"http://x\": 503}`) and `client.get(\"http://x\")`")
                         else
-                            prog.errors.add(f"line {ln}: `{smod}` has no function `{mname}`; see FM.md for the list")
+                            avail = _std_mod_fns(smod).join(", ")
+                            prog.errors.add(f"line {ln}: `{smod}` has no function `{mname}`; available: {avail}")
                         end
                     else if bt == "StdMod:regex"
                         if mname == "matches"
@@ -12979,6 +13007,7 @@ rule builtin_signatures() [Text]
         "`sys.exit(n)` -> `Nothing`",
         "`sys.read_line()` -> `Text?`",
         "`sys.stdin_bytes()` -> `Bytes`",
+        "`sys.stdin_read(n)` -> `Bytes`",
         "`sys.env(name)` -> `Text?`",
         "`sys.app_dir()` -> `Text`",
         "`sys.os()` -> `Text`",

@@ -27,6 +27,7 @@ data EmitCtx
     vtypes {Text: Text}
     vline Int
     vrule Text
+    flat {Text: Text}
 end
 
 data HoistRes
@@ -189,22 +190,25 @@ rule _emit_fstr(ctx EmitCtx, lits [Text], parts [Int]) Text
             if lstop > lit.len
                 lstop = lit.len
             end
-            args.add(f"hua_text(\"{_esc_c(lit[lpos..lstop])}\")")
+            args.add(f"hua_text_lit(\"{_esc_c(lit[lpos..lstop])}\")")
             lpos = lstop
         end
         if i < parts.len
             pe = _emit_expr(ctx, parts[i])
-            args.add(f"hua_to_text({pe})")
+            args.add(pe)
         end
     end
     if args.len == 0
-        return "hua_text(\"\")"
+        return "hua_text_lit(\"\")"
     end
-    res = args[0]
-    each pi from 1..args.len
-        res = f"hua_text_cat({res}, {args[pi]})"
+    if args.len == 1
+        if lits.len == 1 and parts.len == 0
+            return args[0]
+        end
+        return f"hua_to_text({args[0]})"
     end
-    res
+    joined = args.join(", ")
+    f"hua_fstr({args.len}, {joined})"
 end
 
 rule _emit_lval_ptr(ctx EmitCtx, id Int) Text
@@ -222,6 +226,12 @@ rule _emit_lval_ptr(ctx EmitCtx, id Int) Text
             bp = _emit_lval_ptr(ctx, base)
             if bp == ""
                 return ""
+            end
+            if ctx.typed
+                fi = _data_field_idx(ctx, ctx.prog.exprs[base].ty, fname)
+                if fi >= 0
+                    return f"huaT_field_ptr_idx({bp}, {fi})"
+                end
             end
             f"hua_field_ptr({bp}, \"{fname}\")"
         ast.EIndex(base, idx_id) =>
@@ -314,6 +324,114 @@ rule _has_data_field(ctx EmitCtx, ty Text, fname Text) Bool
             end
     end
     false
+end
+
+// Compile-time 0-based field index of `fname` in record type `ty`, or -1 when unknown or ambiguous across modules.
+rule _data_field_idx(ctx EmitCtx, ty Text, fname Text) Int
+    each dd from ctx.prog.datas
+        if dd.name == ty
+            each i from 0..dd.fields.len
+                if dd.fields[i].name == fname
+                    return i
+                end
+            end
+            return -1
+        end
+    end
+    dot = ty.index_of(".")
+    when dot
+        Hold(di) =>
+            mname = ty[0..di]
+            dname = ty[di + 1..ty.len]
+            if ctx.mods.contains(mname)
+                mp = ctx.mods[mname]
+                each dd from mp.datas
+                    if dd.name == dname
+                        each i from 0..dd.fields.len
+                            if dd.fields[i].name == fname
+                                return i
+                            end
+                        end
+                        return -1
+                    end
+                end
+            end
+        Absent =>
+            found = -1
+            hits = 0
+            each mk from ctx.mods.keys
+                each dd2 from ctx.mods[mk].datas
+                    if dd2.name == ty
+                        hits += 1
+                        each i from 0..dd2.fields.len
+                            if dd2.fields[i].name == fname
+                                found = i
+                            end
+                        end
+                    end
+                end
+            end
+            if hits == 1
+                return found
+            end
+    end
+    -1
+end
+
+// Compile-time 0-based variant tag of `(pmod, pname)` inside choice type `sty`, or -1 if not a known user choice.
+rule _choice_variant_tag(ctx EmitCtx, sty Text, pmod Text, pname Text) Int
+    if not ctx.typed or sty == "" or sty == "?"
+        return -1
+    end
+    if pmod != ""
+        if ctx.mods.contains(pmod)
+            want_c = sty
+            if sty.starts_with(f"{pmod}.")
+                want_c = sty[pmod.len + 1..sty.len]
+            end
+            each ch from ctx.mods[pmod].choices
+                if ch.name == want_c
+                    each vi from 0..ch.variants.len
+                        if ch.variants[vi].name == pname
+                            return vi
+                        end
+                    end
+                    return -1
+                end
+            end
+        end
+        return -1
+    end
+    each ch from ctx.prog.choices
+        if ch.name == sty
+            each vi from 0..ch.variants.len
+                if ch.variants[vi].name == pname
+                    return vi
+                end
+            end
+            return -1
+        end
+    end
+    dot = sty.index_of(".")
+    when dot
+        Hold(di) =>
+            mname = sty[0..di]
+            cname = sty[di + 1..sty.len]
+            if ctx.mods.contains(mname)
+                each ch from ctx.mods[mname].choices
+                    if ch.name == cname
+                        each vi from 0..ch.variants.len
+                            if ch.variants[vi].name == pname
+                                return vi
+                            end
+                        end
+                        return -1
+                    end
+                end
+            end
+        Absent => _ = 0
+    end
+    -1
 end
 
 // Shape descriptor for json.parse<T> / csv.recs<T>: one record per reachable data type or choice variant, joined by ";".
@@ -1360,6 +1478,30 @@ rule _call_args(ctx EmitCtx, tmod Text, prog ast.ProgramAst, rname Text, args [I
     alist
 end
 
+rule _emit_drop_scopes_except(scopes [[Text]], from_idx Int, indent Text, skip Text) Text
+    out = ""
+    si = scopes.len - 1
+    while si >= from_idx
+        sc = scopes[si]
+        i = sc.len - 1
+        while i >= 0
+            nm = sc[i]
+            if nm != skip
+                if nm.starts_with("!")
+                    out += f"{indent}{nm[1..nm.len]}\n"
+                else if nm.starts_with("@")
+                    out += f"{indent}hua_drop({nm[1..nm.len]});\n"
+                else
+                    out += f"{indent}hua_drop(v_{nm});\n"
+                end
+            end
+            i -= 1
+        end
+        si -= 1
+    end
+    out
+end
+
 rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
     if ctx.oent
         return _emit_ret_split(ctx, expr_c, indent)
@@ -1367,10 +1509,23 @@ rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
     if ctx.verify
         expr_c = _v_ret(ctx, expr_c)
     end
+    move_nm = ""
+    if not wrap_pass and not ctx.verify and not _defer_pending(ctx.scopes) and expr_c.starts_with("v_")
+        cand = expr_c[2..expr_c.len]
+        if cand in ctx.locals and not _is_raw_local(ctx, cand)
+            move_nm = cand
+        end
+    end
     out = f"{indent}{{\n"
     if wrap_pass
         out += f"{indent}    HuaVal _rv = {expr_c};\n"
         out += f"{indent}    HuaVal _ret = hua_own((_rv.tag == HUA_RES ? _rv : hua_pass(_rv)));\n"
+    else if move_nm != ""
+        out += f"{indent}    HuaVal _ret = {expr_c};\n"
+        wm = _want_macro(ctx.ret_ty)
+        if wm != "" and not ctx.has_err
+            out += f"{indent}    {wm}(_ret);\n"
+        end
     else
         out += f"{indent}    HuaVal _ret = hua_own({expr_c});\n"
         wm = _want_macro(ctx.ret_ty)
@@ -1378,7 +1533,11 @@ rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
             out += f"{indent}    {wm}(_ret);\n"
         end
     end
-    out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
+    if move_nm != ""
+        out += _emit_drop_scopes_except(ctx.scopes, 0, indent + "    ", move_nm)
+    else
+        out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
+    end
     if not ctx.no_tm
         out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
     end
@@ -2378,9 +2537,312 @@ rule _is_raw_name(ctx EmitCtx, nm Text) Bool
     ctx.typed and ctx.raw.contains(nm) and ctx.raw[nm] == "Int"
 end
 
+// Plain-scalar module-local `data` record (1..8 fields, all Int/Float/Bool): eligible for flat C struct representation.
+rule _flat_data(prog ast.ProgramAst, ty Text) ast.DataDecl?
+    if ty == "" or ty == "?" or ty.contains(".") or ty.contains("[") or ty.contains("{") or ty.contains("!") or ty.ends_with("?")
+        return Absent
+    end
+    each dd from prog.datas
+        if dd.name == ty
+            if dd.fields.len < 1 or dd.fields.len > 8
+                return Absent
+            end
+            each fd from dd.fields
+                if _scalar_ty(fd.ty) == ""
+                    return Absent
+                end
+            end
+            return Hold(dd)
+        end
+    end
+    Absent
+end
+
+rule _is_flat_data(prog ast.ProgramAst, ty Text) Bool
+    _flat_data(prog, ty).is_hold
+end
+
+rule _flat_c_ty(mod_name Text, ty Text) Text
+    f"{_cm(mod_name)}_S_{ty}"
+end
+
+rule _flat_box(mod_name Text, ty Text, expr Text) Text
+    f"{_cm(mod_name)}_box_{ty}({expr})"
+end
+
+rule _flat_unbox(mod_name Text, ty Text, expr Text) Text
+    f"{_cm(mod_name)}_unbox_{ty}({expr})"
+end
+
+rule _is_flat_local(ctx EmitCtx, nm Text) Bool
+    ctx.typed and ctx.flat.contains(nm) and nm in ctx.locals
+end
+
+rule _rule_uses_flat(mp ast.ProgramAst, r ast.RuleDecl) Bool
+    if f"rule {r.name}" in mp.natives or r.err_ty != ""
+        return false
+    end
+    each pm from r.params
+        if pm.name == "sys"
+            return false
+        end
+    end
+    if _is_flat_data(mp, r.ret_ty)
+        return true
+    end
+    each pm from r.params
+        if _is_flat_data(mp, pm.ty)
+            return true
+        end
+    end
+    false
+end
+
+rule _flat_ret_rule(mp ast.ProgramAst, r ast.RuleDecl) Bool
+    r.err_ty == "" and _is_flat_data(mp, r.ret_ty)
+end
+
+rule _ctx_flat_ret(ctx EmitCtx) Bool
+    ctx.typed and not ctx.verify and not ctx.has_err and _is_flat_data(ctx.prog, ctx.ret_ty)
+end
+
+// Collect local variable names in `r` that can live as flat C structs (parameters + top-level flat-typed locals).
+rule _flat_names(prog ast.ProgramAst, r ast.RuleDecl, tentry Bool, verify Bool) {Text: Text}
+    out = {Text: Text}()
+    if verify or _oparam_rule(r)
+        return out
+    end
+    bad = {Text}()
+    each c from prog.consts
+        bad.add(c.name)
+    end
+    use_flat = _rule_uses_flat(prog, r)
+    each pm from r.params
+        if pm.name != "sys"
+            if tentry and use_flat and _is_flat_data(prog, pm.ty)
+                out[pm.name] = pm.ty
+            else
+                bad.add(pm.name)
+            end
+        end
+    end
+    // Top-level statements only for initial declaration, so every use in the rule sees the C struct variable in scope.
+    each sid from r.body
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        when prog.stmts[sid].kind
+            ast.SAssign(tgt, op, val) =>
+                when prog.exprs[tgt].kind
+                    ast.EIdent(nm) =>
+                        if op == "=" and nm != "_" and not (nm in bad) and not out.contains(nm)
+                            vt = prog.exprs[val].ty
+                            if _is_flat_data(prog, vt)
+                                out[nm] = vt
+                            else
+                                bad.add(nm)
+                            end
+                        end
+                    _ => _ = 0
+                end
+            _ => _ = 0
+        end
+    end
+    // Verify every assignment to any candidate in the entire rule body is `=` with the exact same flat type.
+    out = _flat_check_block(prog, r.body, out, bad)
+    out
+end
+
+rule _flat_check_block(prog ast.ProgramAst, body [Int], cand {Text: Text}, bad {Text}) {Text: Text}
+    each sid from body
+        if sid < 0 or sid >= prog.stmts.len
+            continue
+        end
+        when prog.stmts[sid].kind
+            ast.SAssign(tgt, op, val) =>
+                when prog.exprs[tgt].kind
+                    ast.EIdent(nm) =>
+                        if cand.contains(nm)
+                            if op != "=" or prog.exprs[val].ty != cand[nm]
+                                _ = cand.remove(nm)
+                            end
+                        end
+                    _ => _ = 0
+                end
+            ast.SIf(_, brs, eb) =>
+                each br from brs
+                    cand = _flat_check_block(prog, br, cand, bad)
+                end
+                cand = _flat_check_block(prog, eb, cand, bad)
+            ast.SWhile(_, b) => cand = _flat_check_block(prog, b, cand, bad)
+            ast.SEach(vn, _, b) =>
+                if cand.contains(vn)
+                    _ = cand.remove(vn)
+                end
+                cand = _flat_check_block(prog, b, cand, bad)
+            ast.SWhen(_, arms) =>
+                each arm from arms
+                    each bn from arm.pat_binds
+                        if cand.contains(bn)
+                            _ = cand.remove(bn)
+                        end
+                    end
+                    cand = _flat_check_block(prog, arm.body, cand, bad)
+                end
+            _ => _ = 0
+        end
+    end
+    cand
+end
+
+// Emit a C expression of flat struct type `want_ty`.
+rule _emit_flat(ctx EmitCtx, id Int, want_ty Text) Text
+    if id < 0 or id >= ctx.prog.exprs.len
+        return _flat_unbox(ctx.mod_name, want_ty, _emit_expr(ctx, id))
+    end
+    node = ctx.prog.exprs[id]
+    when node.kind
+        ast.EIdent(nm) =>
+            if _is_flat_local(ctx, nm) and ctx.flat[nm] == want_ty
+                return f"r_{nm}"
+            end
+        ast.ECall(callee, args, arg_names) =>
+            when ctx.prog.exprs[callee].kind
+                ast.EIdent(cname) =>
+                    if cname == want_ty
+                        when _flat_data(ctx.prog, want_ty)
+                            Hold(dd) =>
+                                if args.len == dd.fields.len
+                                    vals = [Text]()
+                                    if arg_names.len > 0 and arg_names[0] != ""
+                                        each fd from dd.fields
+                                            fv = "0"
+                                            each ai from 0..args.len
+                                                if ai < arg_names.len and arg_names[ai] == fd.name
+                                                    fv = _raw_for(ctx, args[ai], fd.ty)
+                                                end
+                                            end
+                                            vals.add(fv)
+                                        end
+                                    else
+                                        each ai from 0..args.len
+                                            vals.add(_raw_for(ctx, args[ai], dd.fields[ai].ty))
+                                        end
+                                    end
+                                    joined = vals.join(", ")
+                                    return f"({_flat_c_ty(ctx.mod_name, want_ty)}){{ {joined} }}"
+                                end
+                            Absent => _ = 0
+                        end
+                    end
+                _ => _ = 0
+            end
+            tg = _call_target(ctx, id)
+            when tg
+                Hold(t) =>
+                    if t.cm == ctx.mod_name and _flat_ret_rule(ctx.prog, t.rd) and t.rd.ret_ty == want_ty
+                        return _emit_direct(ctx, id, t)
+                    end
+                Absent => _ = 0
+            end
+        _ => _ = 0
+    end
+    _flat_unbox(ctx.mod_name, want_ty, _emit_expr(ctx, id))
+end
+
+rule _pure_flat_expr(ctx EmitCtx, id Int, want_ty Text) Bool
+    if not ctx.typed or ctx.verify or id < 0 or id >= ctx.prog.exprs.len or ctx.hoisted.contains(id)
+        return false
+    end
+    when ctx.prog.exprs[id].kind
+        ast.EIdent(nm) => _is_flat_local(ctx, nm) and ctx.flat[nm] == want_ty
+        ast.ECall(callee, args, _) =>
+            when ctx.prog.exprs[callee].kind
+                ast.EIdent(cname) =>
+                    if cname == want_ty
+                        each a from args
+                            if not _pure_expr(ctx, a)
+                                return false
+                            end
+                        end
+                        return true
+                    end
+                _ => _ = 0
+            end
+            tg = _call_target(ctx, id)
+            when tg
+                Hold(t) =>
+                    if t.cm != ctx.mod_name or not _flat_ret_rule(ctx.prog, t.rd) or t.rd.ret_ty != want_ty
+                        return false
+                    end
+                    each ai from 0..args.len
+                        pt = t.rd.params[ai].ty
+                        if _is_flat_data(ctx.prog, pt)
+                            if not _pure_flat_expr(ctx, args[ai], pt)
+                                return false
+                            end
+                        else if _scalar_ty(pt) != ""
+                            if not _pure_expr(ctx, args[ai])
+                                return false
+                            end
+                        else
+                            return false
+                        end
+                    end
+                    true
+                Absent => false
+            end
+        _ => false
+    end
+end
+
+rule _emit_ret_flat(ctx EmitCtx, ex Int, indent Text) Text
+    re = _emit_flat(ctx, ex, ctx.ret_ty)
+    cty = _flat_c_ty(ctx.mod_name, ctx.ret_ty)
+    out = f"{indent}{{\n"
+    out += f"{indent}    {cty} _ret = {re};\n"
+    out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
+    if not ctx.no_tm
+        out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
+    end
+    out += f"{indent}    hua_depth_leave();\n"
+    out += f"{indent}    return _ret;\n"
+    out += f"{indent}}}\n"
+    out
+end
+
+// Emit flat struct typedefs and inline box/unbox helpers for a module.
+rule _eb_structs(m ast.LoadedModule, typed Bool) Text
+    if not typed
+        return ""
+    end
+    out = ""
+    each dd from m.prog.datas
+        if not _is_flat_data(m.prog, dd.name)
+            continue
+        end
+        cty = _flat_c_ty(m.name, dd.name)
+        fdefs = [Text]()
+        bargs = [Text]()
+        ublines = ""
+        each i from 0..dd.fields.len
+            fd = dd.fields[i]
+            fdefs.add(f"{_c_scalar(fd.ty)} f{i};")
+            bargs.add(f"\"{fd.name}\", {_box_raw(fd.ty, f"s.f{i}")}")
+            ublines += f"    s.f{i} = {_unbox_raw(fd.ty, f"v.as.d->fields[{i}]")};\n"
+        end
+        out += f"typedef struct {{ {fdefs.join(" ")} }} {cty};\n"
+        out += f"static inline HuaVal {_cm(m.name)}_box_{dd.name}({cty} s) {{ return hua_data_of(\"{dd.name}\", 0LL, {dd.fields.len}LL, {bargs.join(", ")}); }}\n"
+        out += f"static inline {cty} {_cm(m.name)}_unbox_{dd.name}(HuaVal v) {{\n"
+        out += f"    if (v.tag != HUA_DATA || !v.as.d || v.as.d->count != {dd.fields.len}) hua_fault(\"R809\", \"not a record\");\n"
+        out += f"    {cty} s;\n{ublines}    return s;\n}}\n"
+    end
+    out
+end
+
 // Is `nm` a raw local of this rule that is declared in the code being emitted?
 rule _is_raw_local(ctx EmitCtx, nm Text) Bool
-    ctx.typed and ctx.raw.contains(nm) and nm in ctx.locals
+    ctx.typed and (ctx.raw.contains(nm) or ctx.flat.contains(nm)) and nm in ctx.locals
 end
 
 // ---- H3 S5: typed entries and direct calls ----
@@ -2421,7 +2883,7 @@ rule _has_typed_entry(mp ast.ProgramAst, r ast.RuleDecl) Bool
             any_scalar = true
         end
     end
-    any_scalar or _raw_ret_rule(r) or _oparam_rule(r)
+    any_scalar or _raw_ret_rule(r) or _oparam_rule(r) or _rule_uses_flat(mp, r)
 end
 
 // H3 S8: a rule whose result is `Int`, `Float`, `Bool` or `Nothing` with `fails E` has a typed entry that returns `bool` (true = Pass)
@@ -2434,14 +2896,17 @@ rule _oparam_rule(r ast.RuleDecl) Bool
 end
 
 // The C parameter list (types only) of the typed entry of `r`.
-rule _entry_proto(r ast.RuleDecl) Text
+rule _entry_proto_m(mname Text, mp ast.ProgramAst, r ast.RuleDecl) Text
     ps = [Text]()
+    use_flat = _rule_uses_flat(mp, r)
     each pm from r.params
         sct = _scalar_ty(pm.ty)
-        if sct == ""
-            ps.add("HuaVal")
-        else
+        if sct != ""
             ps.add(_c_scalar(sct))
+        else if use_flat and _is_flat_data(mp, pm.ty)
+            ps.add(_flat_c_ty(mname, pm.ty))
+        else
+            ps.add("HuaVal")
         end
     end
     if _oparam_rule(r)
@@ -2456,12 +2921,15 @@ rule _entry_proto(r ast.RuleDecl) Text
     ps.join(", ")
 end
 
-rule _entry_ret_c(r ast.RuleDecl) Text
+rule _entry_ret_c_m(mname Text, mp ast.ProgramAst, r ast.RuleDecl) Text
     if _oparam_rule(r)
         return "bool"
     end
     if _raw_ret_rule(r)
         return _c_scalar(r.ret_ty)
+    end
+    if _flat_ret_rule(mp, r)
+        return _flat_c_ty(mname, r.ret_ty)
     end
     "HuaVal"
 end
@@ -2488,6 +2956,10 @@ rule _target_in(ctx EmitCtx, cm Text, mp ast.ProgramAst, rname Text, args [Int],
             if _oparam_rule(rd) != oparam
                 return Absent
             end
+            // a rule with flat C struct params/return is static to its own module; cross-module calls use the boxed wrapper
+            if _rule_uses_flat(mp, rd) and (cm != ctx.mod_name or ctx.verify)
+                return Absent
+            end
             each ai from 0..args.len
                 pt = _scalar_ty(rd.params[ai].ty)
                 if pt != ""
@@ -2496,6 +2968,10 @@ rule _target_in(ctx EmitCtx, cm Text, mp ast.ProgramAst, rname Text, args [Int],
                     end
                     at = ctx.prog.exprs[args[ai]].ty
                     if not (at == pt or (pt == "Float" and at == "Int"))
+                        return Absent
+                    end
+                else if _rule_uses_flat(mp, rd) and _is_flat_data(mp, rd.params[ai].ty)
+                    if args[ai] < 0 or args[ai] >= ctx.prog.exprs.len or ctx.prog.exprs[args[ai]].ty != rd.params[ai].ty
                         return Absent
                     end
                 end
@@ -2580,6 +3056,8 @@ rule _emit_direct_args(ctx EmitCtx, id Int, tg DTarget) Text
             parts.add(_raw_as_float(ctx, args[ai]))
         else if pt != ""
             parts.add(_emit_raw(ctx, args[ai]))
+        else if tg.cm == ctx.mod_name and _rule_uses_flat(ctx.prog, tg.rd) and _is_flat_data(ctx.prog, tg.rd.params[ai].ty)
+            parts.add(_emit_flat(ctx, args[ai], tg.rd.params[ai].ty))
         else
             parts.add(_call_arg(ctx, tg.cm, pd, ai, args[ai]))
         end
@@ -2600,18 +3078,44 @@ rule _block_pure(ctx EmitCtx, body [Int], is_tail Bool) Bool
             ast.SAssign(target, _, val) =>
                 ok = false
                 when ctx.prog.exprs[target].kind
-                    ast.EIdent(nm) => ok = ctx.raw.contains(nm) and _pure_expr(ctx, val)
+                    ast.EIdent(nm) => ok = (ctx.raw.contains(nm) and _pure_expr(ctx, val)) or (ctx.flat.contains(nm) and _pure_flat_expr(ctx, val, ctx.flat[nm]))
+                    ast.EField(fb, _) =>
+                        is_ff = false
+                        when ctx.prog.exprs[fb].kind
+                            ast.EIdent(fnm) => is_ff = ctx.flat.contains(fnm)
+                            _ => _ = 0
+                        end
+                        ok = (is_ff or _pure_scalar_field_slot(ctx, target)) and _pure_expr(ctx, val)
                     _ => ok = false
                 end
                 if not ok
                     return false
                 end
             ast.SReturn(ex) =>
-                if ex >= 0 and not (_ctx_raw_ret(ctx) and _pure_expr(ctx, ex))
-                    return false
+                if ex >= 0
+                    ret_ok = (_ctx_raw_ret(ctx) and _pure_expr(ctx, ex)) or (_ctx_flat_ret(ctx) and _pure_flat_expr(ctx, ex, ctx.ret_ty))
+                    if not ret_ok
+                        when ctx.prog.exprs[ex].kind
+                            ast.EIdent(rnm) => ret_ok = rnm in ctx.locals and not _is_raw_local(ctx, rnm)
+                            _ => _ = 0
+                        end
+                    end
+                    if not ret_ok
+                        return false
+                    end
                 end
             ast.SExpr(ex) =>
-                if not (last and _ctx_raw_ret(ctx) and _pure_expr(ctx, ex))
+                if not last
+                    return false
+                end
+                ex_ok = (_ctx_raw_ret(ctx) and _pure_expr(ctx, ex)) or (_ctx_flat_ret(ctx) and _pure_flat_expr(ctx, ex, ctx.ret_ty))
+                if not ex_ok
+                    when ctx.prog.exprs[ex].kind
+                        ast.EIdent(enm) => ex_ok = enm in ctx.locals and not _is_raw_local(ctx, enm)
+                        _ => _ = 0
+                    end
+                end
+                if not ex_ok
                     return false
                 end
             ast.SBreak => _ = 0
@@ -2900,6 +3404,39 @@ rule _pure_buffer_slot(ctx EmitCtx, target Int) Bool
     end
 end
 
+// Direct scalar record field assignment target (typed, non-verify): returns field index >= 0, else -1.
+rule _scalar_field_slot(ctx EmitCtx, target Int) Int
+    if not ctx.typed or ctx.verify or target < 0 or target >= ctx.prog.exprs.len
+        return -1
+    end
+    tn = ctx.prog.exprs[target]
+    if _scalar_ty(tn.ty) == ""
+        return -1
+    end
+    when tn.kind
+        ast.EField(fbase, fname) =>
+            if _emit_lval_ptr(ctx, fbase) == ""
+                return -1
+            end
+            _data_field_idx(ctx, ctx.prog.exprs[fbase].ty, fname)
+        _ => -1
+    end
+end
+
+rule _pure_scalar_field_slot(ctx EmitCtx, target Int) Bool
+    if _scalar_field_slot(ctx, target) < 0
+        return false
+    end
+    when ctx.prog.exprs[target].kind
+        ast.EField(fbase, _) =>
+            when ctx.prog.exprs[fbase].kind
+                ast.EIdent(_) => not ctx.hoisted.contains(fbase)
+                _ => false
+            end
+        _ => false
+    end
+end
+
 // `buf[i] = x` and `buf[i] += x`: the value first, then the place, as for a list.
 rule _emit_buffer_store(ctx EmitCtx, base_id Int, idx_id Int, op Text, val Int, indent Text) Text
     be = _emit_expr(ctx, base_id)
@@ -2987,10 +3524,13 @@ rule _raw_kind(ctx EmitCtx, id Int) Bool
             if base < 0 or base >= ctx.prog.exprs.len
                 return false
             end
+            bt = ctx.prog.exprs[base].ty
+            if ctx.typed and _data_field_idx(ctx, bt, fname) >= 0
+                return true
+            end
             if not (fname == "len" and nt == "Int") and not (fname == "is_empty" and nt == "Bool")
                 return false
             end
-            bt = ctx.prog.exprs[base].ty
             _len_base_ok(bt) and not _has_data_field(ctx, bt, fname)
         ast.ECall(_, _, _) =>
             bits_fn = _bits_call(ctx, id)
@@ -3129,7 +3669,21 @@ rule _emit_raw(ctx EmitCtx, id Int) Text
             end
             f"({_emit_raw(ctx, lhs)} {op} {_emit_raw(ctx, rhs)})"
         ast.EField(base, fname) =>
+            when ctx.prog.exprs[base].kind
+                ast.EIdent(fnm) =>
+                    if _is_flat_local(ctx, fnm)
+                        ffi = _data_field_idx(ctx, ctx.flat[fnm], fname)
+                        if ffi >= 0
+                            return f"r_{fnm}.f{ffi}"
+                        end
+                    end
+                _ => _ = 0
+            end
             be = _emit_expr(ctx, base)
+            fi = _data_field_idx(ctx, ctx.prog.exprs[base].ty, fname)
+            if fi >= 0
+                return _unbox_raw(nt, f"huaT_field_at({be}, {fi})")
+            end
             if fname == "len"
                 return f"hua_any_len({be})"
             end
@@ -3385,6 +3939,48 @@ rule _named_fn(ctx EmitCtx, aid Int) Text
     ""
 end
 
+// Typed entry (`_ruleT_`) C name for a plain named/lifted rule whose parameters and return match `want_ps` and `want_ret` (no `fails`).
+rule _named_fn_raw(ctx EmitCtx, aid Int, want_ps [Text], want_ret Text) Text
+    if not ctx.typed or ctx.verify
+        return ""
+    end
+    cm = ""
+    mp = ctx.prog
+    fnm = ""
+    when ctx.prog.exprs[aid].kind
+        ast.EIdent(nm) =>
+            cm = ctx.mod_name
+            fnm = nm
+        ast.EField(fb, nm) =>
+            if fb >= 0 and ctx.prog.exprs[fb].ty.starts_with("UserMod:")
+                mn = ctx.prog.exprs[fb].ty.after("UserMod:")
+                if ctx.mods.contains(mn)
+                    cm = mn
+                    mp = ctx.mods[mn]
+                    fnm = nm
+                end
+            end
+        _ => return ""
+    end
+    if fnm == ""
+        return ""
+    end
+    when _find_rule(mp, fnm)
+        Hold(rd) =>
+            if not _has_typed_entry(mp, rd) or rd.err_ty != "" or rd.ret_ty != want_ret or rd.params.len != want_ps.len
+                return ""
+            end
+            each i from 0..want_ps.len
+                if rd.params[i].ty != want_ps[i]
+                    return ""
+                end
+            end
+            return f"{_cm(cm)}_ruleT_{fnm}"
+        Absent => return ""
+    end
+    ""
+end
+
 // The runtime's name for a sound capability, from `sys.<x>`, `sound.<fake>` or its type.
 >> _sound_kind("mic") == "CAP_SOUND_MIC"
 >> _sound_kind("sound.Out") == "CAP_SOUND_OUT"
@@ -3453,6 +4049,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                 return f"hua_choice_of(\"{nm}\", {tg}LL, 0LL)"
             end
             if nm in ctx.locals
+                if _is_flat_local(ctx, nm)
+                    return _flat_box(ctx.mod_name, ctx.flat[nm], f"r_{nm}")
+                end
                 if nm in ctx.wide
                     if node.ty == "Float"
                         return f"hua_float(hua_as_float(v_{nm}))"
@@ -3607,6 +4206,20 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
             bn = ctx.prog.exprs[base]
             when bn.kind
                 ast.EIdent(bname) =>
+                    if _is_flat_local(ctx, bname)
+                        ffi = _data_field_idx(ctx, ctx.flat[bname], fname)
+                        if ffi >= 0
+                            return _box_raw(node.ty, f"r_{bname}.f{ffi}")
+                        end
+                    end
+                    if bname == "math" and bn.ty == "StdMod:math"
+                        if fname == "pi"
+                            return "hua_math_pi()"
+                        end
+                        if fname == "e"
+                            return "hua_math_e()"
+                        end
+                    end
                     if bname == "sys"
                         if fname == "args"
                             return "hua_sys_args()"
@@ -3717,6 +4330,15 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                 return f"hua_bytes_to_list({be})"
             end
             if _has_data_field(ctx, bt, fname)
+                if ctx.typed
+                    fi = _data_field_idx(ctx, bt, fname)
+                    if fi >= 0
+                        if _scalar_ty(ctx.prog.exprs[id].ty) != ""
+                            return f"huaT_field_at({be}, {fi})"
+                        end
+                        return f"huaT_field_get_idx({be}, {fi})"
+                    end
+                end
                 return f"hua_field_get({be}, \"{fname}\")"
             end
             if fname == "len"
@@ -3908,7 +4530,11 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if ctx.typed
                         dtg = _call_target(ctx, id)
                         when dtg
-                            Hold(dt) => return _emit_direct(ctx, id, dt)
+                            Hold(dt) =>
+                                if _flat_ret_rule(ctx.prog, dt.rd)
+                                    return _flat_box(dt.cm, dt.rd.ret_ty, _emit_direct(ctx, id, dt))
+                                end
+                                return _emit_direct(ctx, id, dt)
                             Absent => _ = 0
                         end
                     end
@@ -3934,6 +4560,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 end
                                 if mname == "stdin_bytes" and args.len == 0
                                     return "hua_sys_stdin_bytes()"
+                                end
+                                if mname == "stdin_read" and args.len == 1
+                                    return f"hua_sys_stdin_read({_int_of(ctx, args[0], _emit_expr(ctx, args[0]))})"
                                 end
                                 if mname == "exit" and args.len == 1
                                     return f"(hua_sys_exit({_emit_expr(ctx, args[0])}), hua_nothing())"
@@ -4212,7 +4841,11 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 if ctx.typed
                                     dtg = _call_target(ctx, id)
                                     when dtg
-                                        Hold(dt) => return _emit_direct(ctx, id, dt)
+                                        Hold(dt) =>
+                                            if _flat_ret_rule(mp, dt.rd)
+                                                return _flat_box(dt.cm, dt.rd.ret_ty, _emit_direct(ctx, id, dt))
+                                            end
+                                            return _emit_direct(ctx, id, dt)
                                         Absent => _ = 0
                                     end
                                 end
@@ -4700,6 +5333,19 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if fn_c != ""
                             return f"hua_list_{mname}_rv({be}, {fn_c})"
                         end
+                        bty_l = ctx.prog.exprs[base_id].ty
+                        if bty_l == "[Int]" and mname == "keep"
+                            rfn_k = _named_fn_raw(ctx, args[0], ["Int"], "Bool")
+                            if rfn_k != ""
+                                return f"hua_list_keep_i({be}, {rfn_k})"
+                            end
+                        end
+                        if bty_l == "[Int]" and mname == "map"
+                            rfn_m = _named_fn_raw(ctx, args[0], ["Int"], "Int")
+                            if rfn_m != ""
+                                return f"hua_list_map_ii({be}, {rfn_m})"
+                            end
+                        end
                         fn_c = _named_fn(ctx, args[0])
                         if fn_c != ""
                             return f"hua_list_{mname}_fn({be}, {fn_c})"
@@ -4714,6 +5360,12 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         end
                         if fval != ""
                             return f"hua_list_fold_rv({be}, {fst}, {fval})"
+                        end
+                        if ctx.prog.exprs[base_id].ty == "[Int]" and ctx.prog.exprs[args[0]].ty == "Int"
+                            rfn_f = _named_fn_raw(ctx, args[1], ["Int", "Int"], "Int")
+                            if rfn_f != ""
+                                return f"huaT_int(hua_list_fold_i({be}, {_emit_raw(ctx, args[0])}, {rfn_f}))"
+                            end
                         end
                         return f"hua_list_fold_fn({be}, {fst}, {_named_fn(ctx, args[1])})"
                     end
@@ -5371,14 +6023,34 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
         when st.kind
             ast.SAssign(target, op, val) =>
                 raw_tgt = ""
+                flat_tgt = ""
+                flat_field_nm = ""
+                flat_field_idx = -1
                 when ctx.prog.exprs[target].kind
                     ast.EIdent(rnm) =>
                         if ctx.typed and ctx.raw.contains(rnm)
                             raw_tgt = rnm
+                        else if ctx.typed and ctx.flat.contains(rnm)
+                            flat_tgt = rnm
+                        end
+                    ast.EField(ffb, ffn) =>
+                        when ctx.prog.exprs[ffb].kind
+                            ast.EIdent(ffnm) =>
+                                if _is_flat_local(ctx, ffnm)
+                                    ffi0 = _data_field_idx(ctx, ctx.flat[ffnm], ffn)
+                                    if ffi0 >= 0
+                                        flat_field_nm = ffnm
+                                        flat_field_idx = ffi0
+                                    end
+                                end
+                            _ => _ = 0
                         end
                     _ => _ = 0
                 end
-                pure_st = (raw_tgt != "" or _pure_buffer_slot(ctx, target)) and _pure_expr(ctx, val)
+                pure_st = (raw_tgt != "" or _pure_buffer_slot(ctx, target) or _pure_scalar_field_slot(ctx, target) or flat_field_nm != "") and _pure_expr(ctx, val)
+                if flat_tgt != "" and op == "="
+                    pure_st = _pure_flat_expr(ctx, val, ctx.flat[flat_tgt])
+                end
                 if not pure_st
                     out += f"{indent}size_t _tm_s_{sid} = hua_temp_mark();\n"
                 end
@@ -5421,8 +6093,12 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += hrv.pre
                 tn = ctx.prog.exprs[target]
                 cat = _concat_onto(ctx, target, op, val)
+                sfi = -1
+                if cat < 0 and tk < 0 and flat_field_nm == ""
+                    sfi = _scalar_field_slot(ctx, target)
+                end
                 ve = ""
-                if raw_tgt == ""
+                if raw_tgt == "" and flat_tgt == "" and flat_field_nm == "" and sfi < 0
                     ve = _emit_expr(ctx, val)
                     if op == "="
                         if ctx.verify
@@ -5434,7 +6110,16 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 end
                 when tn.kind
                     ast.EIdent(nm) =>
-                        if raw_tgt != ""
+                        if flat_tgt != ""
+                            fty_f = ctx.flat[nm]
+                            fv_c = _emit_flat(ctx, val, fty_f)
+                            if nm in ctx.locals
+                                out += f"{indent}r_{nm} = {fv_c};\n"
+                            else
+                                ctx.locals.add(nm)
+                                out += f"{indent}{_flat_c_ty(ctx.mod_name, fty_f)} r_{nm} = {fv_c};\n"
+                            end
+                        else if raw_tgt != ""
                             rty = ctx.raw[nm]
                             rv = _raw_for(ctx, val, rty)
                             if op == "="
@@ -5476,6 +6161,8 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                                     each apc from apcs
                                         out += f"{indent}hua_text_append(&v_{nm}, {_emit_expr(ctx, apc)});\n"
                                     end
+                                else if not pure_st
+                                    out += f"{indent}hua_set_take(&v_{nm}, {ve}, _tm_s_{sid});\n"
                                 else
                                     out += f"{indent}hua_set(&v_{nm}, {ve});\n"
                                 end
@@ -5495,23 +6182,85 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         else if op == "/="
                             out += f"{indent}hua_set(&v_{nm}, hua_float(hua_fdiv(hua_as_float(v_{nm}), hua_as_float({ve}))));\n"
                         end
-                    ast.EField(_, _) =>
-                        fp = _emit_lval_ptr(ctx, target)
-                        if fp != ""
-                            if cat >= 0
-                                out += f"{indent}{{ HuaVal _nv = hua_clone({_emit_expr(ctx, cat)}); HuaVal* _lp = {fp}; hua_list_extend(_lp, _nv); }}\n"
-                            else if op == "=" and tk >= 0
-                                out += f"{indent}{{ HuaVal* _tp = {fp}; HuaVal _nv = hua_clone({ve}); hua_set(_tp, _nv); }}\n"
-                            else if op == "="
-                                out += f"{indent}{{ HuaVal _nv = hua_clone({ve}); HuaVal* _lp = {fp}; hua_set(_lp, _nv); }}\n"
+                    ast.EField(fbase, _) =>
+                        if flat_field_nm != ""
+                            fty_ff = tn.ty
+                            rv_ff = _raw_for(ctx, val, fty_ff)
+                            lhs_ff = f"r_{flat_field_nm}.f{flat_field_idx}"
+                            if op == "="
+                                out += f"{indent}{lhs_ff} = {rv_ff};\n"
                             else if op == "+="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_iadd(_lp->as.i, _nv.as.i))); else if (_lp->tag == HUA_TEXT) hua_text_append(_lp, _nv); else hua_set(_lp, hua_float(hua_as_float(*_lp) + hua_as_float(_nv))); }}\n"
+                                if fty_ff == "Int"
+                                    out += f"{indent}{lhs_ff} = huaT_iadd({lhs_ff}, {rv_ff});\n"
+                                else
+                                    out += f"{indent}{lhs_ff} = huaT_fcheck({lhs_ff} + {rv_ff});\n"
+                                end
                             else if op == "-="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_isub(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) - hua_as_float(_nv))); }}\n"
+                                if fty_ff == "Int"
+                                    out += f"{indent}{lhs_ff} = huaT_isub({lhs_ff}, {rv_ff});\n"
+                                else
+                                    out += f"{indent}{lhs_ff} = huaT_fcheck({lhs_ff} - {rv_ff});\n"
+                                end
                             else if op == "*="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_imul(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) * hua_as_float(_nv))); }}\n"
+                                if fty_ff == "Int"
+                                    out += f"{indent}{lhs_ff} = huaT_imul({lhs_ff}, {rv_ff});\n"
+                                else
+                                    out += f"{indent}{lhs_ff} = huaT_fcheck({lhs_ff} * {rv_ff});\n"
+                                end
                             else if op == "/="
-                                out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; hua_set(_lp, hua_float(hua_fdiv(hua_as_float(*_lp), hua_as_float(_nv)))); }}\n"
+                                out += f"{indent}{lhs_ff} = huaT_fdiv({lhs_ff}, {rv_ff});\n"
+                            end
+                        else if sfi >= 0
+                            bp = _emit_lval_ptr(ctx, fbase)
+                            fty = tn.ty
+                            rv = _raw_for(ctx, val, fty)
+                            if op == "="
+                                if fty == "Int"
+                                    out += f"{indent}{{ int64_t _fv = {rv}; huaT_field_set_i({bp}, {sfi}, _fv); }}\n"
+                                else if fty == "Float"
+                                    out += f"{indent}{{ double _fv = {rv}; huaT_field_set_f({bp}, {sfi}, _fv); }}\n"
+                                else
+                                    out += f"{indent}{{ bool _fv = {rv}; huaT_field_set_b({bp}, {sfi}, _fv); }}\n"
+                                end
+                            else if op == "+="
+                                if fty == "Int"
+                                    out += f"{indent}{{ int64_t _fv = {rv}; huaT_field_iadd({bp}, {sfi}, _fv); }}\n"
+                                else
+                                    out += f"{indent}{{ double _fv = {rv}; huaT_field_fadd({bp}, {sfi}, _fv); }}\n"
+                                end
+                            else if op == "-="
+                                if fty == "Int"
+                                    out += f"{indent}{{ int64_t _fv = {rv}; huaT_field_isub({bp}, {sfi}, _fv); }}\n"
+                                else
+                                    out += f"{indent}{{ double _fv = {rv}; huaT_field_fsub({bp}, {sfi}, _fv); }}\n"
+                                end
+                            else if op == "*="
+                                if fty == "Int"
+                                    out += f"{indent}{{ int64_t _fv = {rv}; huaT_field_imul({bp}, {sfi}, _fv); }}\n"
+                                else
+                                    out += f"{indent}{{ double _fv = {rv}; huaT_field_fmul({bp}, {sfi}, _fv); }}\n"
+                                end
+                            else if op == "/="
+                                out += f"{indent}{{ double _fv = {rv}; huaT_field_fdiv({bp}, {sfi}, _fv); }}\n"
+                            end
+                        else
+                            fp = _emit_lval_ptr(ctx, target)
+                            if fp != ""
+                                if cat >= 0
+                                    out += f"{indent}{{ HuaVal _nv = hua_clone({_emit_expr(ctx, cat)}); HuaVal* _lp = {fp}; hua_list_extend(_lp, _nv); }}\n"
+                                else if op == "=" and tk >= 0
+                                    out += f"{indent}{{ HuaVal* _tp = {fp}; HuaVal _nv = hua_clone({ve}); hua_set(_tp, _nv); }}\n"
+                                else if op == "="
+                                    out += f"{indent}{{ HuaVal _nv = hua_clone({ve}); HuaVal* _lp = {fp}; hua_set(_lp, _nv); }}\n"
+                                else if op == "+="
+                                    out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_iadd(_lp->as.i, _nv.as.i))); else if (_lp->tag == HUA_TEXT) hua_text_append(_lp, _nv); else hua_set(_lp, hua_float(hua_as_float(*_lp) + hua_as_float(_nv))); }}\n"
+                                else if op == "-="
+                                    out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_isub(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) - hua_as_float(_nv))); }}\n"
+                                else if op == "*="
+                                    out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; if (_lp->tag == HUA_INT && _nv.tag == HUA_INT) hua_set(_lp, hua_int(hua_imul(_lp->as.i, _nv.as.i))); else hua_set(_lp, hua_float(hua_as_float(*_lp) * hua_as_float(_nv))); }}\n"
+                                else if op == "/="
+                                    out += f"{indent}{{ HuaVal _nv = {ve}; HuaVal* _lp = {fp}; hua_set(_lp, hua_float(hua_fdiv(hua_as_float(*_lp), hua_as_float(_nv)))); }}\n"
+                                end
                             end
                         end
                     ast.EIndex(base_id, idx_id) =>
@@ -5567,6 +6316,8 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         out += _emit_ret_oent(ctx, ex, indent)
                     else if _ctx_raw_ret(ctx)
                         out += _emit_ret_raw(ctx, ex, indent)
+                    else if _ctx_flat_ret(ctx)
+                        out += _emit_ret_flat(ctx, ex, indent)
                     else
                         tco = _emit_tail_self(ctx, ex, indent)
                         if tco != ""
@@ -5601,6 +6352,8 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         out += _emit_ret_oent(ctx, ex, indent)
                     else if _ctx_raw_ret(ctx)
                         out += _emit_ret_raw(ctx, ex, indent)
+                    else if _ctx_flat_ret(ctx)
+                        out += _emit_ret_flat(ctx, ex, indent)
                     else
                         tco = _emit_tail_self(ctx, ex, indent)
                         if tco != ""
@@ -6002,7 +6755,12 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         if arm.pat_mod == "fs" or arm.pat_mod == "ai" or arm.pat_mod == "regex" or arm.pat_mod == "http" or arm.pat_mod == "net" or arm.pat_mod == "gzip" or arm.pat_mod == "event"
                             rt_name = f"{arm.pat_mod}.{arm.pat_name}"
                         end
-                        cond = f"w_{sid}.tag == HUA_DATA && strcmp(w_{sid}.as.d->name, \"{rt_name}\") == 0"
+                        vt = _choice_variant_tag(ctx, ctx.prog.exprs[head].ty, arm.pat_mod, arm.pat_name)
+                        if vt >= 0
+                            cond = f"w_{sid}.tag == HUA_DATA && w_{sid}.as.d->variant_tag == {vt}"
+                        else
+                            cond = f"w_{sid}.tag == HUA_DATA && strcmp(w_{sid}.as.d->name, \"{rt_name}\") == 0"
+                        end
                         each bi from 0..arm.pat_binds.len
                             bname = arm.pat_binds[bi]
                             if bname != "_" and bname != ""
@@ -6418,7 +7176,11 @@ rule _eb_protos(m ast.LoadedModule, typed Bool, sc Text) Text
         end
         out += f"{sc}HuaVal {_cm(m.name)}_rule_{r.name}({pstr});\n"
         if typed and _has_typed_entry(m.prog, r)
-            out += f"{sc}{_entry_ret_c(r)} {_cm(m.name)}_ruleT_{r.name}({_entry_proto(r)});\n"
+            tsc = sc
+            if _rule_uses_flat(m.prog, r)
+                tsc = "static "
+            end
+            out += f"{tsc}{_entry_ret_c_m(m.name, m.prog, r)} {_cm(m.name)}_ruleT_{r.name}({_entry_proto_m(m.name, m.prog, r)});\n"
         end
     end
     out + _eb_thunks(m, false, typed)
@@ -6455,25 +7217,36 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         end
         rwide = _wide_names(m.prog, r.body, _int_params(r))
         rraw = {Text: Text}()
+        rflat = {Text: Text}()
         if typed
             rraw = _raw_names(m.prog, r, rwide, tentry)
+            rflat = _flat_names(m.prog, r, tentry, verify)
         end
         no_tm = false
         if tentry
             // a rule made only of scalar-pure statements needs no function-level temp mark
-            actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "")
+            actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys).concat(rflat.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", rflat)
             no_tm = _block_pure(actx, r.body, r.ret_ty != "Nothing" or r.err_ty != "")
         end
         ps = [Text]()
+        use_flat = _rule_uses_flat(m.prog, r)
         each pm from r.params
             if pm.name != "sys"
                 sct = _scalar_ty(pm.ty)
-                if not tentry or sct == ""
-                    ps.add(f"HuaVal v_{pm.name}")
-                else if rraw.contains(pm.name)
-                    ps.add(f"{_c_scalar(sct)} r_{pm.name}")
+                if tentry and sct != ""
+                    if rraw.contains(pm.name)
+                        ps.add(f"{_c_scalar(sct)} r_{pm.name}")
+                    else
+                        ps.add(f"{_c_scalar(sct)} p_{pm.name}")
+                    end
+                else if tentry and use_flat and _is_flat_data(m.prog, pm.ty)
+                    if rflat.contains(pm.name)
+                        ps.add(f"{_flat_c_ty(m.name, pm.ty)} r_{pm.name}")
+                    else
+                        ps.add(f"{_flat_c_ty(m.name, pm.ty)} p_{pm.name}")
+                    end
                 else
-                    ps.add(f"{_c_scalar(sct)} p_{pm.name}")
+                    ps.add(f"HuaVal v_{pm.name}")
                 end
             end
         end
@@ -6488,7 +7261,11 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
             pstr = "void"
         end
         if tentry
-            out += f"{sc}{_entry_ret_c(r)} {_cm(m.name)}_ruleT_{r.name}({pstr}) {{\n"
+            tsc = sc
+            if use_flat
+                tsc = "static "
+            end
+            out += f"{tsc}{_entry_ret_c_m(m.name, m.prog, r)} {_cm(m.name)}_ruleT_{r.name}({pstr}) {{\n"
         else
             out += f"{sc}HuaVal {_cm(m.name)}_rule_{r.name}({pstr}) {{\n"
         end
@@ -6520,9 +7297,15 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
                 if tentry and sct != "" and rraw.contains(ln)
                     continue
                 end
+                if tentry and use_flat and _is_flat_data(m.prog, pm.ty) and rflat.contains(ln)
+                    continue
+                end
                 if tentry and sct != ""
                     pn = f"p_{ln}"
                     out += f"    HuaVal v_{ln} = {_box_raw(sct, pn)};\n"
+                else if tentry and use_flat and _is_flat_data(m.prog, pm.ty)
+                    pn = f"p_{ln}"
+                    out += f"    HuaVal v_{ln} = {_flat_box(m.name, pm.ty, pn)};\n"
                 end
                 pscope.add(ln)
                 out += f"    hua_adopt(&v_{ln});\n"
@@ -6539,7 +7322,11 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         end
         tail = r.ret_ty != "Nothing" or r.err_ty != ""
         fg = mode == "fuzz" or mode.starts_with("fuzz:") or mode.starts_with("fuzzdiff:")
-        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, _tco_name(r), verify, vtypes, r.line, r.name)
+        tco_nm = _tco_name(r)
+        if use_flat
+            tco_nm = ""
+        end
+        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, tco_nm, verify, vtypes, r.line, r.name, rflat)
         blk = _emit_block(ctx, r.body, "    ", tail)
         // a real jump ends its C line; the same words inside a string literal of the program do not
         if blk.code.contains("goto _tco_top;\n")
@@ -6567,6 +7354,8 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
             else
                 out += "    return false;\n"
             end
+        else if tentry and _flat_ret_rule(m.prog, r)
+            out += f"    {_flat_c_ty(m.name, r.ret_ty)} _zret = {{0}};\n    return _zret;\n"
         else if r.err_ty != "" and r.ret_ty == "Nothing"
             out += "    return hua_pass(hua_nothing());\n"
         else
@@ -6591,6 +7380,8 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
                     wargs.add(f"v_{pm.name}.as.f")
                 else if sct == "Bool"
                     wargs.add(f"v_{pm.name}.as.b")
+                else if use_flat and _is_flat_data(m.prog, pm.ty)
+                    wargs.add(_flat_unbox(m.name, pm.ty, f"v_{pm.name}"))
                 else
                     wargs.add(f"v_{pm.name}")
                 end
@@ -6623,6 +7414,8 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
                 out += "    return hua_fail(_errv);\n"
             else if _raw_ret_rule(r)
                 out += f"    return {_box_raw(r.ret_ty, wcall)};\n"
+            else if _flat_ret_rule(m.prog, r)
+                out += f"    return {_flat_box(m.name, r.ret_ty, wcall)};\n"
             else
                 out += f"    return {wcall};\n"
             end
@@ -6635,7 +7428,7 @@ end
 // The statements that set the constants of module `m` (once, before any test or `main`).
 rule _eb_init(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, verify Bool) Text
     out = ""
-    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "")
+    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", {Text: Text}())
     each k from m.prog.consts
         out += "    {\n        size_t _tm_k = hua_temp_mark();\n"
         hrk = _hoist_expr_stmts(ctx, k.expr_id, "        ", false)
@@ -6679,7 +7472,7 @@ rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, veri
     out = ""
     calls = ""
     n_ex = 0
-    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "")
+    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", {Text: Text}())
     // a FAIL line names the file: the entry's name comes from HUA_ENTRY_NAME (main.hua defines it as the file given to `hua test`)
     lab = f"\"{m.name}: "
     wfile = f"\"{m.name}.hua\""
@@ -6787,6 +7580,7 @@ rule _emit_bundle(bundle ast.ModuleBundle, mode Text, typed Bool, verify Bool) T
     out += "\n"
 
     each m from bundle.modules
+        out += _eb_structs(m, typed)
         out += _eb_protos(m, typed, "static ")
     end
     out += "\n"
@@ -6882,7 +7676,7 @@ rule emit_bundle_units(bundle ast.ModuleBundle, mode Text, typed Bool) [Text]
             owner[gn] = m.name
         end
         ptxt = _eb_protos(m, typed, "")
-        own_protos[m.name] = ptxt
+        own_protos[m.name] = _eb_structs(m, typed) + ptxt
         each pl from ptxt.lines
             when regex.find(_UNIT_SYM, pl).or(Absent)
                 Hold(sym) =>

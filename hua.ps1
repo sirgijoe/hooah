@@ -89,7 +89,7 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     exit $LASTEXITCODE
 }
 # source tools: hua fmt, outline, impact, context, fm, search, deps, slice, rename, new, diagnose; help, --help, -h print every command (search, deps, slice, rename, new, diagnose, help: UNTESTED-WIN)
-if ($all.Count -ge 1 -and @("fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "new", "diagnose", "help", "--help", "-h") -contains [string]$all[0]) {
+if ($all.Count -ge 1 -and @("fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "new", "diagnose", "lsp", "help", "--help", "-h") -contains [string]$all[0]) {
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
     & $HuaTool @all

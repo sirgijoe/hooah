@@ -6,6 +6,7 @@ use codegen
 use devtools
 use impact
 use mcp
+use lsp
 
 // The language version this compiler implements (MAJOR.MINOR). A plugin.json `hua` field is the oldest compiler the plugin works with.
 HUA_VERSION = "3.0"
@@ -3659,6 +3660,50 @@ rule main(sys) fails Text
             Fail(e) =>
                 sys.warn(e)
                 sys.exit(_exit_code(e))
+        end
+    end
+    if sys.args.len >= 1 and sys.args[0] == "lsp"
+        lst = lsp.new_state()
+        while true
+            clen = -1
+            eof = false
+            while true
+                when sys.read_line()
+                    Absent =>
+                        eof = true
+                        break
+                    Hold(hline) =>
+                        tr = hline.trim
+                        if tr == ""
+                            break
+                        end
+                        if tr.lower.starts_with("content-length:")
+                            clen = Int(tr.after(":").trim).or(-1)
+                        end
+                end
+            end
+            if eof
+                return Pass(Nothing)
+            end
+            if clen <= 0
+                continue
+            end
+            body_b = sys.stdin_read(clen)
+            when body_b.as_text
+                Absent => continue
+                Hold(raw_json) =>
+                    turn = lsp.handle_message(lst, sys.files, raw_json)
+                    lst = turn.state
+                    each out_msg from turn.outgoing
+                        sys.out.write_bytes(lsp.frame_msg(out_msg))
+                    end
+                    if turn.should_exit
+                        if lst.shutdown
+                            return Pass(Nothing)
+                        end
+                        sys.exit(1)
+                    end
+            end
         end
     end
     if sys.args.len >= 1 and sys.args[0] == "mcp"

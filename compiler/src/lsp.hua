@@ -1,0 +1,649 @@
+// Native Hooah Language Server Protocol (`hua lsp`): JSON-RPC 2.0 with Content-Length framing over stdio.
+// Supports diagnostics (didOpen/didChange/didSave/didClose), hover, go-to-definition, and documentSymbol.
+use ast
+use parser
+use checker
+use json
+use fs
+use path
+
+data DepInfo
+    uri Text
+    prog ast.ProgramAst
+end
+
+data DepLoad
+    visited [Text]
+    visiting [Text]
+    mods [ast.LoadedModule]
+    dep_map {Text: DepInfo}
+    errs [Text]
+end
+
+data LspState
+    docs {Text: Text}
+    asts {Text: ast.ProgramAst}
+    deps {Text: {Text: DepInfo}}
+    shutdown Bool
+end
+
+data LspTurn
+    state LspState
+    outgoing [Text]
+    should_exit Bool
+end
+
+rule new_state() LspState
+    LspState({Text: Text}(), {Text: ast.ProgramAst}(), {Text: {Text: DepInfo}}(), false)
+end
+
+// Convert file:// URI to a local filesystem path.
+>> _uri_to_path("file:///c:/tmp/app.hua") == "c:/tmp/app.hua"
+>> _uri_to_path("file:///C%3A/tmp/a%20b.hua") == "C:/tmp/a b.hua"
+>> _uri_to_path("file:///home/u/app.hua") == "/home/u/app.hua"
+rule _uri_to_path(uri Text) Text
+    if not uri.starts_with("file://")
+        return uri
+    end
+    rest = uri.after("file://")
+    if rest.starts_with("/")
+        rest = rest[1..rest.len]
+    end
+    rest = rest.replace("%3A", ":").replace("%3a", ":").replace("%20", " ").replace("%2F", "/").replace("%2f", "/").replace("%5C", "\\").replace("%5c", "\\")
+    if rest.len >= 2 and rest[1] == ":"
+        return rest
+    end
+    "/" + rest
+end
+
+// Convert a local filesystem path to a file:// URI.
+>> _path_to_uri("C:\\tmp\\app.hua") == "file:///C:/tmp/app.hua"
+>> _path_to_uri("/home/u/app.hua") == "file:///home/u/app.hua"
+rule _path_to_uri(p Text) Text
+    np = p.replace("\\", "/")
+    if np.starts_with("/")
+        return "file://" + np
+    end
+    "file:///" + np
+end
+
+rule _norm_path_key(p Text) Text
+    np = p.replace("\\", "/")
+    if np.len >= 2 and np[1] == ":"
+        return np.lower
+    end
+    np
+end
+
+rule _find_open_doc(docs {Text: Text}, full_path Text) Text?
+    want = _norm_path_key(full_path)
+    each u from docs.keys
+        if _norm_path_key(_uri_to_path(u)) == want
+            return Hold(docs[u])
+        end
+    end
+    Absent
+end
+
+rule _load_deps(st LspState, files fs.Read, base_dir Text, prog ast.ProgramAst, dl DepLoad) DepLoad
+    each di from 0..prog.uses.len
+        dep = prog.uses[di]
+        upath = dep
+        if di < prog.use_paths.len
+            upath = prog.use_paths[di]
+        end
+        if checker.is_std_mod(upath) or dep == "entry" or dep in dl.visited
+            continue
+        end
+        if dep in dl.visiting
+            dl.errs.add(f"module cycle involving `{dep}`")
+            continue
+        end
+        rel = upath.replace(".", "/") + ".hua"
+        cand = rel
+        if base_dir != "" and base_dir != "."
+            cand = path.join(base_dir, rel)
+        end
+        src_opt = _find_open_doc(st.docs, cand)
+        found_path = cand
+        when src_opt
+            Hold(_) => _ = 0
+            Absent =>
+                when files.read(cand)
+                    Pass(s) => src_opt = Hold(s)
+                    Fail(_) =>
+                        pcand = f"plugins/{dep}/{dep}.hua"
+                        if base_dir != "" and base_dir != "."
+                            pcand = path.join(base_dir, pcand)
+                        end
+                        when _find_open_doc(st.docs, pcand)
+                            Hold(ps) =>
+                                src_opt = Hold(ps)
+                                found_path = pcand
+                            Absent =>
+                                when files.read(pcand)
+                                    Pass(ps) =>
+                                        src_opt = Hold(ps)
+                                        found_path = pcand
+                                    Fail(_) => _ = 0
+                                end
+                        end
+                end
+        end
+        when src_opt
+            Absent => _ = 0
+            Hold(dsrc) =>
+                dl.visiting.add(dep)
+                dprog = parser.parse(dsrc)
+                dl = _load_deps(st, files, base_dir, dprog, dl)
+                dl.visited.add(dep)
+                dl.mods.add(ast.LoadedModule(dep, dprog, "", rel))
+                dl.dep_map[dep] = DepInfo(_path_to_uri(found_path), dprog)
+        end
+    end
+    dl
+end
+
+// Frame one JSON-RPC message with LSP Content-Length header.
+rule frame_msg(body Text) Bytes
+    b = Bytes(body)
+    hdr = Bytes(f"Content-Length: {b.len}\r\n\r\n")
+    hdr.concat(b)
+end
+
+rule _get_str(m {Text: json.Value}, k Text) Text
+    when m.get(k)
+        Hold(v) => v.as_text.or("")
+        Absent => ""
+    end
+end
+
+rule _get_int(m {Text: json.Value}, k Text, fallback Int) Int
+    when m.get(k)
+        Hold(v) => v.as_int.or(fallback)
+        Absent => fallback
+    end
+end
+
+rule _get_map(m {Text: json.Value}, k Text) {Text: json.Value}
+    when m.get(k)
+        Hold(v) => v.as_map.or({Text: json.Value}())
+        Absent => {Text: json.Value}()
+    end
+end
+
+rule _get_list(m {Text: json.Value}, k Text) [json.Value]
+    when m.get(k)
+        Hold(v) => v.as_list.or([json.Value]())
+        Absent => [json.Value]()
+    end
+end
+
+rule _range_json(line0 Int, col0 Int, end_line0 Int, end_col0 Int) json.Value
+    st = {Text: json.Value}()
+    st["line"] = json.Int(line0)
+    st["character"] = json.Int(col0)
+    en = {Text: json.Value}()
+    en["line"] = json.Int(end_line0)
+    en["character"] = json.Int(end_col0)
+    r = {Text: json.Value}()
+    r["start"] = json.Map(st)
+    r["end"] = json.Map(en)
+    json.Map(r)
+end
+
+// Parse "line N: msg" or "file: line N: msg" into 0-based line number (0 if not found).
+>> _err_line("line 12: bad type") == 11
+>> _err_line("foo.hua: line 3:4: bad") == 2
+>> _err_line("plain error") == 0
+rule _err_line(msg Text) Int
+    rest = msg.after("line ")
+    if rest == ""
+        return 0
+    end
+    digits = ""
+    each ch from rest.chars
+        if ch.is_digits
+            digits += ch
+        else
+            break
+        end
+    end
+    n = Int(digits).or(1)
+    if n < 1
+        return 0
+    end
+    n - 1
+end
+
+rule _diag_json(msg Text, sev Int) json.Value
+    l0 = _err_line(msg)
+    d = {Text: json.Value}()
+    d["range"] = _range_json(l0, 0, l0, 120)
+    d["severity"] = json.Int(sev)
+    d["source"] = json.Text("hua")
+    d["message"] = json.Text(msg)
+    json.Map(d)
+end
+
+rule _publish_diags(uri Text, diags [json.Value]) Text
+    p = {Text: json.Value}()
+    p["uri"] = json.Text(uri)
+    p["diagnostics"] = json.List(diags)
+    msg = {Text: json.Value}()
+    msg["jsonrpc"] = json.Text("2.0")
+    msg["method"] = json.Text("textDocument/publishDiagnostics")
+    msg["params"] = json.Map(p)
+    json.emit(json.Map(msg))
+end
+
+rule _ok_reply(id_val json.Value, res json.Value) Text
+    msg = {Text: json.Value}()
+    msg["jsonrpc"] = json.Text("2.0")
+    msg["id"] = id_val
+    msg["result"] = res
+    json.emit(json.Map(msg))
+end
+
+rule _err_reply(id_val json.Value, code Int, message Text) Text
+    e = {Text: json.Value}()
+    e["code"] = json.Int(code)
+    e["message"] = json.Text(message)
+    msg = {Text: json.Value}()
+    msg["jsonrpc"] = json.Text("2.0")
+    msg["id"] = id_val
+    msg["error"] = json.Map(e)
+    json.emit(json.Map(msg))
+end
+
+// Check an open document buffer (resolving local `use` modules) and return updated state + publishDiagnostics notification.
+rule _check_doc(st LspState, files fs.Read, uri Text, src Text) LspTurn
+    st.docs[uri] = src
+    prog = parser.parse(src)
+    st.asts[uri] = prog
+    diags = [json.Value]()
+    if prog.errors.len > 0
+        each pe from prog.errors
+            diags.add(_diag_json(pe, 1))
+        end
+    else
+        epath = _uri_to_path(uri)
+        bdir = path.parent(epath)
+        dl = _load_deps(st, files, bdir, prog, DepLoad([Text](), [Text](), [ast.LoadedModule](), {Text: DepInfo}(), [Text]()))
+        st.deps[uri] = dl.dep_map
+        ename = path.name(epath)
+        if ename == ""
+            ename = uri
+        end
+        dl.mods.add(ast.LoadedModule("entry", prog, "entry", ename))
+        bundle = checker.check_bundle_mode(ast.ModuleBundle(dl.mods, dl.errs), "check")
+        each ce from bundle.errors
+            diags.add(_diag_json(ce, 1))
+        end
+    end
+    LspTurn(st, [_publish_diags(uri, diags)], false)
+end
+
+rule _is_ident_ch(c Text) Bool
+    c.is_letters or c.is_digits or c == "_"
+end
+
+// Extract [qualifier, identifier] under 0-based (line0, char0); qualifier is "" if unqualified.
+>> _qual_word_at("x = helper.add(1, 2)", 0, 12) == ["helper", "add"]
+>> _qual_word_at("x = helper.add(1, 2)", 0, 6) == ["", "helper"]
+>> _qual_word_at("rule add(x Int) Int", 0, 6) == ["", "add"]
+rule _qual_word_at(src Text, line0 Int, char0 Int) [Text]
+    ls = src.lines
+    if line0 < 0 or line0 >= ls.len
+        return ["", ""]
+    end
+    ln = ls[line0]
+    if ln.len == 0
+        return ["", ""]
+    end
+    c = char0
+    if c >= ln.len
+        c = ln.len - 1
+    end
+    if c < 0
+        return ["", ""]
+    end
+    if not _is_ident_ch(ln[c])
+        if c > 0 and _is_ident_ch(ln[c - 1])
+            c -= 1
+        else
+            return ["", ""]
+        end
+    end
+    lo = c
+    while lo > 0 and _is_ident_ch(ln[lo - 1])
+        lo -= 1
+    end
+    hi = c + 1
+    while hi < ln.len and _is_ident_ch(ln[hi])
+        hi += 1
+    end
+    sym = ln[lo..hi]
+    if lo >= 2 and ln[lo - 1] == "." and _is_ident_ch(ln[lo - 2])
+        qhi = lo - 1
+        qlo = qhi - 1
+        while qlo > 0 and _is_ident_ch(ln[qlo - 1])
+            qlo -= 1
+        end
+        return [ln[qlo..qhi], sym]
+    end
+    ["", sym]
+end
+
+// Extract identifier under 0-based (line0, char0).
+>> _word_at("rule add(x Int) Int\n    x + 1\nend", 0, 6) == "add"
+>> _word_at("rule add(x Int) Int\n    x + 1\nend", 1, 4) == "x"
+rule _word_at(src Text, line0 Int, char0 Int) Text
+    _qual_word_at(src, line0, char0)[1]
+end
+
+rule _rule_sig(r ast.RuleDecl) Text
+    ps = [Text]()
+    each pm from r.params
+        if pm.ty != ""
+            ps.add(f"{pm.name} {pm.ty}")
+        else
+            ps.add(pm.name)
+        end
+    end
+    out = f"rule {r.name}({ps.join(", ")})"
+    if r.ret_ty != "" and r.ret_ty != "Nothing"
+        out += f" {r.ret_ty}"
+    end
+    if r.err_ty != ""
+        out += f" fails {r.err_ty}"
+    end
+    out
+end
+
+rule _hover_text(prog ast.ProgramAst, name Text) Text
+    if name == ""
+        return ""
+    end
+    each r from prog.rules
+        if r.name == name
+            return f"```hua\n{_rule_sig(r)}\n```"
+        end
+    end
+    each d from prog.datas
+        if d.name == name
+            fs = [Text]()
+            each fd from d.fields
+                fs.add(f"    {fd.name} {fd.ty}")
+            end
+            return f"```hua\ndata {d.name}\n{fs.join("\n")}\nend\n```"
+        end
+    end
+    each ch from prog.choices
+        if ch.name == name
+            vs = [Text]()
+            each v from ch.variants
+                if v.fields.len == 0
+                    vs.add(f"    {v.name}")
+                else
+                    vfs = [Text]()
+                    each fd from v.fields
+                        vfs.add(f"{fd.name} {fd.ty}")
+                    end
+                    vs.add(f"    {v.name}({vfs.join(", ")})")
+                end
+            end
+            return f"```hua\nchoice {ch.name}\n{vs.join("\n")}\nend\n```"
+        end
+    end
+    each co from prog.consts
+        if co.name == name
+            return f"```hua\n{co.name} (constant, line {co.line})\n```"
+        end
+    end
+    ""
+end
+
+rule _def_line(prog ast.ProgramAst, name Text) Int
+    if name == ""
+        return -1
+    end
+    each r from prog.rules
+        if r.name == name
+            return r.line - 1
+        end
+    end
+    each d from prog.datas
+        if d.name == name
+            return d.line - 1
+        end
+    end
+    each ch from prog.choices
+        if ch.name == name
+            return ch.line - 1
+        end
+    end
+    each co from prog.consts
+        if co.name == name
+            return co.line - 1
+        end
+    end
+    -1
+end
+
+rule _doc_symbols(prog ast.ProgramAst) [json.Value]
+    out = [json.Value]()
+    each r from prog.rules
+        s = {Text: json.Value}()
+        s["name"] = json.Text(r.name)
+        s["detail"] = json.Text(_rule_sig(r))
+        s["kind"] = json.Int(12)
+        l0 = r.line - 1
+        el0 = r.end_line - 1
+        if l0 < 0
+            l0 = 0
+        end
+        if el0 < l0
+            el0 = l0
+        end
+        s["range"] = _range_json(l0, 0, el0, 3)
+        s["selectionRange"] = _range_json(l0, 0, l0, r.name.len + 5)
+        out.add(json.Map(s))
+    end
+    each d from prog.datas
+        s = {Text: json.Value}()
+        s["name"] = json.Text(d.name)
+        s["kind"] = json.Int(23)
+        l0 = d.line - 1
+        el0 = d.end_line - 1
+        if l0 < 0
+            l0 = 0
+        end
+        if el0 < l0
+            el0 = l0
+        end
+        s["range"] = _range_json(l0, 0, el0, 3)
+        s["selectionRange"] = _range_json(l0, 0, l0, d.name.len + 5)
+        out.add(json.Map(s))
+    end
+    each ch from prog.choices
+        s = {Text: json.Value}()
+        s["name"] = json.Text(ch.name)
+        s["kind"] = json.Int(10)
+        l0 = ch.line - 1
+        el0 = ch.end_line - 1
+        if l0 < 0
+            l0 = 0
+        end
+        if el0 < l0
+            el0 = l0
+        end
+        s["range"] = _range_json(l0, 0, el0, 3)
+        s["selectionRange"] = _range_json(l0, 0, l0, ch.name.len + 7)
+        out.add(json.Map(s))
+    end
+    each co from prog.consts
+        s = {Text: json.Value}()
+        s["name"] = json.Text(co.name)
+        s["kind"] = json.Int(14)
+        l0 = co.line - 1
+        if l0 < 0
+            l0 = 0
+        end
+        s["range"] = _range_json(l0, 0, l0, co.name.len)
+        s["selectionRange"] = _range_json(l0, 0, l0, co.name.len)
+        out.add(json.Map(s))
+    end
+    out
+end
+
+rule handle_message(st LspState, files fs.Read, raw Text) LspTurn
+    parsed = json.parse(raw)
+    root = {Text: json.Value}()
+    when parsed
+        Pass(jv) => root = jv.as_map.or({Text: json.Value}())
+        Fail(_) => return LspTurn(st, [_err_reply(json.Null, -32700, "Parse error")], false)
+    end
+    method = _get_str(root, "method")
+    has_id = root.contains("id")
+    id_val = root.get("id").or(json.Null)
+    params = _get_map(root, "params")
+
+    if method == "initialize"
+        caps = {Text: json.Value}()
+        caps["textDocumentSync"] = json.Int(1)
+        caps["hoverProvider"] = json.Bool(true)
+        caps["definitionProvider"] = json.Bool(true)
+        caps["documentSymbolProvider"] = json.Bool(true)
+        info = {Text: json.Value}()
+        info["name"] = json.Text("hua-lsp")
+        info["version"] = json.Text("0.1.0")
+        res = {Text: json.Value}()
+        res["capabilities"] = json.Map(caps)
+        res["serverInfo"] = json.Map(info)
+        return LspTurn(st, [_ok_reply(id_val, json.Map(res))], false)
+    end
+    if method == "initialized"
+        return LspTurn(st, [Text](), false)
+    end
+    if method == "shutdown"
+        st.shutdown = true
+        return LspTurn(st, [_ok_reply(id_val, json.Null)], false)
+    end
+    if method == "exit"
+        return LspTurn(st, [Text](), true)
+    end
+    if method == "textDocument/didOpen"
+        td = _get_map(params, "textDocument")
+        uri = _get_str(td, "uri")
+        txt = _get_str(td, "text")
+        return _check_doc(st, files, uri, txt)
+    end
+    if method == "textDocument/didChange"
+        td = _get_map(params, "textDocument")
+        uri = _get_str(td, "uri")
+        changes = _get_list(params, "contentChanges")
+        if changes.len > 0
+            last = changes[changes.len - 1].as_map.or({Text: json.Value}())
+            txt = _get_str(last, "text")
+            return _check_doc(st, files, uri, txt)
+        end
+        return LspTurn(st, [Text](), false)
+    end
+    if method == "textDocument/didSave"
+        td = _get_map(params, "textDocument")
+        uri = _get_str(td, "uri")
+        if st.docs.contains(uri)
+            return _check_doc(st, files, uri, st.docs[uri])
+        end
+        return LspTurn(st, [Text](), false)
+    end
+    if method == "textDocument/didClose"
+        td = _get_map(params, "textDocument")
+        uri = _get_str(td, "uri")
+        _ = st.docs.remove(uri)
+        _ = st.asts.remove(uri)
+        _ = st.deps.remove(uri)
+        return LspTurn(st, [_publish_diags(uri, [json.Value]())], false)
+    end
+    if method == "textDocument/hover"
+        td = _get_map(params, "textDocument")
+        uri = _get_str(td, "uri")
+        pos = _get_map(params, "position")
+        l0 = _get_int(pos, "line", 0)
+        c0 = _get_int(pos, "character", 0)
+        if st.docs.contains(uri) and st.asts.contains(uri)
+            qw = _qual_word_at(st.docs[uri], l0, c0)
+            qmod = qw[0]
+            qsym = qw[1]
+            ht = ""
+            if qmod != "" and st.deps.contains(uri) and st.deps[uri].contains(qmod)
+                ht = _hover_text(st.deps[uri][qmod].prog, qsym)
+            else
+                ht = _hover_text(st.asts[uri], qsym)
+                if ht == "" and st.deps.contains(uri) and st.deps[uri].contains(qsym)
+                    dp = st.deps[uri][qsym].prog
+                    ht = f"```hua\nmodule {qsym} ({dp.rules.len} rules, {dp.datas.len + dp.choices.len} types)\n```"
+                end
+            end
+            if ht != ""
+                contents = {Text: json.Value}()
+                contents["kind"] = json.Text("markdown")
+                contents["value"] = json.Text(ht)
+                hres = {Text: json.Value}()
+                hres["contents"] = json.Map(contents)
+                return LspTurn(st, [_ok_reply(id_val, json.Map(hres))], false)
+            end
+        end
+        return LspTurn(st, [_ok_reply(id_val, json.Null)], false)
+    end
+    if method == "textDocument/definition"
+        td = _get_map(params, "textDocument")
+        uri = _get_str(td, "uri")
+        pos = _get_map(params, "position")
+        l0 = _get_int(pos, "line", 0)
+        c0 = _get_int(pos, "character", 0)
+        if st.docs.contains(uri) and st.asts.contains(uri)
+            qw = _qual_word_at(st.docs[uri], l0, c0)
+            qmod = qw[0]
+            qsym = qw[1]
+            if qmod != "" and st.deps.contains(uri) and st.deps[uri].contains(qmod)
+                di = st.deps[uri][qmod]
+                dl = _def_line(di.prog, qsym)
+                if dl >= 0
+                    loc = {Text: json.Value}()
+                    loc["uri"] = json.Text(di.uri)
+                    loc["range"] = _range_json(dl, 0, dl, 0)
+                    return LspTurn(st, [_ok_reply(id_val, json.Map(loc))], false)
+                end
+            else if st.deps.contains(uri) and st.deps[uri].contains(qsym)
+                di = st.deps[uri][qsym]
+                loc = {Text: json.Value}()
+                loc["uri"] = json.Text(di.uri)
+                loc["range"] = _range_json(0, 0, 0, 0)
+                return LspTurn(st, [_ok_reply(id_val, json.Map(loc))], false)
+            else
+                dl = _def_line(st.asts[uri], qsym)
+                if dl >= 0
+                    loc = {Text: json.Value}()
+                    loc["uri"] = json.Text(uri)
+                    loc["range"] = _range_json(dl, 0, dl, 0)
+                    return LspTurn(st, [_ok_reply(id_val, json.Map(loc))], false)
+                end
+            end
+        end
+        return LspTurn(st, [_ok_reply(id_val, json.Null)], false)
+    end
+    if method == "textDocument/documentSymbol"
+        td = _get_map(params, "textDocument")
+        uri = _get_str(td, "uri")
+        if st.asts.contains(uri)
+            return LspTurn(st, [_ok_reply(id_val, json.List(_doc_symbols(st.asts[uri])))], false)
+        end
+        return LspTurn(st, [_ok_reply(id_val, json.List([json.Value]()))], false)
+    end
+    if has_id
+        return LspTurn(st, [_err_reply(id_val, -32601, f"Method not found: {method}")], false)
+    end
+    LspTurn(st, [Text](), false)
+end

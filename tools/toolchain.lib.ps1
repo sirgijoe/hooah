@@ -28,6 +28,8 @@ function Get-HuaTcZig {
     if (-not $p.Sha -or -not $p.Version) { return $null }
     $d = Join-Path (Get-HuaTcDir) ("zig-" + $p.Version + "-" + (Get-HuaTcPlatform))
     $m = Join-Path $d ".pinned-sha256"; $z = Join-Path $d "ziglang\zig.exe"
-    if ((Test-Path -LiteralPath $m) -and (Test-Path -LiteralPath $z) -and ((Get-Content -Raw -LiteralPath $m).Trim() -eq $p.Sha)) { return $z }
+    try {
+        if ((Test-Path -LiteralPath $m) -and (Test-Path -LiteralPath $z) -and ((Get-Content -Raw -LiteralPath $m).Trim() -eq $p.Sha)) { return $z }
+    } catch { return $null }
     return $null
 }

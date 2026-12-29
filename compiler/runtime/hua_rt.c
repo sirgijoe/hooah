@@ -83,7 +83,7 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #endif
 
 
-#define HUA_MOVED 2   /* set by hua_move / hua_take_field_arg: the callee takes this reference as its own (hua_adopt) */
+/* HUA_MOVED is defined in hua_rt.h */
 
 /* ASCII-only character classes: never locale dependent, never true for bytes >= 0x80 */
 static int hua_isspace_a(int c) { return c == ' ' || (c >= 9 && c <= 13); }
@@ -104,7 +104,7 @@ static int64_t g_fuzz_calls = 0;   /* rule-call steps among g_fuzz_steps (the re
 static int64_t g_fuzz_alloc_ops = 0;
 static size_t g_fuzz_alloc_bytes = 0;
 static HuaVal* g_temps = NULL;
-static size_t g_temp_len = 0;
+size_t g_temp_len = 0;
 static size_t g_temp_cap = 0;
 
 /* Memory of a faulting example or fuzz case. A caught fault jumps over the drops of every rule it leaves, so what those rules held would
@@ -260,15 +260,9 @@ static char* xstrdup(const char* s) {
 #define HUA_STR_HDR(t) ((HuaStr*)((char*)(t) - offsetof(HuaStr, data)))
 
 static void case_forget_texts(void);   /* the cursor cache below may name a freed text */
-size_t hua_temp_mark(void) {
-    return g_temp_len;
-}
 
 HuaVal hua_track(HuaVal v) {
-    if ((v.flags & HUA_IMMORTAL) ||
-        v.tag == HUA_NOTHING || v.tag == HUA_INT || v.tag == HUA_FLOAT || v.tag == HUA_BOOL) {
-        return v;
-    }
+    if ((v.flags & HUA_IMMORTAL) || v.tag <= HUA_BOOL) return v;
     if (v.tag == HUA_OPT && !v.as.opt.has) return v;
     if (g_temp_len >= g_temp_cap) {
         size_t nc = g_temp_cap ? g_temp_cap * 2 : 1024;
@@ -281,7 +275,7 @@ HuaVal hua_track(HuaVal v) {
     return v;
 }
 
-void hua_temp_sweep(size_t mark) {
+void hua_temp_sweep_slow(size_t mark) {
     while (g_temp_len > mark) {
         HuaVal t = g_temps[--g_temp_len];
         hua_drop(t);
@@ -314,10 +308,12 @@ static void case_free(size_t mark) {
 
 static void copy_stats(void);
 static void fr_cleanup(void);
+static void data_pool_drain(void);
 void hua_rt_check_leaks(void) {
     hua_rt_jobs_shutdown();
     copy_stats();
     hua_temp_sweep(0);
+    data_pool_drain();
     if (g_temps) {
         free(g_temps);
         g_temps = NULL;
@@ -854,7 +850,12 @@ HuaVal hua_text_lit(const char* s) {
     return v;
 }
 
-HuaVal hua_text_n(const char* s, size_t n) {
+static inline size_t hua_str_len(HuaVal t) {
+    if (!t.as.t) return 0;
+    return (t.flags & HUA_IMMORTAL) ? strlen(t.as.t) : (size_t)HUA_STR_HDR(t.as.t)->len;
+}
+
+static HuaVal hua_text_n_raw(const char* s, size_t n) {
     HuaVal v = {0};
     v.tag = HUA_TEXT;
     HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + n + 1);
@@ -864,7 +865,20 @@ HuaVal hua_text_n(const char* s, size_t n) {
     if (n > 0 && s) memcpy(hs->data, s, n);
     hs->data[n] = '\0';
     v.as.t = hs->data;
-    return hua_track(v);
+    return v;
+}
+
+HuaVal hua_text_n(const char* s, size_t n) {
+    return hua_track(hua_text_n_raw(s, n));
+}
+
+static void list_push_owned(HuaList* l, HuaVal owned) {
+    if (l->len >= l->cap) {
+        int64_t nc = l->cap ? l->cap * 2 : 8;
+        l->items = (HuaVal*)xrealloc(l->items, (size_t)nc * sizeof(HuaVal));
+        l->cap = nc;
+    }
+    l->items[l->len++] = owned;
 }
 
 HuaVal hua_list_new(void) {
@@ -1124,8 +1138,10 @@ HuaVal hua_range(int64_t lo, int64_t hi) {
 }
 
 HuaVal hua_data_of(const char* name, int64_t tag, int64_t count, ...) {
-    const char** fnames = count > 0 ? (const char**)xmalloc((size_t)count * sizeof(char*)) : NULL;
-    HuaVal* fvals = count > 0 ? (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal)) : NULL;
+    const char* sfnames[16];
+    HuaVal sfvals[16];
+    const char** fnames = count > 16 ? (const char**)xmalloc((size_t)count * sizeof(char*)) : (count > 0 ? sfnames : NULL);
+    HuaVal* fvals = count > 16 ? (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal)) : (count > 0 ? sfvals : NULL);
     va_list ap;
     va_start(ap, count);
     for (int64_t i = 0; i < count; i++) {
@@ -1134,44 +1150,101 @@ HuaVal hua_data_of(const char* name, int64_t tag, int64_t count, ...) {
     }
     va_end(ap);
     HuaVal out = hua_data(name, tag, count, fnames, fvals, NULL);
-    xfree((void*)fnames);
-    xfree(fvals);
+    if (count > 16) {
+        xfree((void*)fnames);
+        xfree(fvals);
+    }
     return out;
 }
 
+/* Caches the immutable kept_name and kept_fields pointers (allocated in immortal RecNames blocks, never moved on g_recs rehash). */
+typedef struct {
+    const char* name_ptr;
+    const char* fnames_ptr;
+    int64_t count;
+    const char* kept_name;
+    const char** kept_fields;
+} ChoiceCacheEntry;
+static ChoiceCacheEntry g_choice_cache[32];
+static unsigned g_choice_cache_next = 0;
+
+static void rec_names_into(const char* name, int64_t count, const char** fnames, const char** out_name, const char*** out_fields);
+static HuaVal hua_data_direct(const char* kept_name, const char** kept_fields, int64_t tag, int64_t count, HuaVal* fvals, int64_t is_variant);
+
 HuaVal hua_choice_of(const char* name, int64_t tag, int64_t count, ...) {
-    HuaVal* fvals = count > 0 ? (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal)) : NULL;
+    HuaVal sfvals[16];
+    HuaVal* fvals = count > 16 ? (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal)) : (count > 0 ? sfvals : NULL);
     va_list ap;
     va_start(ap, count);
     for (int64_t i = 0; i < count; i++) fvals[i] = va_arg(ap, HuaVal);
     va_end(ap);
-    HuaVal out = hua_data(name, tag, count, NULL, fvals, NULL);
-    if (count > 0) out.as.d->is_variant = 1;
-    xfree(fvals);
+    const char* kn = NULL;
+    const char** kf = NULL;
+    for (unsigned k = 0; k < 32; k++) {
+        if (g_choice_cache[k].name_ptr == name && g_choice_cache[k].fnames_ptr == NULL && g_choice_cache[k].count == count && g_choice_cache[k].kept_name) {
+            kn = g_choice_cache[k].kept_name;
+            kf = g_choice_cache[k].kept_fields;
+            break;
+        }
+    }
+    if (!kn) {
+        rec_names_into(name, count > 0 ? count : 0, NULL, &kn, &kf);
+        unsigned slot = g_choice_cache_next++ & 31u;
+        g_choice_cache[slot].name_ptr = name;
+        g_choice_cache[slot].fnames_ptr = NULL;
+        g_choice_cache[slot].count = count;
+        g_choice_cache[slot].kept_name = kn;
+        g_choice_cache[slot].kept_fields = kf;
+    }
+    HuaVal out = hua_data_direct(kn, kf, tag, count, fvals, count > 0 ? 1 : 0);
+    if (count > 16) xfree(fvals);
     return out;
 }
 
 /* a choice variant with a payload: fnames is the field names joined by '|' so json.emit can write {"Gray":{"level":4}} */
 HuaVal hua_choice_named(const char* name, int64_t tag, const char* fnames, int64_t count, ...) {
-    HuaVal* fvals = count > 0 ? (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal)) : NULL;
-    const char** names = count > 0 ? (const char**)xmalloc((size_t)count * sizeof(char*)) : NULL;
-    char* copy = xstrdup(fnames ? fnames : "");
-    char* cur = copy;
-    for (int64_t i = 0; i < count; i++) {
-        char* bar = cur ? strchr(cur, '|') : NULL;
-        if (bar) *bar = '\0';
-        names[i] = (cur && *cur) ? cur : NULL;
-        cur = bar ? bar + 1 : NULL;
-    }
+    HuaVal sfvals[16];
+    HuaVal* fvals = count > 16 ? (HuaVal*)xmalloc((size_t)count * sizeof(HuaVal)) : (count > 0 ? sfvals : NULL);
     va_list ap;
     va_start(ap, count);
     for (int64_t i = 0; i < count; i++) fvals[i] = va_arg(ap, HuaVal);
     va_end(ap);
-    HuaVal out = hua_data(name, tag, count, names, fvals, NULL);
-    if (count > 0) out.as.d->is_variant = 1;
-    xfree(copy);
-    xfree((void*)names);
-    xfree(fvals);
+    const char* kn = NULL;
+    const char** kf = NULL;
+    for (unsigned k = 0; k < 32; k++) {
+        if (g_choice_cache[k].name_ptr == name && g_choice_cache[k].fnames_ptr == fnames && g_choice_cache[k].count == count && g_choice_cache[k].kept_name) {
+            kn = g_choice_cache[k].kept_name;
+            kf = g_choice_cache[k].kept_fields;
+            break;
+        }
+    }
+    if (!kn) {
+        const char* snames[16];
+        char scopy[128];
+        const char** names = count > 16 ? (const char**)xmalloc((size_t)count * sizeof(char*)) : (count > 0 ? snames : NULL);
+        size_t fnlen = fnames ? strlen(fnames) : 0;
+        char* copy = fnlen < sizeof(scopy) ? scopy : (char*)xmalloc(fnlen + 1);
+        if (fnlen) memcpy(copy, fnames, fnlen);
+        copy[fnlen] = '\0';
+        char* cur = copy;
+        for (int64_t i = 0; i < count; i++) {
+            char* bar = cur ? strchr(cur, '|') : NULL;
+            if (bar) *bar = '\0';
+            names[i] = (cur && *cur) ? cur : NULL;
+            cur = bar ? bar + 1 : NULL;
+        }
+        rec_names_into(name, count > 0 ? count : 0, names, &kn, &kf);
+        if (copy != scopy) xfree(copy);
+        if (count > 16) xfree((void*)names);
+        unsigned slot = g_choice_cache_next++ & 31u;
+        g_choice_cache[slot].name_ptr = name;
+        g_choice_cache[slot].fnames_ptr = fnames;
+        g_choice_cache[slot].count = count;
+        g_choice_cache[slot].kept_name = kn;
+        g_choice_cache[slot].kept_fields = kf;
+    }
+    HuaVal out = hua_data_direct(kn, kf, tag, count, fvals, count > 0 ? 1 : 0);
+    if (count > 16) xfree(fvals);
     return out;
 }
 
@@ -1453,11 +1526,78 @@ static const RecNames* rec_names(const char* name, int64_t count, const char** f
 }
 
 /* A record is one block: the header, then its `count` fields. d->fields points into the block (NULL when there are none), so it is
-   never freed or reallocated by itself. */
+   never freed or reallocated by itself. Small records/variants (count <= 8) are carved from 1024-node slabs when not fuzzing,
+   avoiding per-node OS heap locks while keeping g_live_allocs exact for leak checking. */
+typedef struct DataSlab {
+    struct DataSlab* next;
+    int64_t pad;
+} DataSlab;
+static DataSlab* g_data_slabs[9];
+static HuaData* g_data_pool[9];
+static void data_pool_drain(void) {
+    for (int k = 0; k <= 8; k++) {
+        g_data_pool[k] = NULL;
+        DataSlab* s = g_data_slabs[k];
+        g_data_slabs[k] = NULL;
+        while (s) {
+            DataSlab* next = s->next;
+            free(s);
+            s = next;
+        }
+    }
+}
 static HuaData* data_alloc(int64_t count) {
+    if (!g_case_on && !hua_fuzz_jmp && count >= 0 && count <= 8) {
+        if (!g_data_pool[count]) {
+            size_t stride = sizeof(HuaData) + (count > 0 ? (size_t)count * sizeof(HuaVal) : 0);
+            DataSlab* slab = (DataSlab*)malloc(sizeof(DataSlab) + 1024u * stride);
+            if (!slab) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+            slab->next = g_data_slabs[count];
+            g_data_slabs[count] = slab;
+            char* base = (char*)(slab + 1);
+            HuaData* head = NULL;
+            for (int i = 1023; i >= 0; i--) {
+                HuaData* slot = (HuaData*)(base + (size_t)i * stride);
+                slot->msg = (const char*)head;
+                head = slot;
+            }
+            g_data_pool[count] = head;
+        }
+        HuaData* d = g_data_pool[count];
+        g_data_pool[count] = (HuaData*)d->msg;
+        d->msg = NULL;
+        d->from_slab = 1;
+        d->fields = count > 0 ? (HuaVal*)(d + 1) : NULL;
+        g_live_allocs++;
+        return d;
+    }
     HuaData* d = (HuaData*)xmalloc(sizeof(HuaData) + (count > 0 ? (size_t)count * sizeof(HuaVal) : 0));
+    d->msg = NULL;
+    d->from_slab = 0;
     d->fields = count > 0 ? (HuaVal*)(d + 1) : NULL;
     return d;
+}
+
+static void rec_names_into(const char* name, int64_t count, const char** fnames, const char** out_name, const char*** out_fields) {
+    const RecNames* rn = rec_names(name, count, fnames);
+    *out_name = rn->name;
+    *out_fields = rn->fields;
+}
+
+static HuaVal hua_data_direct(const char* kept_name, const char** kept_fields, int64_t tag, int64_t count, HuaVal* fvals, int64_t is_variant) {
+    HuaData* d = data_alloc(count);
+    d->rc = 1;
+    d->name = kept_name;
+    d->field_names = kept_fields;
+    d->variant_tag = tag;
+    d->is_variant = is_variant;
+    d->count = count;
+    d->msg = NULL;
+    for (int64_t i = 0; i < count; i++) d->fields[i] = hua_own(fvals[i]);
+    HuaVal v = {0};
+    v.tag = HUA_DATA;
+    v.as.d = d;
+    return hua_track(v);
 }
 
 HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fnames, HuaVal* fvals, const char* msg) {
@@ -1475,18 +1615,6 @@ HuaVal hua_data(const char* name, int64_t tag, int64_t count, const char** fname
     v.tag = HUA_DATA;
     v.as.d = d;
     return hua_track(v);
-}
-
-HuaVal hua_move(HuaVal* v) {
-    HuaVal t = *v;
-    if ((t.flags & HUA_IMMORTAL) || t.tag == HUA_NOTHING || t.tag == HUA_INT || t.tag == HUA_FLOAT || t.tag == HUA_BOOL) return t;
-    *v = hua_nothing();
-    t.flags |= HUA_MOVED;
-    return t;
-}
-void hua_adopt(HuaVal* v) {
-    if (v->flags & HUA_MOVED) { v->flags &= (uint8_t)~HUA_MOVED; return; }
-    (void)hua_own(*v);
 }
 
 HuaVal hua_own(HuaVal v) {
@@ -1664,8 +1792,14 @@ static void drop_one(HuaVal v) {
             HuaData* d = v.as.d;
             if (d && d->rc > 0 && --d->rc == 0) {
                 for (int64_t i = 0; i < d->count; i++) hua_drop(d->fields[i]);
-                xfree((void*)d->msg);
-                xfree(d);
+                if (d->msg) xfree((void*)d->msg);
+                if (d->from_slab) {
+                    g_live_allocs--;
+                    d->msg = (const char*)g_data_pool[d->count];
+                    g_data_pool[d->count] = d;
+                } else {
+                    xfree(d);
+                }
             }
             return;
         }
@@ -1721,6 +1855,22 @@ void hua_set(HuaVal* dst, HuaVal val) {
     HuaVal old = *dst;
     *dst = next;
     hua_drop(old);
+}
+
+/* Assign `val` to `*dst`, stealing ownership directly from the statement's temp stack when `val` is its top entry. */
+void hua_set_take(HuaVal* dst, HuaVal val, size_t mark) {
+    if (g_temp_len > mark && !(val.flags & HUA_IMMORTAL) &&
+        (val.tag == HUA_DATA || val.tag == HUA_LIST || val.tag == HUA_MAP || val.tag == HUA_TEXT || val.tag == HUA_BYTES)) {
+        HuaVal top = g_temps[g_temp_len - 1];
+        if (top.tag == val.tag && top.as.d == val.as.d) {
+            g_temp_len--;
+            HuaVal old = *dst;
+            *dst = val;
+            if (old.tag > HUA_BOOL) hua_drop(old);
+            return;
+        }
+    }
+    hua_set(dst, val);
 }
 
 static void mark_immortal_inner(HuaVal* v);
@@ -1933,6 +2083,8 @@ static void cow_data(HuaVal* rec) {
     rec->flags &= (uint8_t)~HUA_IMMORTAL;
     rec->as.d = nd;
 }
+
+void hua_cow_data(HuaVal* rec) { cow_data(rec); }
 
 /* `out = b` where only the n named fields of b are read afterwards: when nothing else holds the record, it goes to `out` (the temporary
    list owns the reference until the statement ends) and b keeps a record of its own with those fields, Nothing in the others. So a later
@@ -2418,7 +2570,9 @@ static size_t utf8_byte_offset(const char* s, int64_t char_idx, int64_t* total_c
 }
 
 HuaVal hua_text_cat(HuaVal a, HuaVal b) {
-    size_t la = strlen(a.as.t), lb = strlen(b.as.t);
+    size_t la = hua_str_len(a), lb = hua_str_len(b);
+    if (la == 0) return hua_clone(b);
+    if (lb == 0) return hua_clone(a);
     HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + la + lb + 1);
     hs->rc = 1;
     hs->cap = (int64_t)(la + lb);
@@ -2429,6 +2583,74 @@ HuaVal hua_text_cat(HuaVal a, HuaVal b) {
     v.tag = HUA_TEXT;
     v.as.t = hs->data;
     return hua_track(v);
+}
+
+static size_t fmt_i64(char* buf, int64_t x) {
+    char tmp[32];
+    uint64_t u;
+    bool neg = x < 0;
+    if (neg) u = (uint64_t)(-(x + 1)) + 1ULL;
+    else u = (uint64_t)x;
+    size_t n = 0;
+    do {
+        tmp[n++] = (char)('0' + (u % 10));
+        u /= 10;
+    } while (u);
+    size_t out = 0;
+    if (neg) buf[out++] = '-';
+    while (n > 0) buf[out++] = tmp[--n];
+    return out;
+}
+
+HuaVal hua_fstr(int64_t count, ...) {
+    if (count <= 0) return hua_text_lit("");
+    const char* sptrs[32];
+    size_t slens[32];
+    char snums[32][32];
+    const char** ptrs = count > 32 ? (const char**)xmalloc((size_t)count * sizeof(char*)) : sptrs;
+    size_t* lens = count > 32 ? (size_t*)xmalloc((size_t)count * sizeof(size_t)) : slens;
+    va_list ap;
+    va_start(ap, count);
+    size_t total = 0;
+    for (int64_t i = 0; i < count; i++) {
+        HuaVal v = va_arg(ap, HuaVal);
+        if (v.tag == HUA_TEXT) {
+            ptrs[i] = v.as.t ? v.as.t : "";
+            lens[i] = hua_str_len(v);
+        } else if (v.tag == HUA_INT && count <= 32) {
+            lens[i] = fmt_i64(snums[i], v.as.i);
+            ptrs[i] = snums[i];
+        } else if (v.tag == HUA_BOOL) {
+            ptrs[i] = v.as.b ? "true" : "false";
+            lens[i] = v.as.b ? 4 : 5;
+        } else {
+            HuaVal s = hua_to_text(v);
+            ptrs[i] = s.as.t ? s.as.t : "";
+            lens[i] = hua_str_len(s);
+        }
+        total += lens[i];
+    }
+    va_end(ap);
+    HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + total + 1);
+    hs->rc = 1;
+    hs->cap = (int64_t)total;
+    hs->len = (int64_t)total;
+    char* dst = hs->data;
+    for (int64_t i = 0; i < count; i++) {
+        if (lens[i]) {
+            memcpy(dst, ptrs[i], lens[i]);
+            dst += lens[i];
+        }
+    }
+    *dst = '\0';
+    if (count > 32) {
+        xfree((void*)ptrs);
+        xfree(lens);
+    }
+    HuaVal out = {0};
+    out.tag = HUA_TEXT;
+    out.as.t = hs->data;
+    return hua_track(out);
 }
 
 /* `x += y` on a Text: when the variable holds the only reference, the text grows in place (capacity doubles), so building a long
@@ -2537,13 +2759,46 @@ HuaVal hua_text_slice(HuaVal t, int64_t a, int64_t b) {
     return hua_text_n(s + ba, bb - ba);
 }
 
+static bool hua_is_unicode_space(uint32_t cp) {
+    return cp == 0x00A0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) ||
+           cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000 || cp == 0xFEFF;
+}
+
+static bool utf8_decode_one(const unsigned char* s, size_t* idx, uint32_t* out_cp);
+
 HuaVal hua_text_trim(HuaVal t) {
     NEED_TEXT(t);
-    const char* s = t.as.t;
-    while (*s && hua_isspace_a((unsigned char)*s)) s++;
-    size_t len = strlen(s);
-    while (len > 0 && hua_isspace_a((unsigned char)s[len - 1])) len--;
-    return hua_text_n(s, len);
+    const char* s0 = t.as.t;
+    const unsigned char* u0 = (const unsigned char*)s0;
+    size_t orig_len = hua_str_len(t);
+    size_t a = 0;
+    while (a < orig_len) {
+        if (u0[a] < 0x80) {
+            if (!hua_isspace_a(u0[a])) break;
+            a++;
+        } else {
+            size_t next = a;
+            uint32_t cp = 0;
+            if (!utf8_decode_one(u0, &next, &cp) || !hua_is_unicode_space(cp)) break;
+            a = next;
+        }
+    }
+    size_t b = orig_len;
+    while (b > a) {
+        if (u0[b - 1] < 0x80) {
+            if (!hua_isspace_a(u0[b - 1])) break;
+            b--;
+        } else {
+            size_t start = b - 1;
+            while (start > a && (u0[start] & 0xC0) == 0x80) start--;
+            size_t next = start;
+            uint32_t cp = 0;
+            if (!utf8_decode_one(u0, &next, &cp) || next != b || !hua_is_unicode_space(cp)) break;
+            b = start;
+        }
+    }
+    if (a == 0 && b == orig_len) return hua_clone(t);
+    return hua_text_n(s0 + a, b - a);
 }
 
 static bool utf8_decode_one(const unsigned char* s, size_t* idx, uint32_t* out_cp) {
@@ -2660,17 +2915,36 @@ static uint32_t unicode_cp_upper(uint32_t cp) {
 static HuaVal hua_text_case_conv(HuaVal t, bool to_upper) {
     NEED_TEXT(t);
     const char* s = t.as.t;
+    size_t total_len = hua_str_len(t);
     size_t n = 0;
-    while (s[n] && ((unsigned char)s[n]) < 0x80) n++;
-    if (!s[n]) {
+    bool changed = false;
+    if (to_upper) {
+        while (n < total_len && ((unsigned char)s[n]) < 0x80) {
+            if (s[n] >= 'a' && s[n] <= 'z') changed = true;
+            n++;
+        }
+    } else {
+        while (n < total_len && ((unsigned char)s[n]) < 0x80) {
+            if (s[n] >= 'A' && s[n] <= 'Z') changed = true;
+            n++;
+        }
+    }
+    if (n == total_len) {
+        if (!changed) return hua_clone(t);
         HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + n + 1);
         hs->rc = 1;
         hs->cap = (int64_t)n;
         hs->len = (int64_t)n;
-        for (size_t i = 0; i < n; i++) {
-            unsigned char c = (unsigned char)s[i];
-            if (to_upper) hs->data[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;
-            else hs->data[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : (char)c;
+        if (to_upper) {
+            for (size_t i = 0; i < n; i++) {
+                unsigned char c = (unsigned char)s[i];
+                hs->data[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;
+            }
+        } else {
+            for (size_t i = 0; i < n; i++) {
+                unsigned char c = (unsigned char)s[i];
+                hs->data[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : (char)c;
+            }
         }
         hs->data[n] = '\0';
         HuaVal out = {0};
@@ -2714,14 +2988,14 @@ bool hua_text_contains(HuaVal t, HuaVal part) { NEED_TEXT(t); NEED_TEXT(part); r
 bool hua_text_starts_with(HuaVal t, HuaVal p) {
     NEED_TEXT(t);
     NEED_TEXT(p);
-    size_t lp = strlen(p.as.t);
-    return strncmp(t.as.t, p.as.t, lp) == 0;
+    size_t lp = hua_str_len(p);
+    return hua_str_len(t) >= lp && memcmp(t.as.t, p.as.t, lp) == 0;
 }
 bool hua_text_ends_with(HuaVal t, HuaVal s) {
     NEED_TEXT(t);
     NEED_TEXT(s);
-    size_t lt = strlen(t.as.t), ls = strlen(s.as.t);
-    return lt >= ls && strcmp(t.as.t + (lt - ls), s.as.t) == 0;
+    size_t lt = hua_str_len(t), ls = hua_str_len(s);
+    return lt >= ls && memcmp(t.as.t + (lt - ls), s.as.t, ls) == 0;
 }
 
 HuaVal hua_text_replace(HuaVal t, HuaVal old_s, HuaVal new_s) {
@@ -2731,12 +3005,12 @@ HuaVal hua_text_replace(HuaVal t, HuaVal old_s, HuaVal new_s) {
     const char* s = t.as.t;
     const char* o = old_s.as.t;
     const char* nw = new_s.as.t;
-    size_t lo = strlen(o);
+    size_t lo = hua_str_len(old_s);
     if (lo == 0) return hua_clone(t);
     const char* first = strstr(s, o);
     if (!first) return hua_clone(t);
-    size_t ln = strlen(nw);
-    size_t ls = strlen(s);
+    size_t ln = hua_str_len(new_s);
+    size_t ls = hua_str_len(t);
     size_t count = 1;
     const char* p = first + lo;
     while ((p = strstr(p, o)) != NULL) { count++; p += lo; }
@@ -2770,14 +3044,16 @@ HuaVal hua_text_split(HuaVal t, HuaVal sep) {
     NEED_TEXT(t);
     NEED_TEXT(sep);
     HuaVal list = hua_list_new();
+    HuaList* lp = list.as.l;
     const char* s = t.as.t;
+    const char* end = s + hua_str_len(t);
     const char* sp = sep.as.t;
-    size_t ls = strlen(sp);
+    size_t ls = hua_str_len(sep);
     if (ls == 0) {
         size_t i = 0;
         while (s[i]) {
             size_t b = utf8_step(s, i);
-            hua_list_add(&list, hua_text_n(s + i, b));
+            list_push_owned(lp, hua_text_n_raw(s + i, b));
             i += b;
         }
         return list;
@@ -2786,32 +3062,33 @@ HuaVal hua_text_split(HuaVal t, HuaVal sep) {
     if (ls == 1) {
         char ch = sp[0];
         const char* hit;
-        while ((hit = strchr(cur, ch)) != NULL) {
-            hua_list_add(&list, hua_text_n(cur, (size_t)(hit - cur)));
+        while ((hit = (const char*)memchr(cur, (unsigned char)ch, (size_t)(end - cur))) != NULL) {
+            list_push_owned(lp, hua_text_n_raw(cur, (size_t)(hit - cur)));
             cur = hit + 1;
         }
-        hua_list_add(&list, hua_text(cur));
+        list_push_owned(lp, hua_text_n_raw(cur, (size_t)(end - cur)));
         return list;
     }
     const char* hit;
     while ((hit = strstr(cur, sp)) != NULL) {
-        hua_list_add(&list, hua_text_n(cur, (size_t)(hit - cur)));
+        list_push_owned(lp, hua_text_n_raw(cur, (size_t)(hit - cur)));
         cur = hit + ls;
     }
-    hua_list_add(&list, hua_text(cur));
+    list_push_owned(lp, hua_text_n_raw(cur, (size_t)(end - cur)));
     return list;
 }
 
 HuaVal hua_text_words(HuaVal t) {
     NEED_TEXT(t);
     HuaVal list = hua_list_new();
+    HuaList* lp = list.as.l;
     const char* s = t.as.t;
     while (*s) {
         while (*s && hua_isspace_a((unsigned char)*s)) s++;
         if (!*s) break;
         const char* start = s;
         while (*s && !hua_isspace_a((unsigned char)*s)) s++;
-        hua_list_add(&list, hua_text_n(start, (size_t)(s - start)));
+        list_push_owned(lp, hua_text_n_raw(start, (size_t)(s - start)));
     }
     return list;
 }
@@ -2819,18 +3096,21 @@ HuaVal hua_text_words(HuaVal t) {
 HuaVal hua_text_lines(HuaVal t) {
     NEED_TEXT(t);
     HuaVal list = hua_list_new();
+    HuaList* lp = list.as.l;
     const char* s = t.as.t;
-    if (!*s) return list;
+    size_t slen = hua_str_len(t);
+    if (slen == 0) return list;
+    const char* end = s + slen;
     const char* cur = s;
-    while (*cur) {
-        const char* nl = strchr(cur, '\n');
+    while (cur < end) {
+        const char* nl = (const char*)memchr(cur, '\n', (size_t)(end - cur));
         if (!nl) {
-            hua_list_add(&list, hua_text(cur));
+            list_push_owned(lp, hua_text_n_raw(cur, (size_t)(end - cur)));
             break;
         }
         size_t len = (size_t)(nl - cur);
         if (len > 0 && cur[len - 1] == '\r') len--;
-        hua_list_add(&list, hua_text_n(cur, len));
+        list_push_owned(lp, hua_text_n_raw(cur, len));
         cur = nl + 1;
     }
     return list;
@@ -2839,11 +3119,12 @@ HuaVal hua_text_lines(HuaVal t) {
 HuaVal hua_text_chars(HuaVal t) {
     NEED_TEXT(t);
     HuaVal list = hua_list_new();
+    HuaList* lp = list.as.l;
     const char* s = t.as.t;
     size_t i = 0;
     while (s[i]) {
         size_t b = utf8_step(s, i);
-        hua_list_add(&list, hua_text_n(s + i, b));
+        list_push_owned(lp, hua_text_n_raw(s + i, b));
         i += b;
     }
     return list;
@@ -3183,13 +3464,13 @@ HuaVal hua_list_join(HuaVal l, HuaVal sep) {
     NEED_TEXT(sep);
     int64_t n = l.as.l->len;
     if (n == 0) return hua_text_lit("");
-    size_t lsep = strlen(sep.as.t);
+    size_t lsep = hua_str_len(sep);
     bool all_text = true;
     size_t tot = (size_t)(n - 1) * lsep;
     for (int64_t i = 0; i < n; i++) {
         HuaVal it = l.as.l->items[i];
         if (it.tag == HUA_TEXT && it.as.t) {
-            tot += strlen(it.as.t);
+            tot += hua_str_len(it);
         } else {
             all_text = false;
             break;
@@ -3204,9 +3485,9 @@ HuaVal hua_list_join(HuaVal l, HuaVal sep) {
         char* dst = hs->data;
         for (int64_t i = 0; i < n; i++) {
             if (i > 0 && lsep) { memcpy(dst, sep.as.t, lsep); dst += lsep; }
-            const char* p = l.as.l->items[i].as.t;
-            size_t lp = strlen(p);
-            if (lp) { memcpy(dst, p, lp); dst += lp; }
+            HuaVal it = l.as.l->items[i];
+            size_t lp = hua_str_len(it);
+            if (lp) { memcpy(dst, it.as.t, lp); dst += lp; }
         }
         *dst = '\0';
         HuaVal out = {0};
@@ -6154,7 +6435,68 @@ HuaVal hua_list_sorted_field(HuaVal l, const char* fname, bool desc) {
     return out;
 }
 
+static int cmp_i64_asc(const void* a, const void* b) {
+    int64_t x = *(const int64_t*)a, y = *(const int64_t*)b;
+    return (x > y) - (x < y);
+}
+static int cmp_i64_desc(const void* a, const void* b) {
+    int64_t x = *(const int64_t*)a, y = *(const int64_t*)b;
+    return (y > x) - (y < x);
+}
+static int cmp_f64_asc(const void* a, const void* b) {
+    double x = *(const double*)a, y = *(const double*)b;
+    return (x > y) - (x < y);
+}
+static int cmp_f64_desc(const void* a, const void* b) {
+    double x = *(const double*)a, y = *(const double*)b;
+    return (y > x) - (y < x);
+}
+static int cmp_text_val_asc(const void* a, const void* b) {
+    return strcmp(((const HuaVal*)a)->as.t, ((const HuaVal*)b)->as.t);
+}
+static int cmp_text_val_desc(const void* a, const void* b) {
+    return strcmp(((const HuaVal*)b)->as.t, ((const HuaVal*)a)->as.t);
+}
+
 HuaVal hua_list_sorted(HuaVal l, bool desc) {
+    NOT_WRAPPED(l, "a list");
+    if (l.tag == HUA_LIST && l.as.l && l.as.l->len > 0) {
+        int64_t n = l.as.l->len;
+        HuaVal* src = l.as.l->items;
+        HuaTag t0 = src[0].tag;
+        if (t0 == HUA_INT || t0 == HUA_FLOAT || t0 == HUA_TEXT) {
+            bool same = true;
+            for (int64_t i = 1; i < n; i++) {
+                if (src[i].tag != t0) { same = false; break; }
+            }
+            if (same) {
+                HuaVal out = hua_list_new();
+                HuaList* ol = out.as.l;
+                ol->items = (HuaVal*)xmalloc((size_t)n * sizeof(HuaVal));
+                ol->cap = n;
+                ol->len = n;
+                if (t0 == HUA_INT) {
+                    int64_t* buf = (int64_t*)xmalloc((size_t)n * sizeof(int64_t));
+                    for (int64_t i = 0; i < n; i++) buf[i] = src[i].as.i;
+                    qsort(buf, (size_t)n, sizeof(int64_t), desc ? cmp_i64_desc : cmp_i64_asc);
+                    for (int64_t i = 0; i < n; i++) ol->items[i] = huaT_int(buf[i]);
+                    xfree(buf);
+                    return out;
+                }
+                if (t0 == HUA_FLOAT) {
+                    double* buf = (double*)xmalloc((size_t)n * sizeof(double));
+                    for (int64_t i = 0; i < n; i++) buf[i] = src[i].as.f;
+                    qsort(buf, (size_t)n, sizeof(double), desc ? cmp_f64_desc : cmp_f64_asc);
+                    for (int64_t i = 0; i < n; i++) ol->items[i] = huaT_float(buf[i]);
+                    xfree(buf);
+                    return out;
+                }
+                for (int64_t i = 0; i < n; i++) ol->items[i] = hua_own(src[i]);
+                qsort(ol->items, (size_t)n, sizeof(HuaVal), desc ? cmp_text_val_desc : cmp_text_val_asc);
+                return out;
+            }
+        }
+    }
     return hua_list_sorted_field(l, NULL, desc);
 }
 
@@ -6183,9 +6525,16 @@ HuaVal hua_list_map_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
     HuaVal out = hua_list_new();
     if (l.tag != HUA_LIST || !l.as.l) return out;
     int64_t n = l.as.l->len;
+    HuaList* ol = out.as.l;
+    if (n > 0) {
+        ol->items = (HuaVal*)xmalloc((size_t)n * sizeof(HuaVal));
+        ol->cap = n;
+    }
     for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
+        size_t tm = hua_temp_mark();
         HuaVal r = fn(l.as.l->items[i]);
-        hua_list_add(&out, r);
+        ol->items[ol->len++] = hua_own(r);
+        hua_temp_sweep(tm);
     }
     return out;
 }
@@ -6195,13 +6544,61 @@ HuaVal hua_list_keep_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
     HuaVal out = hua_list_new();
     if (l.tag != HUA_LIST || !l.as.l) return out;
     int64_t n = l.as.l->len;
+    HuaList* ol = out.as.l;
     for (int64_t i = 0; i < n && i < l.as.l->len; i++) {
         HuaVal item = l.as.l->items[i];
         HuaVal r = fn(item);
         if (r.tag != HUA_BOOL) hua_tag_fault("Bool", r);
-        if (r.as.b) hua_list_add(&out, item);
+        if (r.as.b) list_push_owned(ol, hua_own(item));
     }
     return out;
+}
+
+HuaVal hua_list_keep_i(HuaVal l, bool (*fn)(int64_t)) {
+    NOT_WRAPPED(l, "a list");
+    HuaVal out = hua_list_new();
+    if (l.tag != HUA_LIST || !l.as.l) return out;
+    int64_t n = l.as.l->len;
+    HuaVal* src = l.as.l->items;
+    HuaList* ol = out.as.l;
+    if (n > 0) {
+        ol->items = (HuaVal*)xmalloc((size_t)n * sizeof(HuaVal));
+        ol->cap = n;
+    }
+    for (int64_t i = 0; i < n; i++) {
+        int64_t v = huaT_i(src[i]);
+        if (fn(v)) ol->items[ol->len++] = huaT_int(v);
+    }
+    return out;
+}
+
+HuaVal hua_list_map_ii(HuaVal l, int64_t (*fn)(int64_t)) {
+    NOT_WRAPPED(l, "a list");
+    HuaVal out = hua_list_new();
+    if (l.tag != HUA_LIST || !l.as.l) return out;
+    int64_t n = l.as.l->len;
+    HuaVal* src = l.as.l->items;
+    HuaList* ol = out.as.l;
+    if (n > 0) {
+        ol->items = (HuaVal*)xmalloc((size_t)n * sizeof(HuaVal));
+        ol->cap = n;
+    }
+    for (int64_t i = 0; i < n; i++) {
+        ol->items[ol->len++] = huaT_int(fn(huaT_i(src[i])));
+    }
+    return out;
+}
+
+int64_t hua_list_fold_i(HuaVal l, int64_t start, int64_t (*fn)(int64_t, int64_t)) {
+    NOT_WRAPPED(l, "a list");
+    if (l.tag != HUA_LIST || !l.as.l) return start;
+    int64_t n = l.as.l->len;
+    HuaVal* src = l.as.l->items;
+    int64_t acc = start;
+    for (int64_t i = 0; i < n; i++) {
+        acc = fn(acc, huaT_i(src[i]));
+    }
+    return acc;
 }
 
 HuaVal hua_list_any_fn(HuaVal l, HuaVal (*fn)(HuaVal)) {
@@ -6567,8 +6964,29 @@ static HuaVal text_pad(HuaVal t, int64_t width, HuaVal fill, bool after) {
     int64_t slen = hua_text_len(t);
     if (slen >= width) return hua_clone(t);
     if (width > HUA_MAX_TEXT) hua_fault("R809", "text too long (pad width above 134217728)");
+    size_t flen = (fill.tag == HUA_TEXT && fill.as.t && fill.as.t[0]) ? hua_str_len(fill) : 1;
+    if (flen == 1 && ((unsigned char)f[0]) < 0x80) {
+        size_t sbytes = hua_str_len(t);
+        size_t pad = (size_t)(width - slen);
+        size_t tot = sbytes + pad;
+        HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + tot + 1);
+        hs->rc = 1;
+        hs->cap = (int64_t)tot;
+        hs->len = (int64_t)tot;
+        if (after) {
+            if (sbytes) memcpy(hs->data, s, sbytes);
+            memset(hs->data + sbytes, (unsigned char)f[0], pad);
+        } else {
+            memset(hs->data, (unsigned char)f[0], pad);
+            if (sbytes) memcpy(hs->data + pad, s, sbytes);
+        }
+        hs->data[tot] = '\0';
+        HuaVal out = {0};
+        out.tag = HUA_TEXT;
+        out.as.t = hs->data;
+        return hua_track(out);
+    }
     /* pad with whole characters of f, cycling, until exactly width characters */
-    size_t flen = strlen(f);
     SB sb = {0};
     sb_str(&sb, "");
     if (after) sb_str(&sb, s);
@@ -11742,6 +12160,23 @@ HuaVal hua_sys_stdin_bytes(void) {
             buf = (unsigned char*)xrealloc(buf, cap);
         }
         size_t got = fread(buf + len, 1, cap - len, stdin);
+        if (got == 0) break;
+        len += got;
+    }
+    HuaVal r = hua_bytes_n(buf, len);
+    xfree(buf);
+    return r;
+}
+
+HuaVal hua_sys_stdin_read(int64_t n) {
+    if (n < 0) hua_fault("R814", "stdin_read: count cannot be negative");
+    if (n == 0) return hua_bytes_n(NULL, 0);
+    if (n > HUA_MAX_TEXT) hua_fault("R809", "stdin_read: count too large");
+    fflush(stdout);
+    unsigned char* buf = (unsigned char*)xmalloc((size_t)n);
+    size_t len = 0;
+    while (len < (size_t)n) {
+        size_t got = fread(buf + len, 1, (size_t)n - len, stdin);
         if (got == 0) break;
         len += got;
     }

@@ -1949,6 +1949,27 @@ end
 
 rule _parse_stmt(p Parser) StmtParse
     t = _tok(p)
+    if t.kind == "IDENT"
+        nt = _tok_at(p, 1)
+        if nt.line == t.line
+            if t.val in ["let", "var", "mut", "const"] and nt.kind == "IDENT"
+                p = _err(p, t.line, f"Hooah has no `{t.val}` keyword; assign directly (`{nt.val} = ...`)")
+                return StmtParse(p, -1, false)
+            end
+            if nt.kind == ":"
+                p = _err(p, t.line, f"Hooah infers variable types; write `{t.val} = ...` without `: Type`")
+                return StmtParse(p, -1, false)
+            end
+            if t.val == "elif" and nt.kind != "NL" and nt.kind != "EOF" and not (nt.kind == "OP" and nt.val == "=") and nt.kind != "("
+                p = _err(p, t.line, "Hooah has no `elif`; write `else if`")
+                return StmtParse(p, -1, false)
+            end
+            if t.val == "match" and nt.kind != "NL" and nt.kind != "EOF" and not (nt.kind == "OP" and nt.val == "=") and not (nt.kind in ["(", "[", "."])
+                p = _err(p, t.line, "Hooah has no `match`; write `when`")
+                return StmtParse(p, -1, false)
+            end
+        end
+    end
     if _is_defer(p)
         return _parse_defer(p)
     end
