@@ -1,0 +1,14 @@
+rule first<T>(xs [T]) T?
+    if xs.len == 0
+        return Absent
+    end
+    Hold(xs[0])
+end
+
+rule repeat_item<T>(x T, n Int) [T]
+    out = [T]()
+    each _ from 0..n
+        out.add(x)
+    end
+    out
+end

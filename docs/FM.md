@@ -13,6 +13,7 @@
 <!-- desc: peritem map, keep, any, all, fold -->
 <!-- desc: rulevalues rules as values, callbacks -->
 <!-- desc: inline x => e, captured copies, action(..) -->
+<!-- desc: generics generic rules: rule f<T>(x T) T -->
 <!-- desc: cell Cell<T>: one shared value that changes -->
 <!-- desc: sorting sort keys, desc, stable -->
 <!-- desc: maps maps {K: V}: get, remove, order -->
@@ -54,7 +55,7 @@
 ## FM Core (Always Loaded)
 <!-- chunk: core_brief -->
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
   - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
@@ -280,6 +281,29 @@ end
 >> sums([1, 2], 10) == [11, 12]
 >> opened(fs.fake({"a": "hi"}), "a").next_line().or("") == "hi"
 >> longest(fs.fake({"a": "one\nthree\n"}), "a") == Pass(5)
+```
+<!-- chunk: generics -->
+<!-- brief: - Generic rules: `rule first<T>(xs [T]) T?`, `rule get_or<K, V>(m {K: V}, k K, d V) V`. Type arguments are inferred from call arguments (`first([1, 2])`) or written explicitly (`first<Int>([Int]())`). Monomorphized to specialized native code per concrete type; works across `use` modules. -->
+- Generic rules parameterize a rule over one or more types (`<T>`, `<K, V>`): type parameters can appear in parameter types, return/`fails` types, and empty collection constructors (`[T]()`, `{K: V}()`).
+- At each call site, type arguments are inferred from the arguments (`first([1, 2])` -> `Int?`) or passed explicitly (`first<Int>([Int]())` when an empty list or ambiguous type cannot be inferred). Conflicting types (e.g. `same(1, "a")`) or invalid operations inside an instantiated body are compile-time errors.
+- Each concrete instantiation is monomorphized at compile time into a specialized typed rule (zero runtime boxing overhead) and works across `use` modules (`util.first([1, 2])`).
+```
+rule first<T>(xs [T]) T?
+    if xs.len == 0
+        return Absent
+    end
+    Hold(xs[0])
+end
+
+rule get_or<K, V>(m {K: V}, k K, d V) V
+    m.get(k).or(d)
+end
+
+>> first([10, 20]) == Hold(10)
+>> first(["a", "b"]) == Hold("a")
+>> first<Int>([Int]()) == Absent
+>> get_or({"a": 1}, "a", 0) == 1
+>> get_or({"a": 1}, "z", 9) == 9
 ```
 <!-- chunk: cell -->
 <!-- brief: - `Cell<T>`: a place several rules share: `hits = Cell(0)`, `hits.get` (a copy), `hits.set(v)`. A copy of a Cell is the same Cell. `T` is plain data (no rule, capability, Cell or plugin handle such as an open database). It counts as a capability: an inline rule that captures one is an `action`; no `==`, print, map key, JSON or constant. -->

@@ -1,0 +1,58 @@
+use gutil
+
+data Point
+    x Int
+    y Int
+end
+
+rule id<T>(x T) T
+    x
+end
+
+rule first_or<T>(xs [T], fallback T) T
+    if xs.len == 0
+        return fallback
+    end
+    xs[0]
+end
+
+rule pick_second<A, B>(a A, b B) B
+    _ = a
+    b
+end
+
+rule get_or<K, V>(m {K: V}, k K, d V) V
+    m.get(k).or(d)
+end
+
+rule wrap_list<T>(x T) [T]
+    out = [T]()
+    out.add(x)
+    out
+end
+
+>> id(42) == 42
+>> id("hi") == "hi"
+>> id<Int>(7) == 7
+>> id(Point(3, 4)).x == 3
+>> first_or([10, 20], 0) == 10
+>> first_or(["a", "b"], "z") == "a"
+>> first_or<Int>([Int](), 99) == 99
+>> pick_second(1, "ok") == "ok"
+>> pick_second<Text, Int>("x", 5) == 5
+>> get_or({"a": 1, "b": 2}, "b", 0) == 2
+>> get_or({"a": 1}, "z", 9) == 9
+>> wrap_list(123) == [123]
+>> wrap_list(Point(1, 2)).len == 1
+>> gutil.first([5, 6, 7]) == Hold(5)
+>> gutil.first(["x", "y"]) == Hold("x")
+>> gutil.first<Int>([Int]()) == Absent
+>> gutil.repeat_item(9, 3) == [9, 9, 9]
+
+rule main(sys)
+    a = id(100)
+    b = pick_second("ignored", Point(7, 8))
+    c = gutil.first([a, b.x]).or(0)
+    d = gutil.repeat_item("hi", 2).join("-")
+    sys.print(f"{c} {b.y} {d}")
+end
