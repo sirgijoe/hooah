@@ -17,7 +17,7 @@
   "fm": "FM-stream.md",
   "fake": "stream.fake",
   "files": {
-    "stream.hua": "sha256:128e56972385b7298ca9fb99dc8377a599ce73c9d9e20e8942acfc847f6ed688",
-    "FM-stream.md": "sha256:06beefb4ea2d4549c378527bd18a3fd9425bdcc9dfc9e7a2fd04b73aa75e8bb9"
+    "stream.hua": "sha256:346a4e8412b81ae11d1e0b3382702ef6178367671872e270279b101aae2c53f5",
+    "FM-stream.md": "sha256:86f368a00fccd757fffda0b30d77097db8b3c0ac835753fa05a5fdcdc38c2324"
   }
 }

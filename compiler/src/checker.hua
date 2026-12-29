@@ -2642,7 +2642,13 @@ rule _builtin_sig(kind Text, name Text) Text
         "signal.trigger" => return "T"
         "event.next" => return "I"
         "event.timer" => return "I"
+        "event.timer_once" => return "I"
+        "event.cancel" => return "I"
         "event.watch" => return "I"
+        "event.unwatch" => return "I"
+        "event.unwatch_net" => return "NN,I"
+        "event.unwatch_local" => return "LL,I"
+        "event.unwatch_proc" => return "PR,I"
         "event.fake_source" => return "-"
         "event.fake_post" => return "I,I"
         "event.fake_post_in" => return "I,I,I"
@@ -6823,9 +6829,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "event.Event"
                     else if bt == "event.Loop" and mname == "next"
                         ty = "event.Event"
-                    else if bt == "event.Loop" and mname in ["timer", "fake_source"]
+                    else if bt == "event.Loop" and mname in ["timer", "timer_once", "fake_source"]
                         ty = "Int"
-                    else if bt == "event.Loop" and mname in ["watch", "watch_net", "watch_local", "watch_proc", "watch_signal", "watch_ui", "fake_post", "fake_post_in"]
+                    else if bt == "event.Loop" and mname in ["watch", "watch_net", "watch_local", "watch_proc", "watch_signal", "watch_ui", "unwatch", "unwatch_net", "unwatch_local", "unwatch_proc", "cancel", "fake_post", "fake_post_in"]
                         ty = "Nothing"
                     else if bt == "StdMod:env" and mname == "fake"
                         ty = "env.Env"
@@ -12717,12 +12723,18 @@ rule builtin_signatures() [Text]
         "`event.fake(clock)` -> `event.Loop`",
         "`ev.next(ms)` -> `event.Event`",
         "`ev.timer(ms)` -> `Int`",
+        "`ev.timer_once(ms)` -> `Int`",
+        "`ev.cancel(id)` -> `Nothing`",
         "`ev.watch_net(n, id)` -> `Nothing`",
         "`ev.watch_local(l, id)` -> `Nothing`",
         "`ev.watch_proc(runner, id)` -> `Nothing`",
         "`ev.watch_signal(w)` -> `Nothing`",
         "`ev.watch_ui(u)` -> `Nothing`",
         "`ev.watch(id)` -> `Nothing`",
+        "`ev.unwatch_net(n, id)` -> `Nothing`",
+        "`ev.unwatch_local(l, id)` -> `Nothing`",
+        "`ev.unwatch_proc(runner, id)` -> `Nothing`",
+        "`ev.unwatch(id)` -> `Nothing`",
         "`ev.fake_source()` -> `Int`",
         "`ev.fake_post(id, count)` -> `Nothing`",
         "`ev.fake_post_in(id, count, ms)` -> `Nothing`",

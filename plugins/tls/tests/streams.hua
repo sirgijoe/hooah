@@ -85,6 +85,36 @@ rule talk(host Text) [Text]
     end
 end
 
+// a TLS stream that is not watched for a while: quiet, and nothing is lost
+>> paused() == ["true", "true", "true", "read hello"]
+rule paused() [Text]
+    when _ends("localhost")
+        Fail(w) => return [w]
+        Pass(p) =>
+            each i from 0..10
+                if _write(p.c, "") != "timed out"
+                    break
+                end
+                _ = p.s.read(10, 0)
+            end
+            while p.s.read(10, 0).is_pass
+                Nothing
+            end
+            ev = event.fake(time.fake_clock(0))
+            _ = _write(p.c, "hello")
+            p.s.watch(ev)
+            out = [Text(ev.next(5) == event.Net(p.s.id))]
+            p.s.unwatch(ev)
+            out.add(Text(ev.next(5) == event.Idle))
+            p.s.watch(ev)
+            out.add(Text(ev.next(5) == event.Net(p.s.id)))
+            out.add(_read(p.s, 10))
+            p.c.close()
+            p.s.close()
+            return out
+    end
+end
+
 // a certificate for another name: the client's stream says so, and the server's fails too
 >> refused("elsewhere.test") == [true, true]
 rule refused(host Text) [Bool]

@@ -13,13 +13,14 @@ end
 
 // read(max, ms): 1 to `max` bytes; empty Bytes means the other side closed. write_some(data, ms): how many bytes were taken, 0 when none
 // within `ms`; give the rest again, from the first byte that was not taken. watch(ev): `ev.next` then gives `event.Net(id)` when there is
-// something to read (`event.Proc(id)` for a child).
+// something to read (`event.Proc(id)` for a child). unwatch(ev): not any more, until it is watched again; what waits stays there.
 data Stream
     id Int
     read action(Int, Int) Bytes fails Error
     write_some action(Bytes, Int) Int fails Error
     close action()
     watch action(event.Loop)
+    unwatch action(event.Loop)
 end
 
 // accept(ms): the next connection. What it accepted stays open when the listener is closed.
@@ -28,6 +29,7 @@ data Listener
     accept action(Int) Stream fails Error
     close action()
     watch action(event.Loop)
+    unwatch action(event.Loop)
 end
 
 // Two ends of one connection in memory: what one writes the other reads.
@@ -50,7 +52,7 @@ end
 // The connection `conn` of `n.connect` or `n.accept`. From here on close it through the stream.
 rule of_net(n net.Net, conn Int) Stream
     open = Cell(true)
-    Stream(conn, (max, ms) => _net_read(n, conn, open, max, ms), (buf, ms) => _net_write(n, conn, open, buf, ms), () => _net_close(n, conn, open), ev => _net_watch(n, conn, ev))
+    Stream(conn, (max, ms) => _net_read(n, conn, open, max, ms), (buf, ms) => _net_write(n, conn, open, buf, ms), () => _net_close(n, conn, open), ev => _net_watch(n, conn, ev), ev => _net_unwatch(n, conn, ev))
 end
 
 rule _net_read(n net.Net, conn Int, open Cell<Bool>, max Int, ms Int) Bytes fails Error
@@ -82,10 +84,14 @@ rule _net_watch(n net.Net, id Int, ev event.Loop)
     ev.watch_net(n, id)
 end
 
+rule _net_unwatch(n net.Net, id Int, ev event.Loop)
+    ev.unwatch_net(n, id)
+end
+
 // The listener `listener` of `n.listen`.
 rule listen_net(n net.Net, listener Int) Listener
     open = Cell(true)
-    Listener(listener, ms => _net_accept(n, listener, open, ms), () => _net_close(n, listener, open), ev => _net_watch(n, listener, ev))
+    Listener(listener, ms => _net_accept(n, listener, open, ms), () => _net_close(n, listener, open), ev => _net_watch(n, listener, ev), ev => _net_unwatch(n, listener, ev))
 end
 
 rule _net_accept(n net.Net, listener Int, open Cell<Bool>, ms Int) Stream fails Error
@@ -103,7 +109,7 @@ end
 // The connection `conn` of `l.connect` or `l.accept`.
 rule of_local(l local.Local, conn Int) Stream
     open = Cell(true)
-    Stream(conn, (max, ms) => _local_read(l, conn, open, max, ms), (buf, ms) => _local_write(l, conn, open, buf, ms), () => _local_close(l, conn, open), ev => _local_watch(l, conn, ev))
+    Stream(conn, (max, ms) => _local_read(l, conn, open, max, ms), (buf, ms) => _local_write(l, conn, open, buf, ms), () => _local_close(l, conn, open), ev => _local_watch(l, conn, ev), ev => _local_unwatch(l, conn, ev))
 end
 
 rule _local_read(l local.Local, conn Int, open Cell<Bool>, max Int, ms Int) Bytes fails Error
@@ -135,10 +141,14 @@ rule _local_watch(l local.Local, id Int, ev event.Loop)
     ev.watch_local(l, id)
 end
 
+rule _local_unwatch(l local.Local, id Int, ev event.Loop)
+    ev.unwatch_local(l, id)
+end
+
 // The listener `listener` of `l.listen`.
 rule listen_local(l local.Local, listener Int) Listener
     open = Cell(true)
-    Listener(listener, ms => _local_accept(l, listener, open, ms), () => _local_close(l, listener, open), ev => _local_watch(l, listener, ev))
+    Listener(listener, ms => _local_accept(l, listener, open, ms), () => _local_close(l, listener, open), ev => _local_watch(l, listener, ev), ev => _local_unwatch(l, listener, ev))
 end
 
 rule _local_accept(l local.Local, listener Int, open Cell<Bool>, ms Int) Stream fails Error
@@ -157,7 +167,7 @@ end
 // it to its input, however long the program takes to read it. `close` ends the program if it still runs. Its event is `event.Proc(id)`.
 rule of_proc(runner proc.Runner, id Int) Stream
     open = Cell(true)
-    Stream(id, (max, ms) => _proc_read(runner, id, open, max, ms), (buf, ms) => _proc_write(runner, id, open, buf), () => _proc_close(runner, id, open), ev => _proc_watch(runner, id, ev))
+    Stream(id, (max, ms) => _proc_read(runner, id, open, max, ms), (buf, ms) => _proc_write(runner, id, open, buf), () => _proc_close(runner, id, open), ev => _proc_watch(runner, id, ev), ev => _proc_unwatch(runner, id, ev))
 end
 
 rule _proc_read(runner proc.Runner, id Int, open Cell<Bool>, max Int, ms Int) Bytes fails Error
@@ -191,6 +201,10 @@ end
 
 rule _proc_watch(runner proc.Runner, id Int, ev event.Loop)
     ev.watch_proc(runner, id)
+end
+
+rule _proc_unwatch(runner proc.Runner, id Int, ev event.Loop)
+    ev.unwatch_proc(runner, id)
 end
 
 // ---- the fake

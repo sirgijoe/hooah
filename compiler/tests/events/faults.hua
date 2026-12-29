@@ -21,6 +21,13 @@ rule main(sys)
         "10" => fake.fake_post(src + 1, 1)
         "11" => fake.fake_post_in(src, 1, -1)
         "12" => fake.watch(src + 1)
+        "13" => sys.print(ev.timer_once(-1))
+        "14" => ev.cancel(1)
+        "15" => fake.cancel(0)
+        "16" =>
+            t = fake.timer(5)
+            fake.cancel(t)
+            sys.print(fake.next(-1))
         _ => sys.print(ev.next(0))
     end
 end

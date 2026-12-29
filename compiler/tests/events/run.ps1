@@ -19,6 +19,10 @@ Run $Hua "build `"$D\live.hua`" -o `"$Live`""; Ok ($rc -eq 0) "live.hua builds"
 Run $Live "mixed live.exe"; Oks 23 "a socket, a child and a timer in one wait"
 Run $Live "many live.exe"; Oks 1 "40 connections and 12 children"
 
+$g = Start-Process -FilePath $Live -ArgumentList "gone", "x" -PassThru -NoNewWindow -RedirectStandardOutput "$T\gone.out"; $null = $g.Handle; $kb = 0
+while (-not $g.HasExited) { $g.Refresh(); try { $kb = [Math]::Max($kb, $g.PeakWorkingSet64 / 1024) } catch { }; Start-Sleep -Milliseconds 5 }
+$out = @(Get-Content "$T\gone.out"); $rc = $g.ExitCode; Oks 1 "a million timers that fire once"; Ok ($kb -gt 0 -and $kb -lt 20000) "a million timers that fire once take $kb KB"
+
 # idle: no processor time at all
 $p = Start-Process -FilePath $Live -ArgumentList "idle", "live.exe", ($Secs * 1000 + 3000) -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"
 $null = $p.Handle
@@ -29,7 +33,7 @@ Start-Sleep -Seconds $Secs
 $p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds
 [void]$p.WaitForExit(20000)
 $out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode
-Oks 1 "idle"
+Oks 4 "idle"
 Ok ($b - $a -lt 1) "idle for $Secs s took $($b - $a) ms of processor time"
 
 $Break = Join-Path $Root "build\signal_win\send_break.exe"   # made by the signal_win suite, which runs earlier
@@ -38,7 +42,7 @@ else { Write-Host "SKIP events: Ctrl-Break (run the signal_win suite first)" }
 
 Run $Hua "build `"$D\faults.hua`" -o `"$T\faults.exe`""
 $i = 0
-foreach ($want in "would wait for ever", "would wait for ever", "cannot watch a fake network", "cannot watch a real network", "1 millisecond to 366 days", "needs a fake clock", "fake_source is a test call", "fake_post is a test call", "fake_post_in is a test call", "at least 1 thing", "no fake_source of this loop gave this id", "must be 0 ms or more", "only the ids that its own fake_source gave") {
+foreach ($want in "would wait for ever", "would wait for ever", "cannot watch a fake network", "cannot watch a real network", "1 millisecond to 366 days", "needs a fake clock", "fake_source is a test call", "fake_post is a test call", "fake_post_in is a test call", "at least 1 thing", "no fake_source of this loop gave this id", "must be 0 ms or more", "only the ids that its own fake_source gave", "0 milliseconds to 366 days", "no timer of this loop has this id", "no timer of this loop has this id", "would wait for ever") {
     Run "$T\faults.exe" "$i"; Ok (($out -join "`n").Contains("fault[R814]") -and ($out -join "`n").Contains($want)) "faults $i"; $i++
 }
 # with a real window

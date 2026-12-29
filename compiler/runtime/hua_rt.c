@@ -15576,7 +15576,7 @@ typedef struct {
     bool told;              /* a program's end, or a stop request, was reported: it is reported once */
     bool ready;             /* EV_NET, real: what the last look at the sockets said */
     bool turn;              /* a fake's timer or post: ready in the turn that is being given */
-    int64_t every, due;     /* EV_TIMER, in microseconds */
+    int64_t every, due;     /* EV_TIMER, in microseconds; every 0: once, then it is gone */
     HuaVal* from;           /* a fake source: its capability, which must stay alive */
 } EvSrc;
 typedef struct { int64_t id, n, due; } EvPost;   /* fake_post, fake_post_in: n things for a fake source, due at a time of the fake clock */
@@ -15641,6 +15641,15 @@ static EvSrc* ev_find(EvLoop* lp, int kind, int64_t id) {
     return NULL;
 }
 
+/* Takes a source off the loop. The turn stays with the source it was at. */
+static void ev_drop(EvLoop* lp, EvSrc* s) {
+    int i = (int)(s - lp->src);
+    drop_cap_box(s->from);
+    memmove(s, s + 1, (size_t)(lp->n - i - 1) * sizeof *s);
+    lp->n--;
+    if (i < lp->at) lp->at--;
+}
+
 static void ev_same_kind(EvLoop* lp, bool fake, const char* what) {
     char why[160];
     if (fake == (lp->clock != NULL)) return;
@@ -15700,6 +15709,35 @@ HuaVal hua_event_watch(HuaVal cap, HuaVal id) {
     return hua_nothing();
 }
 
+/* The reverse of the watch calls. What is not watched, or was closed, is left alone. */
+HuaVal hua_event_unwatch_net(HuaVal cap, HuaVal net, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    EvSrc* s = ev_find(lp, EV_NET, id.as.i);
+    NsSlot* n = ns_get(net, id, NULL);
+    if (!s || (!s->unknown && !n)) return hua_nothing();   /* an id of another network is not this one's to take off */
+#ifdef _WIN32
+    if (n && !n->fake && !n->local) WSAEventSelect(n->sock, NULL, 0);   /* else what arrives on it goes on waking the wait */
+#endif
+    ev_drop(lp, s);
+    return hua_nothing();
+}
+
+HuaVal hua_event_unwatch_proc(HuaVal cap, HuaVal runner, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    EvSrc* s = ev_find(lp, EV_PROC, id.as.i);
+    (void)runner;
+    if (s) ev_drop(lp, s);
+    return hua_nothing();
+}
+
+/* The source goes on counting; the sum comes when it is watched again. */
+HuaVal hua_event_unwatch(HuaVal cap, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    EvSrc* s = ev_find(lp, EV_PLUGIN, id.as.i);
+    if (s) ev_drop(lp, s);
+    return hua_nothing();
+}
+
 static int64_t ev_now(EvLoop* lp) { return lp->clock ? hua_clock_mono_us(*lp->clock) : rt_mono_us(); }
 
 /* The test calls of event.fake: a source that stands for a device, and what happens on it, now or once the fake clock has moved on. */
@@ -15752,7 +15790,7 @@ static int64_t ev_posted(EvLoop* lp, int64_t id, int64_t now, bool take, int64_t
     return sum;
 }
 
-/* Every `ms` from now on, until the program ends. One that was missed is not made up for: the next is due at the next multiple. */
+/* Every `ms` from now on, until ev.cancel. One that was missed is not made up for: the next is due at the next multiple. */
 HuaVal hua_event_timer(HuaVal cap, HuaVal ms) {
     EvLoop* lp = ev_loop(cap);
     if (ms.as.i < 1 || ms.as.i > 1000LL * 60 * 60 * 24 * 366) hua_fault("R814", "a timer takes 1 millisecond to 366 days");
@@ -15760,6 +15798,24 @@ HuaVal hua_event_timer(HuaVal cap, HuaVal ms) {
     s->every = ms.as.i * 1000;
     s->due = ev_now(lp) + s->every;
     return hua_int(s->id);
+}
+
+/* One event `ms` from now, then the timer is gone. */
+HuaVal hua_event_timer_once(HuaVal cap, HuaVal ms) {
+    EvLoop* lp = ev_loop(cap);
+    if (ms.as.i < 0 || ms.as.i > 1000LL * 60 * 60 * 24 * 366) hua_fault("R814", "timer_once takes 0 milliseconds to 366 days");
+    EvSrc* s = ev_add(lp, EV_TIMER, ++lp->timers);
+    s->due = ev_now(lp) + ms.as.i * 1000;
+    return hua_int(s->id);
+}
+
+/* Ids count up and are never given twice, so an old one cannot hit a new timer. */
+HuaVal hua_event_cancel(HuaVal cap, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    if (id.as.i < 1 || id.as.i > lp->timers) hua_fault("R814", "ev.cancel: no timer of this loop has this id");
+    EvSrc* s = ev_find(lp, EV_TIMER, id.as.i);
+    if (s) ev_drop(lp, s);
+    return hua_nothing();
 }
 
 /* Is there something for the program to take from it now: a whole line, or anything once it has ended? */
@@ -15848,7 +15904,8 @@ static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
     HuaVal id = hua_int(s->id);
     lp->at = i + 1;
     if (s->kind == EV_TIMER) {
-        s->due += ((now - s->due) / s->every + 1) * s->every;
+        if (s->every == 0) ev_drop(lp, s);
+        else s->due += ((now - s->due) / s->every + 1) * s->every;
         return hua_choice_named("event.Timer", 3, "id", 1, id);
     }
     if (s->kind == EV_PLUGIN) return hua_choice_named("event.Plugin", 4, "id|count", 2, id, hua_int(lp->clock ? ev_posted(lp, s->id, now, true, NULL) : hp_source_count(hp_source_of(s->id), true)));
@@ -15856,12 +15913,8 @@ static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
     int kind = s->kind;
     char text[PX_EV_LEN] = "quit";      /* what u.step says of a window that is not open */
     if (kind == EV_UI && !s->unknown && !(lp->clock ? hua_px_event_pop(text, sizeof text) != 0 : ui_take(text))) text[0] = 0;
-    if (s->unknown) {
-        drop_cap_box(s->from);
-        memmove(s, s + 1, (size_t)(lp->n - i - 1) * sizeof *s);
-        lp->n--;
-        lp->at = i;
-    } else if (kind == EV_PROC && ev_proc_ended(ps_get(id))) s->told = true;
+    if (s->unknown) ev_drop(lp, s);
+    else if (kind == EV_PROC && ev_proc_ended(ps_get(id))) s->told = true;
     if (kind == EV_UI) return hua_choice_named("event.Ui", 0, "text", 1, hua_text(text));
     if (kind == EV_NET) return hua_choice_named("event.Net", 1, "id", 1, id);
     return hua_choice_named("event.Proc", 2, "id", 1, id);
@@ -16002,9 +16055,10 @@ HuaVal hua_event_next(HuaVal cap, HuaVal ms) {
                 at = i + 1;
             }
             if (shared >= 0) {
+                int was = lp->n;
                 lp->src[shared].turn = false;
                 HuaVal e = ev_give(lp, shared, now);
-                lp->at = at;
+                lp->at = lp->n < was && shared < at ? at - 1 : at;   /* a timer_once has gone */
                 return e;
             }
             if (lp->src[i].kind == EV_TIMER && (first < 0 || lp->src[i].due < first)) first = lp->src[i].due;

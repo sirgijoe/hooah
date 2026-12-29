@@ -1,0 +1,194 @@
+// timer_once, cancel and the unwatch calls on event.fake: nothing here sleeps. Real sockets and children: live.hua.
+use event
+use local
+use net
+use proc
+use time
+
+rule name(e event.Event) Text
+    when e
+        event.Timer(id) => f"timer {id}"
+        event.Plugin(id, n) => f"plugin {id} {n}"
+        event.Net(_) => "net"
+        event.Proc(_) => "proc"
+        event.Idle => "idle"
+        _ => "?"
+    end
+end
+
+rule told(ev event.Loop, clock time.Clock, n Int) [Text]
+    start = clock.now_ms()
+    out = [Text]()
+    each i from 0..n
+        e = ev.next(-1)
+        out.add(f"{name(e)} at {clock.now_ms() - start}")
+    end
+    out
+end
+
+// once beside a repeating one, and never again; what has fired may be cancelled
+rule once() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    ev.timer(20)
+    one = ev.timer_once(30)
+    out = told(ev, clock, 4)
+    ev.cancel(one)
+    ev.cancel(one)
+    out.concat(told(ev, clock, 1))
+end
+
+>> once() == ["timer 1 at 20", "timer 2 at 30", "timer 1 at 40", "timer 1 at 60", "timer 1 at 20"]
+
+// 0 ms: due at once. At one instant by id, also when a timer goes in the middle of the turn
+rule together() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    src = ev.fake_source()
+    ev.watch(src)
+    ev.fake_post(src, 2)
+    each i from 0..4
+        ev.timer_once(0)
+    end
+    ev.timer(10)
+    told(ev, clock, 6)
+end
+
+>> together() == ["timer 1 at 0", "timer 2 at 0", "timer 3 at 0", "timer 4 at 0", "plugin 1 2 at 0", "timer 5 at 10"]
+
+// a due timer that is cancelled gives nothing; in the middle of a shared turn too
+rule due() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    a = ev.timer_once(5)
+    b = ev.timer(5)
+    c = ev.timer_once(5)
+    clock.sleep(6)
+    ev.cancel(a)
+    out = [name(ev.next(0))]
+    ev.cancel(c)
+    out.add(name(ev.next(0)))
+    ev.cancel(b)
+    out.add(name(ev.next(50)))
+    out
+end
+
+>> due() == ["timer 2", "idle", "idle"]
+
+// a cancelled timer, and nothing else that can happen; a new timer never gets an old id
+rule cancelled() [Text]
+    n = net.fake()
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    srv = n.listen("a:1").or(0)
+    ev.watch_net(n, srv)
+    t = ev.timer(10)
+    out = told(ev, clock, 1)
+    ev.cancel(t)
+    out = out.concat(told(ev, clock, 1))
+    u = ev.timer_once(10)
+    ev.cancel(t)
+    out.add(Text(u != t))
+    out = out.concat(told(ev, clock, 1))
+    n.close(srv)
+    out
+end
+
+>> cancelled() == ["timer 1 at 10", "idle at 0", "true", "timer 2 at 10"]
+
+// unread bytes: reported, not while unwatched, and still there when it is watched again
+rule sockets() [Text] fails net.Error
+    n = net.fake()
+    ev = event.fake(time.fake_clock(0))
+    srv = n.listen("a:1")?
+    defer n.close(srv)
+    a = n.connect("a:1", 0)?
+    defer n.close(a)
+    b = n.accept(srv, 0)?
+    defer n.close(b)
+    ev.watch_net(n, b)
+    n.write(a, "hello")?
+    out = [name(ev.next(5))]
+    ev.unwatch_net(net.fake(), b)
+    out.add(name(ev.next(5)))
+    ev.unwatch_net(n, b)
+    ev.unwatch_net(n, b)
+    out.add(name(ev.next(5)))
+    ev.watch_net(n, b)
+    out.add(name(ev.next(5)))
+    out.add(n.read(b, 100, 0)?.as_text.or("?"))
+    out.add(name(ev.next(5)))
+    Pass(out)
+end
+
+>> sockets() == Pass(["net", "net", "idle", "net", "hello", "idle"])
+
+rule locals() [Text] fails net.Error
+    l = local.fake()
+    ev = event.fake(time.fake_clock(0))
+    srv = l.listen("svc")?
+    defer l.close(srv)
+    ev.watch_local(l, srv)
+    a = l.connect("svc", 0)?
+    defer l.close(a)
+    out = [name(ev.next(5))]
+    ev.unwatch_local(l, srv)
+    out.add(name(ev.next(5)))
+    ev.watch_local(l, srv)
+    out.add(name(ev.next(5)))
+    Pass(out)
+end
+
+>> locals() == Pass(["net", "idle", "net"])
+
+rule child() [Text]
+    r = proc.fake({"list": "one\ntwo\n"})
+    ev = event.fake(time.fake_clock(0))
+    id = r.start("list", [Text](), "")
+    ev.watch_proc(r, id)
+    out = [name(ev.next(5))]
+    ev.unwatch_proc(r, id)
+    out.add(name(ev.next(5)))
+    ev.watch_proc(r, id)
+    out.add(name(ev.next(5)))
+    out.add(r.poll(id))
+    r.close(id)
+    ev.unwatch_proc(r, id)
+    out
+end
+
+>> child() == ["proc", "idle", "proc", "one\ntwo\n"]
+
+// a source goes on counting
+rule source() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    id = ev.fake_source()
+    ev.watch(id)
+    ev.fake_post(id, 1)
+    ev.unwatch(id)
+    ev.unwatch(id)
+    ev.fake_post(id, 2)
+    ev.fake_post_in(id, 4, 3)
+    out = [name(ev.next(5))]
+    ev.watch(id)
+    out.concat(told(ev, clock, 1))
+end
+
+>> source() == ["idle", "plugin 1 7 at 0"]
+
+// what was never open is reported once, unless it is taken off before; taking off what nobody watched does nothing
+rule strangers() [Text]
+    n = net.fake()
+    r = proc.fake({"a": ""})
+    ev = event.fake(time.fake_clock(0))
+    ev.watch_net(n, 77)
+    ev.unwatch_net(n, 77)
+    ev.unwatch_net(n, 78)
+    ev.unwatch_local(local.fake(), 78)
+    ev.unwatch_proc(r, 78)
+    ev.unwatch(78)
+    [name(ev.next(5))]
+end
+
+>> strangers() == ["idle"]
