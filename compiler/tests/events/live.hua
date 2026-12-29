@@ -74,6 +74,7 @@ end
 
 rule many(out io.Out, ev event.Loop, n net.Net, r proc.Runner, me Text) fails net.Error
     srv = n.listen("127.0.0.1:0")?
+    defer n.close(srv)
     here = [Int]()
     there = [Int]()
     each i from 0..40
