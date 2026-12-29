@@ -293,7 +293,7 @@ end
 
 rule left(out io.Out, l local.Local, r proc.Runner, clock time.Clock, me Text, name Text) fails net.Error
     t = _two(l, name)
-    l.write(t.a, "x".repeat(50000))?
+    l.write(t.a, "x".repeat(6000))?   // macOS holds 8 KB for a connection nobody reads
     l.close(t.a)
     got = 0
     while true
@@ -303,7 +303,7 @@ rule left(out io.Out, l local.Local, r proc.Runner, clock time.Clock, me Text, n
         end
         got += b.len
     end
-    say(out, got == 50000, f"closed right after a write: the other side has {got} of 50000")
+    say(out, got == 6000, f"closed right after a write: the other side has {got} of 6000")
     l.close(t.b)
     kid = r.start(me, ["quit", name], "")
     defer r.close(kid)

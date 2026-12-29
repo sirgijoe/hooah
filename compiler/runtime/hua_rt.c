@@ -20375,7 +20375,7 @@ HuaVal hua_local_listen(HuaVal cap, HuaVal name) {
     fchmod(s->sock, 0600);
     int r = bind(s->sock, (struct sockaddr*)&un, sizeof un), e = errno;
 #else
-    mode_t was = umask(0077);
+    mode_t was = umask(0177);
     int r = bind(s->sock, (struct sockaddr*)&un, sizeof un), e = errno;
     umask(was);
 #endif

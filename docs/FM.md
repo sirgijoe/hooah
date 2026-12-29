@@ -33,7 +33,7 @@
 <!-- desc: http HTTP client, errors, streams -->
 <!-- desc: proc run programs, pipes -->
 <!-- desc: net TCP and UDP -->
-<!-- desc: local sockets by name: Docker, named pipes -->
+<!-- desc: local sockets, named pipes -->
 <!-- desc: signal Ctrl-C, SIGTERM -->
 <!-- desc: event one wait: window, sockets, programs, timers -->
 <!-- desc: dialogs open, save and folder dialogs -->
@@ -44,7 +44,7 @@
 <!-- desc: gzip gzip pack, unpack -->
 <!-- desc: env environment variables -->
 <!-- desc: keyring the secret store: sys.secrets -->
-<!-- desc: sound sys.audio, sys.mic, sys.midi: for plugins -->
+<!-- desc: sound play, record, MIDI -->
 <!-- desc: ui windows, drawing, events -->
 <!-- desc: commands hua commands, flags -->
 <!-- desc: tools outline, context, impact, patch -->
