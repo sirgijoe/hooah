@@ -15667,6 +15667,8 @@ HuaVal hua_bits_u_text(HuaVal a) {
     snprintf(buf, sizeof buf, "%llu", (unsigned long long)a.as.i);
     return hua_text(buf);
 }
+HuaVal hua_bits_from_float(HuaVal x) { return hua_int(huaT_bits_from_float(x.tag == HUA_INT ? (double)x.as.i : x.as.f)); }
+HuaVal hua_bits_to_float(HuaVal n) { return hua_float(huaT_bits_to_float(n.as.i)); }
 /* 1 to 20 decimal digits as the 64 bits of an Int; Absent for anything else, and above 18446744073709551615 */
 HuaVal hua_bits_u_int(HuaVal t) {
     NEED_TEXT(t);

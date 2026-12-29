@@ -1,2 +1,5 @@
 u_div	fault[R802]
 u_rem	fault[R802]
+float_inf	fault[R806]
+float_nan	fault[R806]
+float_minus_inf	fault[R806]

@@ -2701,7 +2701,7 @@ rule _bits_call(ctx EmitCtx, id Int) Text
                         _ => return ""
                     end
                     want = 2
-                    if mname == "not"
+                    if mname in ["not", "from_float", "to_float"]
                         want = 1
                     else if not (mname in ["and", "or", "xor", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem"])
                         return ""
@@ -2709,8 +2709,12 @@ rule _bits_call(ctx EmitCtx, id Int) Text
                     if args.len != want
                         return ""
                     end
+                    arg_ty = "Int"
+                    if mname == "from_float"
+                        arg_ty = "Float"
+                    end
                     each a from args
-                        if a < 0 or a >= ctx.prog.exprs.len or ctx.prog.exprs[a].ty != "Int"
+                        if a < 0 or a >= ctx.prog.exprs.len or ctx.prog.exprs[a].ty != arg_ty
                             return ""
                         end
                     end
@@ -2912,7 +2916,7 @@ rule _raw_kind(ctx EmitCtx, id Int) Bool
         ast.ECall(_, _, _) =>
             bits_fn = _bits_call(ctx, id)
             if bits_fn != ""
-                return nt == "Int" or (nt == "Bool" and bits_fn == "u_less")
+                return nt == "Int" or (nt == "Bool" and bits_fn == "u_less") or (nt == "Float" and bits_fn == "to_float")
             end
             wc = _wire_call(ctx, id)
             if wc.name != ""
@@ -4015,7 +4019,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 margs_txt = margs.join(", ")
                                 return f"hua_math_{mname}({margs_txt})"
                             end
-                            if bname == "bits" and ctx.prog.exprs[base_id].ty == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem", "u_text", "u_int"]
+                            if bname == "bits" and ctx.prog.exprs[base_id].ty == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem", "u_text", "u_int", "from_float", "to_float"]
                                 bargs = [Text]()
                                 each ba from args
                                     bargs.add(_emit_expr(ctx, ba))

@@ -592,6 +592,14 @@ static inline int64_t huaT_bits_u_rem(int64_t a, int64_t b) {
     if (b == 0) hua_fault("R802", "remainder of division by zero");
     return (int64_t)((uint64_t)a % (uint64_t)b);
 }
+/* a Float as its 64 bits and back; the bits of an infinity or not-a-number are refused, so a Float is always finite */
+static inline int64_t huaT_bits_from_float(double x) { int64_t n; memcpy(&n, &x, 8); return n; }
+static inline double huaT_bits_to_float(int64_t n) {
+    double x;
+    if ((((uint64_t)n >> 52) & 2047) == 2047) hua_fault("R806", "bits.to_float: the bits are an infinity or not a number, which a Float cannot hold");
+    memcpy(&x, &n, 8);
+    return x == 0.0 ? 0.0 : x;   /* no negative zero, as everywhere (hua_fcheck) */
+}
 static inline int64_t huaT_ineg(int64_t a) { if (a == INT64_MIN) hua_fault("R801", "integer overflow"); return -a; }
 static inline double huaT_fcheck(double v) { return hua_fcheck(v); }
 static inline double huaT_fdiv(double a, double b) { if (b == 0.0) hua_fault("R802", "division by zero"); return hua_fcheck(a / b); }
@@ -1083,6 +1091,8 @@ HuaVal hua_bits_u_div(HuaVal a, HuaVal b);
 HuaVal hua_bits_u_rem(HuaVal a, HuaVal b);
 HuaVal hua_bits_u_text(HuaVal a);
 HuaVal hua_bits_u_int(HuaVal digits);
+HuaVal hua_bits_from_float(HuaVal x);
+HuaVal hua_bits_to_float(HuaVal n);
 
 /* Bytes */
 HuaVal hua_bytes_n(const void* p, size_t n);

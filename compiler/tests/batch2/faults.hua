@@ -5,6 +5,9 @@ rule go(name Text, files fs.Files, zero Int) Int fails fs.Error
     when name
         "u_div" => return Pass(bits.u_div(7, zero))
         "u_rem" => return Pass(bits.u_rem(7, zero))
+        "float_inf" => return Pass(Text(bits.to_float(0x7ff0000000000000 + zero)).len)
+        "float_nan" => return Pass(Text(bits.to_float(0x7ff8000000000000 + zero)).len)
+        "float_minus_inf" => return Pass(Text(bits.to_float(0xfff0000000000000 + zero)).len)
         _ => return Pass(-1)
     end
 end

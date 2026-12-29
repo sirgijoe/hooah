@@ -1,0 +1,44 @@
+// Batch 2, item 1.6: a Float to and from its 64 bits.
+use bits
+
+rule same(x Float) Bool
+    bits.to_float(bits.from_float(x)) == x
+end
+
+rule neg(x Float) Float
+    -x
+end
+
+// typed code: raw values in and out
+rule halved(x Float) Float
+    n = bits.from_float(x)
+    bits.to_float(n - bits.shl(1, 52)) + 0.0
+end
+
+rule from_whole(n Int) Int
+    bits.from_float(n)
+end
+
+rule biggest() Float
+    bits.to_float(0x7fefffffffffffff)
+end
+
+>> bits.from_float(1.0) == 0x3ff0000000000000
+>> bits.from_float(0.0) == 0
+// a Float has no negative zero: every result that would be one is 0.0, here too
+>> bits.from_float(-0.0) == 0
+>> bits.from_float(neg(0.0)) == 0
+>> bits.from_float(bits.to_float(0x8000000000000000)) == 0
+>> Text(bits.to_float(0x8000000000000000)) == "0.0"
+>> bits.from_float(-2.0) == 0xc000000000000000
+>> bits.from_float(0.1) == 0x3fb999999999999a
+>> from_whole(3) == 0x4008000000000000
+>> bits.to_float(0x4009_21fb_5444_2d18) == math.pi()
+>> same(0.1)
+>> same(biggest())
+>> same(-1.5)
+>> bits.from_float(biggest()) == 0x7fefffffffffffff
+>> bits.to_float(1) == Float("5e-324").or(0.0)
+>> same(bits.to_float(1))
+>> bits.to_float(1) > 0.0
+>> halved(3.0) == 1.5

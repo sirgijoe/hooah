@@ -1079,7 +1079,7 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "gzip"
         fns = ["pack", "unpack", "pack_deflate", "unpack_deflate", "pack_zlib", "unpack_zlib", "BadData", "TooBig"]
     else if m == "bits"
-        fns = ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem", "u_text", "u_int"]
+        fns = ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem", "u_text", "u_int", "from_float", "to_float"]
     else if m == "jobs"
         fns = ["fake"]
     else if m == "net"
@@ -2771,6 +2771,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:bits.u_rem" => return "I,I"
         "mod:bits.u_text" => return "I"
         "mod:bits.u_int" => return "T"
+        "mod:bits.from_float" => return "N"
+        "mod:bits.to_float" => return "I"
         _ => _ = 0
     end
     ""
@@ -6808,8 +6810,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "StdMod:math"
                         prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
-                    else if bt == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_div", "u_rem"]
+                    else if bt == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_div", "u_rem", "from_float"]
                         ty = "Int"
+                    else if bt == "StdMod:bits" and mname == "to_float"
+                        ty = "Float"
                     else if bt == "StdMod:bits" and mname == "u_less"
                         ty = "Bool"
                     else if bt == "StdMod:bits" and mname == "u_text"
@@ -12599,6 +12603,8 @@ rule builtin_signatures() [Text]
         "`bits.u_rem(a, b)` -> `Int`",
         "`bits.u_text(a)` -> `Text`",
         "`bits.u_int(digits)` -> `Int?`",
+        "`bits.from_float(x)` -> `Int`",
+        "`bits.to_float(n)` -> `Float`",
         "`gzip.pack(b)` -> `Bytes`",
         "`gzip.unpack(b, max)` -> `Bytes fails gzip.Error`",
         "`gzip.pack_deflate(b)` -> `Bytes`",
