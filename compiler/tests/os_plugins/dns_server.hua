@@ -1,0 +1,88 @@
+// A small DNS server on 127.0.0.1 for dns_real.hua: prints its port, answers by the first label of the name, ends after 20 idle seconds.
+rule _reply(q Bytes, flags Int, rcode Int, count Int, tail Text) Bytes
+    head = Buffer(12)
+    head.write(0, q[0..2])
+    head[2] = 129 + flags * 2
+    head[3] = 128 + rcode
+    head[5] = 1
+    head[7] = count
+    [head.to_bytes, q[12..q.len], hex.decode(tail).or(Bytes(""))].join(Bytes(""))
+end
+
+rule _label(q Bytes) Text
+    q[13..13 + q[12]].as_text.or("")
+end
+
+// the answer 192.0.2.<last> for the name in the question
+rule _addr(last Int) Text
+    "c00c0001000100000078" + "0004c00002" + hex.text(last, 2)
+end
+
+rule _udp(n net.Net, sock Int, seen {Text: Int}) {Text: Int} fails net.Error
+    d = n.udp_recv(sock, 4096, 0)?
+    q = d.data
+    what = _label(q)
+    seen[what] += 1
+    when what
+        "one" => n.udp_send(sock, d.from, _reply(q, 0, 0, 1, _addr(1)))?
+        "none" => n.udp_send(sock, d.from, _reply(q, 0, 0, 0, ""))?
+        "gone" => n.udp_send(sock, d.from, _reply(q, 0, 3, 0, ""))?
+        "broken" => n.udp_send(sock, d.from, _reply(q, 0, 2, 0, ""))?
+        "big", "short" => n.udp_send(sock, d.from, _reply(q, 1, 0, 0, ""))?
+        "loop" => n.udp_send(sock, d.from, _reply(q, 0, 0, 1, "c0ff000100010000003c000401020304"))?
+        "second" =>
+            if seen[what] > 1
+                n.udp_send(sock, d.from, _reply(q, 0, 0, 1, _addr(2)))?
+            end
+        "forged" =>
+            wrong = Buffer(_reply(q, 0, 0, 1, _addr(66)))
+            wrong[0] = 255 - wrong[0]
+            n.udp_send(sock, d.from, wrong.to_bytes)?
+            n.udp_send(sock, d.from, Bytes("x"))?
+            other = n.udp_bind("127.0.0.1:0")?
+            defer n.close(other)
+            n.udp_send(other, d.from, _reply(q, 0, 0, 1, _addr(66)))?
+            n.udp_send(sock, d.from, _reply(q, 0, 0, 1, _addr(3)))?
+        _ => Nothing
+    end
+    Pass(seen)
+end
+
+rule _tcp(n net.Net, listener Int) Nothing fails net.Error
+    conn = n.accept(listener, 0)?
+    defer n.close(conn)
+    q = n.read(conn, 4096, 2000)?
+    q = q[2..q.len]
+    r = _reply(q, 0, 0, 1, _addr(4))
+    size = Buffer(2)
+    size.set_uint16_be(0, r.len)
+    if _label(q) == "short"
+        r = r[0..r.len - 5]
+    end
+    n.write(conn, size.to_bytes)?   // in two pieces, as a slow network gives them
+    n.write(conn, r)?
+    Pass(Nothing)
+end
+
+rule main(sys) fails net.Error
+    n = sys.net
+    sock = n.udp_bind("127.0.0.1:0")?
+    defer n.close(sock)
+    listener = n.listen(f"127.0.0.1:{n.local_port(sock)}")?
+    defer n.close(listener)
+    sys.print(Text(n.local_port(sock)))
+    seen = {Text: Int}()
+    while true
+        ready = n.wait([sock, listener], 20000)
+        if ready.is_empty
+            break
+        end
+        if sock in ready
+            seen = _udp(n, sock, seen).or(seen)
+        end
+        if listener in ready
+            _ = _tcp(n, listener)
+        end
+    end
+    Pass(Nothing)
+end

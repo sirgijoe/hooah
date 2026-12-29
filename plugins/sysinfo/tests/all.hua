@@ -1,0 +1,61 @@
+// sysinfo's own tests, on the fake. The real computer: compiler/tests/os_plugins. Run: hua test plugins/sysinfo/tests/all.hua
+use fs
+use sysinfo
+
+rule _room(files fs.Read, need Int) Text
+    when sysinfo.read(files, ".")
+        Pass(i) =>
+            if i.disk_free < need
+                return f"{i.host}: only {sysinfo.size_text(i.disk_free)} left"
+            end
+            "enough"
+        Fail(e) => sysinfo.error_text(e)
+    end
+end
+
+rule _full() Int
+    i = sysinfo.fake()
+    i.disk_free = 0
+    i.disk_free + i.cpus
+end
+
+// a program that chooses an AI model from the computer, with made-up computers
+rule _model(i sysinfo.Info) Text
+    when i.gpus
+        Absent => "ask"
+        Hold(cards) =>
+            best = 0
+            each g from cards
+                when g.memory
+                    Hold(m) => best = best.max(m)
+                    Absent => return f"ask: how much memory has {g.name}"
+                end
+            end
+            if best >= 8000000000
+                return "large"
+            end
+            if i.memory_free >= 4000000000 and i.cores.or(1) >= 2
+                return "small"
+            end
+            "none"
+    end
+end
+
+rule _with(gpus [sysinfo.Gpu]?, free Int, cores Int?) Text
+    i = sysinfo.fake()
+    i.gpus = gpus
+    i.memory_free = free
+    i.cores = cores
+    _model(i)
+end
+
+>> _model(sysinfo.fake()) == "large"
+>> _with(Hold([sysinfo.Gpu("A", Hold(2000000000))]), 8000000000, Hold(8)) == "small"
+>> _with(Hold([sysinfo.Gpu]()), 8000000000, Absent) == "none"
+>> _with(Hold([sysinfo.Gpu("A", Absent)]), 0, Hold(8)) == "ask: how much memory has A"
+>> _with(Absent, 0, Absent) == "ask"
+>> _room(fs.fake({"a": ""}), 1000) == "enough"
+>> _room(fs.fake_read({"a": ""}), 100000000000) == "fake-host: only 50.0 GB left"
+>> sysinfo.read(fs.fake({"a": ""}), "a") == Pass(sysinfo.fake())
+>> _full() == 4
+>> sysinfo.error_text(sysinfo.SysNoPath("x")) == "there is no `x`"

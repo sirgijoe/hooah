@@ -1,0 +1,70 @@
+watch symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: fs 
+sources: native/shim.c
+defines: _GNU_SOURCE=1
+allowed beyond needs (native/AUDIT-EXTRA.txt):
+  inotify_init1: Linux: the events of the folder, which the program handed over (fs)
+  inotify_add_watch: the same
+  inotify_rm_watch: the same
+  poll: Linux: waits on the inotify descriptor, nothing else
+  clock_gettime: the time limit of wait (monotonic clock)
+  statx: Linux: id, size and times of an entry, with the time it was made (fstatat lacks it)
+  fdopendir: reads a folder that was opened below the watched one
+  CreateEventW: Windows: what the system signals when something changed
+  ResetEvent: the same
+  ReadDirectoryChangesW: Windows: the events of the folder
+  CancelIoEx: Windows: ends that request
+  GetFileInformationByHandle: Windows: is it a folder
+  GetFileInformationByHandleEx: Windows: reads a folder with the ids of its entries
+  GetFinalPathNameByHandleW: Windows: an opened folder is really below the watched one
+  GetTickCount64: the time limit of wait, on Windows
+  wcslen: Windows path texts
+  wcsicmp: the same
+  FSEventStreamCreate: macOS: the events of the folder
+  FSEventStreamScheduleWithRunLoop: the same
+  FSEventStreamStart: the same
+  FSEventStreamStop: the same
+  FSEventStreamInvalidate: the same
+  FSEventStreamRelease: the same
+  CFRunLoopGetCurrent: macOS: waits for those events, in a mode of its own
+  CFRunLoopRunInMode: the same
+  CFStringCreateWithFileSystemRepresentation: macOS: the path of the folder for FSEvents
+  CFArrayCreate: the same
+  kCFTypeArrayCallBacks: the same
+  CFRelease: the same
+  __CFConstantStringClassReference: macOS: the constant name of that mode
+undefined symbols, one per line:
+__errno_location
+access
+calloc
+clock_gettime
+close
+closedir
+fdopendir
+free
+fstat
+hp_fail
+hp_pin_dirfd
+hp_pin_free
+hp_pin_name
+hp_pin_take
+hp_push_text
+inotify_add_watch
+inotify_init1
+inotify_rm_watch
+malloc
+memcpy
+memmove
+memset
+open
+openat
+poll
+qsort
+read
+readdir
+realloc
+snprintf
+statx
+strcmp
+strlen
+strncmp

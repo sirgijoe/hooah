@@ -89,6 +89,7 @@ jobs:
           sh ./compiler/tests/audio_plugin/run.sh
           sh ./compiler/tests/tls_plugin/run.sh
           sh ./compiler/tests/crypto_plugin/run.sh
+          sh ./compiler/tests/os_plugins/run.sh
 
       - name: MCP parity and refusals
         run: sh ./compiler/tests/mcp_parity/run.sh

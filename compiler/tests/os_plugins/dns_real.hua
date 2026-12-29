@@ -1,0 +1,45 @@
+// The dns plugin over real sockets. dns_real <dns_server program>: every case against that server on this computer; the last line is
+// the number of servers this computer names (the settings are read, nothing is sent to them). dns_real live <name>: asks them.
+use dns
+
+rule _show(r dns.Resolver, name Text) Text
+    when dns.lookup(r, name, "A")
+        Pass(xs) => xs.map(x => f"{x.value} {x.ttl}").join(",")
+        Fail(e) => dns.error_text(e)
+    end
+end
+
+rule _cases(r dns.Resolver, out io.Out, addr Text)
+    each name from ["one", "none", "gone", "broken", "big", "short", "loop", "second", "forged", "silent"]
+        out.print(f"{name}: {_show(r, name + ".test")}".replace(addr, "S"))
+    end
+end
+
+rule main(sys) fails Text
+    if sys.args.len == 2
+        r = dns.open(sys.net, sys.random).or_err("no servers")?
+        sys.print(r.servers.join(" "))
+        when dns.addresses(r, sys.args[1])
+            Pass(xs) => sys.print(xs.join(" "))
+            Fail(e) => sys.print(dns.error_text(e))
+        end
+        each m from dns.mail(r, sys.args[1]).or([dns.Mail]())
+            sys.print(f"MX {m.priority} {m.host}")
+        end
+        each t from dns.texts(r, sys.args[1]).or([Text]())
+            sys.print(f"TXT {t}")
+        end
+        return Pass(Nothing)
+    end
+    server = sys.proc.start(sys.args[0], [Text](), "")
+    defer sys.proc.close(server)
+    port = sys.proc.read_line(server).or("0")
+    addr = f"127.0.0.1:{port}"
+    r = dns.with_servers(sys.net, sys.random, [addr]).or_err("bad server")?
+    _cases(dns.with_limits(r, 300, 2), sys.out, addr)
+    when dns.open(sys.net, sys.random)
+        Pass(own) => sys.print(f"this computer: {own.servers.len > 0}")
+        Fail(e) => sys.print(f"this computer: {dns.error_text(e)}")
+    end
+    Pass(Nothing)
+end

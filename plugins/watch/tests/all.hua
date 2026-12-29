@@ -1,0 +1,58 @@
+// watch's own tests, on the fake. Real folders: compiler/tests/os_plugins. Run: hua test plugins/watch/tests/all.hua
+use fs
+use watch
+
+// the names a program shows after some rounds of `wait`
+rule _follow(w watch.Watcher, start {Text}, rounds Int) [Text] fails watch.Error
+    names = start
+    each i from 0..rounds
+        each e from watch.wait(w, 1000)?
+            when e
+                watch.Created(p) => names.add(p)
+                watch.Changed(_) => Nothing
+                watch.Renamed(old, p) =>
+                    names.remove(old)
+                    names.add(p)
+                watch.Deleted(p) => names.remove(p)
+            end
+        end
+    end
+    Pass(names.sorted)
+end
+
+rule _story() [Text] fails watch.Error
+    w = watch.fake()
+    watch.push(w, [watch.Created("a.txt"), watch.Created("b.txt")])
+    watch.push(w, [watch.Changed("a.txt"), watch.Renamed("b.txt", "sub/c.txt")])
+    watch.push(w, [watch.Deleted("old.txt")])
+    _follow(w, {"old.txt"}, 5)
+end
+
+>> _story() == Pass(["a.txt", "sub/c.txt"])
+
+// one batch for each call, then nothing; a copy is the same watcher; an empty batch is not kept
+rule _batches() [Int] fails watch.Error
+    w = watch.fake()
+    also = w
+    watch.push(w, [watch.Created("a")])
+    watch.push(w, [watch.Event]())
+    watch.push(also, [watch.Changed("a"), watch.Deleted("a")])
+    out = [Int]()
+    out.add(watch.wait(w, 0)?.len)
+    out.add(watch.wait(also, -1)?.len)
+    out.add(watch.wait(w, 0)?.len)
+    Pass(out)
+end
+
+>> _batches() == Pass([1, 2, 0])
+
+// a fake disk gives a fake watcher
+rule _on_fake_disk() [watch.Event] fails watch.Error
+    w = watch.open(fs.fake({"in/a.txt": "x"}), "in")?
+    watch.push(w, [watch.Changed("a.txt")])
+    watch.wait(w, 0)
+end
+
+>> _on_fake_disk() == Pass([watch.Changed("a.txt")])
+>> watch.path_of(watch.Deleted("x/y")) == "x/y"
+>> watch.error_text(watch.WatchGone("the watched folder is gone")) == "the watched folder is gone"

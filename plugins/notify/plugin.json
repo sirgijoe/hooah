@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "notify",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "proc"
+  ],
+  "requires": [],
+  "modules": [
+    "notify"
+  ],
+  "fm": "FM-notify.md",
+  "fake": "notify.fake",
+  "files": {
+    "notify.hua": "sha256:b802ea5f56613890f7cd8ec48d02e5bd0cc5e2570b0c986813ee485016d07ada",
+    "FM-notify.md": "sha256:70d6b6facd0a0d8e5264df6f356cdd422b9159146fafa8a3c38d94bd409e88a4"
+  }
+}

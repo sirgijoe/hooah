@@ -1,0 +1,59 @@
+sysinfo symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: fs 
+sources: native/shim.c
+defines: _GNU_SOURCE=1
+allowed beyond needs (native/AUDIT-EXTRA.txt):
+  sched_getaffinity: Linux: the processors this program may run on
+  __sched_cpucount: the same (CPU_COUNT)
+  fstatvfs: size and free room of the disk that holds the path the program handed over (fs)
+  gethostname: the name of this computer; opens no connection
+  uname: the kind of processor
+  fstatfs: macOS: size and free room of the disk that holds the path
+  sysctlbyname: macOS: version of the system, processors and memory
+  mach_host_self: macOS: the computer, for the next one
+  host_statistics64: macOS: memory in use
+  mach_task_self_: macOS: this program, to give the host port back
+  mach_port_deallocate: the same
+  GetLogicalProcessorInformationEx: Windows: the number of cores
+  CreateDXGIFactory1: Windows: names and memory of the graphics cards; draws nothing
+  getpagesize: macOS: the unit of the memory numbers
+  GetVolumePathNameW: Windows: the disk that holds the path the program handed over (fs)
+  GetDiskFreeSpaceExW: its size and free room
+  RegGetValueW: Windows: three values that say which Windows this is (CurrentVersion: build, DisplayVersion, InstallationType)
+  GetNativeSystemInfo: the kind of processor
+  GetActiveProcessorCount: the number of processors
+  GlobalMemoryStatusEx: memory, in all and free
+  GetComputerNameExW: the name of this computer
+undefined symbols, one per line:
+__errno_location
+__isoc23_strtol
+__isoc23_strtoll
+__sched_cpucount
+close
+closedir
+fclose
+fgets
+fopen
+free
+fstatvfs
+gethostname
+hp_fail
+hp_pin_dirfd
+hp_pin_free
+hp_pin_name
+hp_pin_take
+hp_push_text
+malloc
+open
+openat
+opendir
+qsort
+readdir
+sched_getaffinity
+snprintf
+strcmp
+strcspn
+strlen
+strncmp
+sysconf
+uname

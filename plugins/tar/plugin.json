@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "tar",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "fs"
+  ],
+  "requires": [],
+  "modules": [
+    "tar"
+  ],
+  "fm": "FM-tar.md",
+  "fake": "",
+  "files": {
+    "tar.hua": "sha256:83467be0585644859b2b42450d525e80cebd46d38807d7f482b9a87715341b63",
+    "FM-tar.md": "sha256:d13cf242a74518a5a48194aa419aa6307695f0c8c6865a1a214e4f063b0bf5b4"
+  }
+}

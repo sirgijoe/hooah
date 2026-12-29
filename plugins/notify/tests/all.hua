@@ -1,0 +1,50 @@
+// notify's own tests: no notification is shown. Run: hua test plugins/notify/tests/all.hua
+use notify
+use proc
+
+rule _why(n notify.Notifier, title Text, body Text) Text
+    when notify.show(n, title, body)
+        Pass(_) => "shown"
+        Fail(e) =>
+            when e
+                notify.NotifyMissing(why) => f"missing: {why}"
+                notify.NotifyOff(why) => f"off: {why}"
+                notify.NotifyFailed(why) => f"failed: {why}"
+                notify.NotifyMisuse(why) => f"misuse: {why}"
+            end
+    end
+end
+
+rule _show(os Text, cmd [Text], out Text, code Int) Text
+    key = cmd.join(" ")
+    n = notify.open(proc.fake({key: out}, {key: code}), os, "App")
+    _why(n, "Done", "3 < 4\nnext")
+end
+
+rule _note() notify.Note
+    notify.Note("Done", "3 < 4\nnext")
+end
+
+>> _show("windows", notify.windows_command(), "SHOWN\r\n", 0) == "shown"
+>> _show("windows", notify.windows_command(), "OFF DisabledForUser\r\n", 3) == "off: Windows does not show them: DisabledForUser"
+>> _show("macos", notify.macos_command("App", _note()), "", 0) == "shown"
+>> _show("macos", notify.macos_command("App", _note()), "", 1) == "failed: /usr/bin/osascript ended with 1"
+>> _show("linux", notify.linux_command("App", _note()), "", 0) == "shown"
+>> _show("linux", ["other"], "", 0) == "missing: the program notify-send is not here (package libnotify-bin or libnotify)"
+>> _show("plan9", ["other"], "", 0) == "missing: notifications are not made for `plan9`"
+
+// no text of the caller in what PowerShell and AppleScript read as a program
+>> notify.windows_command().join(" ").contains("\"") == false
+>> notify.macos_command("App", notify.Note("-e", "\" & (do shell script \"x\")"))[7..11] == ["--", "-e", "\" & (do shell script \"x\")", "App"]
+
+rule _faked() [Text]
+    n = notify.fake()
+    _ = notify.show(n, " One ", "a")
+    _ = notify.show(n, "", "no title")
+    _ = notify.show(n, "Two", "b\r\nc")
+    notify.shown(n).map(x => f"{x.title}: {x.body}")
+end
+
+>> _faked() == ["One: a", "Two: b\nc"]
+>> _why(notify.fake(), "a".repeat(201), "") == "misuse: a title has at most 200 characters, a body 2000"
+>> _why(notify.fake(), "  ", "x") == "misuse: a notification needs a title"

@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "sysinfo",
+  "version": "0.1.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "fs"
+  ],
+  "requires": [],
+  "modules": [
+    "sysinfo",
+    "sysinfo_raw"
+  ],
+  "fm": "FM-sysinfo.md",
+  "fake": "sysinfo.fake",
+  "native": {"abi":1,"sources":["native/shim.c"],"include":[],"defines":["_GNU_SOURCE=1"],"system_libs":{"windows":["advapi32","dxgi"]},"upstream":{},"audit":"native/AUDIT.txt"},
+  "files": {
+    "sysinfo.hua": "sha256:e1b921cfa049bda717a3e08cf965c5f4aad2e0d81ea96aa24ff9c25125d8e9c7",
+    "sysinfo_raw.hua": "sha256:49ca4879f5594c67debb1a879037d4573d4e65e6cf3f35be847a0c0c79267a05",
+    "FM-sysinfo.md": "sha256:2f8074f60b9b5465a5b225a0940db991aff7b87334b43f7b7762eabd5445756a",
+    "native/shim.c": "sha256:63699f17a7a5c88c26c41e605d697f751474b7a2abf1879cb8b9aaa98177df03",
+    "native/AUDIT.txt": "sha256:3e51251dd6f70666d7c07a5f0f67206349366d3548952f9d1db526ea30a46a36"
+  }
+}

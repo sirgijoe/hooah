@@ -1,0 +1,132 @@
+// The watch plugin on real folders: watch_real <base>, where <base> has the folders `outside` and `w`, and in `w` a link `link` that leads
+// to `outside`. Prints for each step what happened, sorted, each event once: how a system splits writes into events differs.
+use watch
+
+rule _show(e watch.Event) Text
+    when e
+        watch.Created(p) => f"+{p}"
+        watch.Changed(p) => f"*{p}"
+        watch.Renamed(old, p) => f"{old}>{p}"
+        watch.Deleted(p) => f"-{p}"
+    end
+end
+
+// everything until it is quiet
+rule _take(w watch.Watcher, first Int) [Text] fails watch.Error
+    out = [Text]()
+    ms = first
+    while true
+        got = watch.wait(w, ms)?
+        if got.is_empty
+            break
+        end
+        out = out.concat(got.map(_show))
+        ms = 200
+    end
+    Pass(out.unique.sorted)
+end
+
+rule _step(out io.Out, w watch.Watcher, name Text)
+    when _take(w, 5000)
+        Pass(xs) => out.print(f"{name}: {xs.join(" ")}")
+        Fail(e) => out.print(f"{name}: failed: {watch.error_text(e)}")
+    end
+end
+
+rule _tour(f fs.Files, out io.Out, w watch.Watcher) Nothing fails fs.Error
+    f.write("w/a.txt", "one")?
+    _step(out, w, "create")
+    f.append("w/a.txt", " two")?
+    _step(out, w, "append")
+    f.write("w/a.txt", "ONE TWO")?
+    _step(out, w, "same size")
+    f.move("w/a.txt", "w/b.txt")?
+    _step(out, w, "rename")
+    f.make_dir("w/d/e")?
+    f.write("w/d/e/x.txt", "x")?
+    _step(out, w, "folders")
+    f.move("w/d", "w/f")?
+    _step(out, w, "rename folder")
+    f.append("w/f/e/x.txt", "y")?
+    _step(out, w, "in renamed folder")
+    f.move("w/b.txt", "w/f/b.txt")?
+    _step(out, w, "move")
+    f.write("w/b.new", "new")?
+    f.replace("w/b.new", "w/f/b.txt")?
+    _step(out, w, "save over")
+    f.move("w/f/b.txt", "w/f/b.1")?
+    f.write("w/f/b.txt", "next")?
+    _step(out, w, "rotate")
+    f.make_dir("w/n")?
+    f.move("w/f/b.1", "w/n/b.1")?
+    _step(out, w, "into new folder")
+    f.remove("w/f/e/x.txt")?
+    f.remove("w/f/e")?
+    _step(out, w, "delete")
+    f.write("w/\u{fc} \u{65e5}\u{672c}.txt", "u")?
+    _step(out, w, "unicode")
+    f.move("w/n/b.1", "outside/b.1")?
+    _step(out, w, "out of it")
+    f.move("outside/b.1", "w/n/b.2")?
+    _step(out, w, "into it")
+    Pass(Nothing)
+end
+
+// `count` files at once: the system's own queue runs over, and still each is reported once
+rule _many(f fs.Files, w watch.Watcher, count Int) Text fails Text
+    each i from 0..count
+        f.write(f"w/n/file-with-a-long-name-{i}", "x").or_err("cannot write")?
+    end
+    made = [Text]()
+    while true
+        got = watch.wait(w, 400).or_err("cannot wait")?
+        if got.is_empty
+            break
+        end
+        each e from got
+            when e
+                watch.Created(p) => made.add(p)
+                _ => Nothing
+            end
+        end
+    end
+    Pass(f"{made.len} created, {made.unique.len} different")
+end
+
+rule _try(f fs.Read, dir Text) Text
+    when watch.open(f, dir)
+        Pass(_) => "open"
+        Fail(e) => watch.error_text(e)
+    end
+end
+
+rule main(sys) fails Text
+    f = sys.files.within(sys.args[0])
+    w = watch.open(f, "w").or_err("cannot watch")?
+    _tour(f, sys.out, w).or_err("a file step failed")?
+    sys.print("many: " + _many(f, w, 3000)?)
+    plain = watch.open(sys.files, path.join(sys.args[0], "w")).or_err("cannot watch by its full path")?
+    f.write("outside/z.txt", "z").or_err("cannot write")?
+    sys.print(f"behind a link: {watch.wait(w, 300).or([watch.Event]()).len}")
+    started = sys.clock.mono_ms()
+    quiet = watch.wait(w, 300).or([watch.Changed("?")]).len
+    took = sys.clock.mono_ms() - started
+    sys.print(f"quiet: {quiet} {took >= 290 and took < 3000}")
+    sys.print(f"no wait: {watch.wait(w, 0).or([watch.Changed("?")]).len}")
+    f.write("w/last.txt", "z").or_err("cannot write")?
+    _step(sys.out, w, "one watcher")
+    _step(sys.out, plain, "the other")
+    sys.print("missing: " + _try(f, "nothere"))
+    sys.print("a file: " + _try(f, "w/last.txt"))
+    sys.print("outside the limit: " + _try(f, ".."))
+    sys.print("read only: " + _try(sys.files.read_only(sys.args[0]), "outside"))
+    small = watch.open(f, "outside").or_err("cannot watch outside")?
+    f.remove("outside/z.txt").or_err("cannot remove")?
+    f.remove("outside").or_err("cannot remove the folder")?
+    _ = _take(small, 5000)
+    when watch.wait(small, 5000)
+        Pass(xs) => sys.print(f"deleted folder: {xs.map(_show).join(" ")}")
+        Fail(e) => sys.print(f"deleted folder: {watch.error_text(e)}")
+    end
+    Pass(Nothing)
+end

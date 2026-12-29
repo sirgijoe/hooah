@@ -1,0 +1,31 @@
+# Symbols the C of watch needs although plugin.json `needs` is only fs. Format: <symbol><TAB><why>.
+inotify_init1	Linux: the events of the folder, which the program handed over (fs)
+inotify_add_watch	the same
+inotify_rm_watch	the same
+poll	Linux: waits on the inotify descriptor, nothing else
+clock_gettime	the time limit of wait (monotonic clock)
+statx	Linux: id, size and times of an entry, with the time it was made (fstatat lacks it)
+fdopendir	reads a folder that was opened below the watched one
+CreateEventW	Windows: what the system signals when something changed
+ResetEvent	the same
+ReadDirectoryChangesW	Windows: the events of the folder
+CancelIoEx	Windows: ends that request
+GetFileInformationByHandle	Windows: is it a folder
+GetFileInformationByHandleEx	Windows: reads a folder with the ids of its entries
+GetFinalPathNameByHandleW	Windows: an opened folder is really below the watched one
+GetTickCount64	the time limit of wait, on Windows
+wcslen	Windows path texts
+wcsicmp	the same
+FSEventStreamCreate	macOS: the events of the folder
+FSEventStreamScheduleWithRunLoop	the same
+FSEventStreamStart	the same
+FSEventStreamStop	the same
+FSEventStreamInvalidate	the same
+FSEventStreamRelease	the same
+CFRunLoopGetCurrent	macOS: waits for those events, in a mode of its own
+CFRunLoopRunInMode	the same
+CFStringCreateWithFileSystemRepresentation	macOS: the path of the folder for FSEvents
+CFArrayCreate	the same
+kCFTypeArrayCallBacks	the same
+CFRelease	the same
+__CFConstantStringClassReference	macOS: the constant name of that mode

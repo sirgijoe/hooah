@@ -1,0 +1,79 @@
+// dns' own tests on the fake; the message code has its examples in dns.hua, which run with these.
+// Real packets against a server on this computer: compiler/tests/os_plugins. Run: hua test plugins/dns/tests/all.hua
+use dns
+use net
+use rand
+
+rule _fake() dns.Resolver
+    dns.fake({
+        "example.com A": ["192.0.2.1", "192.0.2.2"],
+        "example.com AAAA": ["2001:db8::1"],
+        "example.com MX": ["20 b.example.com", "10 a.example.com", "10 c.example.com"],
+        "example.com TXT": ["v=spf1 -all", "two words"],
+        "_imaps._tcp.example.com SRV": ["10 1 993 low.example.com", "5 0 993 first.example.com", "10 9 994 high.example.com"],
+        "1.2.0.192.in-addr.arpa PTR": ["www.example.com"],
+        "old.example.com A": ["192.0.2.9"],
+        "localhost A": ["10.0.0.1"]
+    })
+end
+
+rule _why(e dns.Error) Text
+    when e
+        dns.DnsNoName(name) => f"no name: {name}"
+        dns.DnsBadInput(_) => "bad input"
+        dns.DnsNoServers(why) => f"no servers: {why}"
+        dns.DnsFailed(name, why) => f"failed: {name}: {why}"
+    end
+end
+
+rule _look(r dns.Resolver, name Text, kind Text) Text
+    when dns.lookup(r, name, kind)
+        Pass(rs) => rs.map(x => x.value).join(",")
+        Fail(e) => _why(e)
+    end
+end
+
+rule _servers(xs [Text]) Text
+    when dns.with_servers(net.fake(), rand.fake(1), xs)
+        Pass(r) => r.servers.join(" ")
+        Fail(e) => _why(e)
+    end
+end
+
+>> _look(_fake(), "example.com", "A") == "192.0.2.1,192.0.2.2"
+>> _look(_fake(), "Example.COM.", "A") == "192.0.2.1,192.0.2.2"
+// the name is there, a record of this kind is not
+>> _look(_fake(), "old.example.com", "AAAA") == ""
+>> _look(_fake(), "nothere.example.com", "A") == "no name: nothere.example.com"
+>> _look(_fake(), "example.com", "ANY") == "bad input"
+>> _look(_fake(), "example.com", "a") == "bad input"
+>> _look(_fake(), "exa mple.com", "A") == "bad input"
+// localhost is answered without a server, on the fake from its map
+>> _look(_fake(), "localhost", "A") == "10.0.0.1"
+>> _look(dns.fake_failing("no network"), "example.com", "A") == "failed: example.com: no network"
+>> dns.lookup(_fake(), "example.com", "A").or([dns.Record]()).first == Hold(dns.Record("example.com", "A", 60, "192.0.2.1"))
+
+>> dns.addresses(_fake(), "example.com").or([Text]()) == ["192.0.2.1", "192.0.2.2", "2001:db8::1"]
+>> dns.addresses(_fake(), "old.example.com").or([Text]()) == ["192.0.2.9"]
+>> dns.addresses(_fake(), "10.1.2.3").or([Text]()) == ["10.1.2.3"]
+>> dns.addresses(_fake(), "2001:DB8:0::5").or([Text]()) == ["2001:db8::5"]
+>> dns.addresses(_fake(), "nothere.example.com").is_fail
+>> dns.mail(_fake(), "example.com").or([dns.Mail]()).map(m => m.host) == ["a.example.com", "c.example.com", "b.example.com"]
+>> dns.texts(_fake(), "example.com").or([Text]()) == ["v=spf1 -all", "two words"]
+>> dns.services(_fake(), "_imaps._tcp.example.com").or([dns.Service]()).map(s => f"{s.host}:{s.port}") == ["first.example.com:993", "high.example.com:994", "low.example.com:993"]
+>> dns.hosts(_fake(), "192.0.2.1").or([Text]()) == ["www.example.com"]
+>> dns.hosts(_fake(), "192.0.2.7").is_fail
+>> dns.hosts(_fake(), "www.example.com").is_fail
+
+>> _servers(["1.1.1.1", "2606:4700::1111", "127.0.0.1:5353"]) == "1.1.1.1:53 [2606:4700::1111]:53 127.0.0.1:5353"
+>> _servers([Text]()) == "no servers: the list of servers is empty"
+>> _servers(["dns.example"]) == "bad input"
+
+// a network where nobody answers
+rule _silent() Text fails dns.Error
+    r = dns.with_servers(net.fake(), rand.fake(1), ["192.0.2.53"])?
+    Pass(_look(dns.with_limits(r, 1, 2), "example.com", "A"))
+end
+
+>> _silent().or("").starts_with("failed: example.com: 192.0.2.53:53: ")
+>> dns.error_text(dns.DnsNoName("x.test")) == "there is no name x.test"

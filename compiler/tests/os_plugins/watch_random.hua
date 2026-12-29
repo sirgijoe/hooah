@@ -1,0 +1,114 @@
+// The watch plugin against random changes: watch_random <empty folder> <seed> <rounds>. The names it reports, followed from the first to
+// the last event, must give the tree that is really there, whatever happened between two looks.
+use watch
+
+NAMES = ["a", "b", "c", "d"]
+
+rule _pick(rng rand.Source) Text
+    parts = [Text]()
+    each i from 0..rng.int(1, 3)
+        parts.add(rng.pick(NAMES).or("a"))
+    end
+    parts.join("/")
+end
+
+rule _tree(f fs.Files, dir Text, below Text) [Text]
+    out = [Text]()
+    each n from f.list(dir).or([Text]())
+        out.add(below + n)
+        full = path.join(dir, n)
+        when f.info(full)
+            Pass(i) =>
+                if i.is_folder
+                    out = out.concat(_tree(f, full, below + n + "/"))
+                end
+            Fail(_) => Nothing
+        end
+    end
+    out
+end
+
+rule _remove(f fs.Files, dir Text, p Text)
+    each n from _tree(f, path.join(dir, p), "").reversed
+        _ = f.remove(path.join(dir, p + "/" + n))
+    end
+    _ = f.remove(path.join(dir, p))
+end
+
+rule _act(f fs.Files, rng rand.Source, dir Text)
+    a = _pick(rng)
+    b = _pick(rng)
+    when rng.int(0, 6)
+        0, 1 => _ = f.write(path.join(dir, a), Text(rng.int(0, 100000)))
+        2 => _ = f.make_dir(path.join(dir, a))
+        3, 4 => _ = f.move(path.join(dir, a), path.join(dir, b))
+        5 =>
+            if a != b and f.exists(path.join(dir, a)) and f.exists(path.join(dir, b))
+                _ = f.replace(path.join(dir, a), path.join(dir, b))
+            end
+        _ => _remove(f, dir, a)
+    end
+end
+
+rule _apply(names {Text}, e watch.Event) {Text}
+    out = names
+    when e
+        watch.Created(p) => out.add(p)
+        watch.Changed(_) => Nothing
+        watch.Deleted(p) => out.remove(p)
+        watch.Renamed(old, p) =>
+            out = {Text}()
+            each n from names
+                if n == old
+                    out.add(p)
+                else if n.starts_with(old + "/")
+                    out.add(p + n[old.len..])
+                else
+                    out.add(n)
+                end
+            end
+    end
+    out
+end
+
+rule _take(w watch.Watcher, names {Text}, first Int) {Text} fails watch.Error
+    out = names
+    ms = first
+    while true
+        got = watch.wait(w, ms)?
+        if got.is_empty
+            break
+        end
+        each e from got
+            out = _apply(out, e)
+        end
+        ms = 100
+    end
+    Pass(out)
+end
+
+rule main(sys) fails Text
+    dir = sys.args[0]
+    seed = Int(sys.args[1]).or(1)
+    rng = rand.fake(seed)
+    f = sys.files
+    w = watch.open(f, dir).or_err("cannot watch")?
+    names = {Text}()
+    each round from 0..Int(sys.args[2]).or(10)
+        each i from 0..rng.int(1, 12)
+            _act(f, rng, dir)
+            if rng.int(0, 3) == 0
+                each e from watch.wait(w, 0).or_err("cannot wait")?
+                    names = _apply(names, e)
+                end
+            end
+        end
+        names = _take(w, names, 300).or_err("cannot wait")?
+        want = _tree(f, dir, "").sorted
+        if names.sorted != want
+            return Fail(f"seed {seed} round {round}: followed {names.sorted.join(" ")}, there is {want.join(" ")}")
+        end
+    end
+    sys.print("ok")
+    Pass(Nothing)
+end

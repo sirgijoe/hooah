@@ -1,0 +1,12 @@
+// The notify plugin on the real system: notify_real <app> <title> <body>. It shows a notification, so on Windows and macOS no script
+// starts it by itself; run.sh starts it on Linux with a stand-in for notify-send.
+use notify
+
+rule main(sys)
+    os = sys.os()
+    n = notify.open(sys.proc, os, sys.args[0])
+    when notify.show(n, sys.args[1], sys.args[2])
+        Pass(_) => sys.print("shown")
+        Fail(e) => sys.print("failed: " + notify.error_text(e))
+    end
+end

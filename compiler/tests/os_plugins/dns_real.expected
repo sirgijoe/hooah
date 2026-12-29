@@ -1,0 +1,10 @@
+one: 192.0.2.1 120
+none: 
+gone: there is no name gone.test
+broken: looking up broken.test failed: S: the server failed (SERVFAIL)
+big: 192.0.2.4 120
+short: looking up short.test failed: S: the server closed the connection
+loop: looking up loop.test failed: S: a name in the answer points forward
+second: 192.0.2.2 120
+forged: 192.0.2.3 120
+silent: looking up silent.test failed: S: no answer in time

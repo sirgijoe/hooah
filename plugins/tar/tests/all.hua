@@ -1,0 +1,191 @@
+// tar's own tests, on the fake disk. Archives of the system's own tar, both ways: compiler/tests/os_plugins.
+// Run: hua test plugins/tar/tests/all.hua
+use fs
+use gzip
+use tar
+
+rule _show(es [tar.Entry]) Text
+    es.map(e => f"{e.name} {e.kind} {e.data.len} {e.mode} {e.mtime} {e.link}".trim).join("|")
+end
+
+rule _why(e tar.Error) Text
+    when e
+        tar.TarBad(why) => f"bad: {why}"
+        tar.TarUnsafe(name) => f"unsafe: {name}"
+        tar.TarIo(why) => f"io: {why}"
+        tar.TarMisuse(why) => f"misuse: {why}"
+    end
+end
+
+rule _round(es [tar.Entry]) Text
+    when tar.pack(es)
+        Pass(b) => _read(b)
+        Fail(e) => _why(e)
+    end
+end
+
+rule _read(b Bytes) Text
+    when tar.unpack(b)
+        Pass(got) => _show(got)
+        Fail(e) => _why(e)
+    end
+end
+
+rule _with(kind tar.Kind, link Text) tar.Entry
+    tar.Entry("l", kind, Bytes(""), 511, 7, link)
+end
+
+>> _round([tar.Entry]()) == ""
+>> _round([tar.folder("d"), tar.file("d/a.txt", Bytes("hello"))]) == "d/ TarFolder 0 493 0|d/a.txt TarFile 5 420 0"
+>> _round([_with(tar.TarSymLink, "d/a.txt"), _with(tar.TarHardLink, "x".repeat(150))]) == "l TarSymLink 0 511 7 d/a.txt|l TarHardLink 0 511 7 " + "x".repeat(150)
+>> _round([_with(tar.TarOther, "")]) == "misuse: `l`: only files, folders and links can be written"
+>> _round([tar.Entry("d", tar.TarFolder, Bytes("x"), 420, 0, "")]) == "misuse: `d`: only a file can hold data"
+>> _round([tar.Entry("d", tar.TarFile, Bytes("x"), 420, -1, "")]).starts_with("misuse: ")
+>> _round([tar.file("../x", Bytes(""))]) == "unsafe: ../x"
+>> _round([tar.file("./", Bytes(""))]) == "unsafe: ./"
+
+// names: cut at a `/`, too long for that, not ASCII; the data comes back whole at each size around a block
+rule _name_back(name Text, size Int) Bool
+    b = tar.pack([tar.file(name, Bytes("z".repeat(size))), tar.file("after", Bytes("!"))]).or(Bytes(""))
+    es = tar.unpack(b).or([tar.Entry]())
+    es.len == 2 and es[0].name == name and es[0].data == Bytes("z".repeat(size)) and es[1].name == "after" and b.len % 512 == 0
+end
+
+>> _name_back("a".repeat(100), 0)
+>> _name_back("a".repeat(101), 1)
+>> _name_back("d".repeat(150) + "/" + "a".repeat(100), 511)
+>> _name_back("d".repeat(156) + "/" + "a".repeat(20), 512)
+>> _name_back("d".repeat(20) + "/" + "a".repeat(101), 513)
+>> _name_back("e/".repeat(300) + "x", 1024)
+>> _name_back("\u{65e5}\u{672c}/\u{fc}.txt", 3)
+>> _name_back(" lead and trail ", 3)
+
+// the same entries, the same bytes
+>> hash.sha256(tar.pack([tar.file("a", Bytes("x"))]).or(Bytes(""))) == hash.sha256(tar.pack([tar.file("a", Bytes("x"))]).or(Bytes("")))
+
+// ---- damaged and hostile archives: `put` writes bytes into the header at `at` and makes the checksum right again
+rule _put(b Bytes, at Int, x Bytes) Bytes
+    buf = Buffer(b)
+    buf.write(at, x)
+    h = at div 512 * 512
+    buf.fill(h + 148, h + 156, 32)
+    total = 0
+    each i from h..h + 512
+        total += buf[i]
+    end
+    each i from 0..6
+        buf[h + 153 - i] = 48 + total % 8
+        total = total div 8
+    end
+    buf[h + 154] = 0
+    buf.to_bytes
+end
+
+rule _one() Bytes
+    tar.pack([tar.file("aaaaaaaa", Bytes("data"))]).or(Bytes(""))
+end
+
+>> _read(Bytes("")) == "bad: this is not a tar archive: it is empty"
+>> _read(_put(_one(), 0, Bytes("b"))) == "baaaaaaa TarFile 4 420 0"
+>> _read(Bytes("x".repeat(512))).starts_with("bad: ")
+>> _read(Bytes("PK zip or something else")) == "bad: the archive is cut short"
+>> _read(_one()[0..400]) == "bad: the archive is cut short"
+>> _read(_one()[0..514]) == "bad: the archive is cut short"
+// one that ends without the empty blocks, or without the filling of the last block, is whole
+>> _read(_one()[0..1024]) == "aaaaaaaa TarFile 4 420 0"
+>> _read(_one()[0..516]) == "aaaaaaaa TarFile 4 420 0"
+// a damaged byte in the first header, in a later one
+>> _read(_one()[1..600]) == "bad: this is not a tar archive"
+>> _read(_one()[0..1024].concat(_one()[1..1025])) == "bad: a header of the archive is damaged"
+>> _read(_put(_one(), 124, Bytes("77777777777"))) == "bad: the archive is cut short"
+>> _read(_put(_one(), 124, Bytes("0000000000x"))) == "bad: a header has a size that is no number"
+>> _read(_put(_one(), 124, Bytes([128, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]).or(Bytes("")))) == "aaaaaaaa TarFile 4 420 0"
+>> _read(_put(_one(), 124, Bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]).or(Bytes("")))) == "bad: a header has a size that is no number"
+>> _read(_put(_one(), 0, Bytes([255]).or(Bytes("")))) == "bad: a name in the archive is not UTF-8"
+>> _read(_put(_one(), 156, Bytes("S"))) == "bad: the archive holds a sparse file, which this plugin does not read"
+>> _read(_put(tar.pack([tar.file("null", Bytes(""))]).or(Bytes("")), 156, Bytes("3"))) == "null TarOther 0 420 0"
+>> _read(_put(_one(), 156, Bytes("x"))) == "bad: an extended header (pax) is malformed"
+// an old archive: no kind, no magic, a folder is a name with a `/` at the end
+>> _read(_put(_put(_put(_one(), 257, Buffer(8).to_bytes), 156, Buffer(1).to_bytes), 7, Bytes("/"))).starts_with("aaaaaaa/ TarFolder")
+// GNU long name: an L record, then the entry
+>> _read(_put(_one(), 156, Bytes("L"))[0..1024].concat(_one())) == "data TarFile 4 420 0"
+
+// ---- on a disk
+rule _disk() fs.Files
+    fs.fake({"in/b.txt": "two", "in/a/x.bin": "one", "in/a/deep/y": "", "out/a/x.bin": "old"})
+end
+
+rule _tree(f fs.Files, dir Text) Text
+    out = [Text]()
+    each n from f.list(dir).or([Text]()).sorted
+        p = dir + "/" + n
+        when f.read(p)
+            Pass(t) => out.add(f"{n}={t}")
+            Fail(_) => out.add(f"{n}({_tree(f, p)})")
+        end
+    end
+    out.join(" ")
+end
+
+rule _packed() Text fails tar.Error
+    p = tar.pack_folder(_disk(), "in")?
+    Pass(tar.unpack(p.bytes)?.map(e => f"{e.name}:{e.data.as_text.or("?")}").join(" "))
+end
+
+>> _packed() == Pass("a/: b.txt:two a/deep/: a/x.bin:one a/deep/y:")
+>> tar.pack_folder(_disk(), "nothere").is_fail
+
+rule _across(dir Text) Text
+    f = _disk()
+    b = tar.pack_folder(f, "in").or(tar.Packed(Bytes(""), [Text]())).bytes
+    _ = f.write_bytes("x.tar", b)
+    when tar.extract(f, "x.tar", dir)
+        Pass(r) => f"{r.files} {r.folders} {r.skipped}: {_tree(f, dir)}"
+        Fail(e) => _why(e)
+    end
+end
+
+>> _across("new/place") == "3 2 []: a(deep(y=) x.bin=one) b.txt=two"
+// nothing is replaced
+>> _across("out").starts_with("io: `a/x.bin`: ")
+
+rule _unzipped(es Bytes) Text
+    f = _disk()
+    when tar.extract_bytes(f, es, "d")
+        Pass(r) => f"{r.files} {r.folders} {r.skipped.join(",")}: {_tree(f, "d")}"
+        Fail(e) => f"{_why(e)}: {_tree(f, "d")}"
+    end
+end
+
+// a name twice: the later one counts; links are named, not made; a file in a folder that has no entry of its own
+>> _unzipped(tar.pack([tar.file("a", Bytes("1")), tar.file("./a", Bytes("2"))]).or(Bytes(""))) == "1 0 : a=2"
+>> _unzipped(tar.pack([_with(tar.TarSymLink, "/etc"), tar.file("l/passwd", Bytes("x"))]).or(Bytes(""))) == "1 0 l: l(passwd=x)"
+// a name that leads out: nothing is written, not even the files before it
+rule _evil(name Text) Text
+    first = tar.pack([tar.file("ok", Bytes("1"))]).or(Bytes(""))[0..1024]
+    _unzipped(first.concat(_put(_one(), 0, Bytes(name))))
+end
+
+>> _evil("../../aa") == "unsafe: ../../aa: "
+>> _evil("/aaaaaaa") == "unsafe: /aaaaaaa: "
+>> _evil("c:/aaaaa") == "unsafe: c:/aaaaa: "
+>> _evil("a\\..\\..\\") == "unsafe: a\\..\\..\\: "
+>> _evil("aaaaa/..") == "unsafe: aaaaa/..: "
+
+// with gzip, as .tar.gz
+rule _gz() Text fails gzip.Error
+    b = gzip.pack(tar.pack([tar.file("a", Bytes("zipped"))]).or(Bytes("")))
+    Pass(_unzipped(gzip.unpack(b, 1000000)?))
+end
+
+>> _gz() == Pass("1 0 : a=zipped")
+
+rule _list() [tar.Info] fails tar.Error
+    f = fs.fake({"x.tar": tar.pack([tar.file("a", Bytes("zipped")), tar.folder("b")]).or(Bytes(""))})
+    tar.list(f, "x.tar")
+end
+
+>> _list().or([tar.Info]()).map(i => f"{i.name} {i.size}") == ["a 6", "b/ 0"]
+>> tar.list(_disk(), "nothere.tar").is_fail
+>> tar.list(_disk(), "in").is_fail
+>> tar.error_text(tar.TarUnsafe("../x")) == "the name `../x` leads out of the folder"
