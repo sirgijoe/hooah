@@ -11,7 +11,7 @@
 - `tar.pack([Entry])` -> `Bytes fails Error`: `tar.file(name, bytes)`, `tar.folder(name)`, or a whole `tar.Entry(name, tar.TarSymLink, Bytes(""), 511, 0, "target")`. The same entries give the same bytes.
 - `tar.Kind`: `TarFile`, `TarFolder`, `TarSymLink`, `TarHardLink`, `TarOther`. `mode` is the number of the permissions: 420 is rw-r--r--, 493 rwxr-xr-x.
 - `Error`: `TarBad(why)` (damaged, cut short, or no tar archive), `TarUnsafe(name)`, `TarIo(why)`, `TarMisuse(why)`; `tar.error_text(e)` -> `Text`.
-- Limits: a new archive and each single file are held in memory (`extract` reads the archive itself in pieces). Permissions cannot be read, so `pack_folder` writes files as 420; `extract` sets only "runnable" (Linux, macOS), no other permission, owner or time. Sparse files are refused. The `tar.exe` of Windows cannot read names outside its code page, whoever wrote them.
+- Limits: a new archive and each single file are held in memory (`extract` reads the archive itself in pieces). Permissions cannot be read, so `pack_folder` writes files as 420; `extract` sets only "runnable" (Linux, macOS), no other permission, owner or time. Sparse files are refused. The `tar.exe` of Windows cannot read names outside its code page, whoever wrote them; the `tar` of macOS unpacks `ü` as `u` and a combining mark (`tar.extract` keeps each name as the archive has it).
 
 ```
 use tar
