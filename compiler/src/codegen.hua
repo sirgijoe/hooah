@@ -3948,9 +3948,16 @@ rule _named_fn_raw(ctx EmitCtx, aid Int, want_ps [Text], want_ret Text) Text
     mp = ctx.prog
     fnm = ""
     when ctx.prog.exprs[aid].kind
+        ast.EClosure(nm, caps) =>
+            if caps.len == 0
+                cm = ctx.mod_name
+                fnm = nm
+            end
         ast.EIdent(nm) =>
-            cm = ctx.mod_name
-            fnm = nm
+            if not (nm in ctx.locals)
+                cm = ctx.mod_name
+                fnm = nm
+            end
         ast.EField(fb, nm) =>
             if fb >= 0 and ctx.prog.exprs[fb].ty.starts_with("UserMod:")
                 mn = ctx.prog.exprs[fb].ty.after("UserMod:")
@@ -3979,6 +3986,32 @@ rule _named_fn_raw(ctx EmitCtx, aid Int, want_ps [Text], want_ret Text) Text
         Absent => return ""
     end
     ""
+end
+
+data HofStep
+    base_id Int
+    fn_c Text
+end
+
+rule _match_int_hof(ctx EmitCtx, eid Int, want_m Text, want_ret Text) HofStep?
+    when ctx.prog.exprs[eid].kind
+        ast.ECall(cal, cargs, _) =>
+            if cargs.len != 1
+                return Absent
+            end
+            when ctx.prog.exprs[cal].kind
+                ast.EField(b, mn) =>
+                    if b >= 0 and mn == want_m and ctx.prog.exprs[b].ty == "[Int]"
+                        rfn = _named_fn_raw(ctx, cargs[0], ["Int"], want_ret)
+                        if rfn != ""
+                            return Hold(HofStep(b, rfn))
+                        end
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    Absent
 end
 
 // The runtime's name for a sound capability, from `sys.<x>`, `sound.<fake>` or its type.
@@ -5312,7 +5345,17 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "add" and args.len == 1
                         bp = _emit_lval_ptr(ctx, base_id)
                         if bp != ""
-                            adv = _v_slot(ctx, ctx.mod_name, _v_elem(_v_ty(ctx, base_id)), args[0], ".add(..)", _emit_expr(ctx, args[0]))
+                            et = _v_elem(_v_ty(ctx, base_id))
+                            if ctx.typed and not ctx.verify and et == "Int"
+                                return f"(hua_list_add_i({bp}, {_emit_raw(ctx, args[0])}), hua_nothing())"
+                            end
+                            if ctx.typed and not ctx.verify and et == "Float"
+                                return f"(hua_list_add_f({bp}, {_emit_raw(ctx, args[0])}), hua_nothing())"
+                            end
+                            if ctx.typed and not ctx.verify and et == "Bool"
+                                return f"(hua_list_add_b({bp}, {_emit_raw(ctx, args[0])}), hua_nothing())"
+                            end
+                            adv = _v_slot(ctx, ctx.mod_name, et, args[0], ".add(..)", _emit_expr(ctx, args[0]))
                             return f"(hua_pend_push({adv}), hua_list_add_pend({bp}))"
                         end
                     end
@@ -5329,10 +5372,6 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         end
                     end
                     if mname in ["map", "keep", "any", "all"] and args.len == 1
-                        fn_c = _item_fn(ctx, args[0])
-                        if fn_c != ""
-                            return f"hua_list_{mname}_rv({be}, {fn_c})"
-                        end
                         bty_l = ctx.prog.exprs[base_id].ty
                         if bty_l == "[Int]" and mname == "keep"
                             rfn_k = _named_fn_raw(ctx, args[0], ["Int"], "Bool")
@@ -5346,12 +5385,45 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 return f"hua_list_map_ii({be}, {rfn_m})"
                             end
                         end
+                        if bty_l == "[Int]" and mname == "any"
+                            rfn_a = _named_fn_raw(ctx, args[0], ["Int"], "Bool")
+                            if rfn_a != ""
+                                return f"huaT_bool(hua_list_any_i({be}, {rfn_a}))"
+                            end
+                        end
+                        if bty_l == "[Int]" and mname == "all"
+                            rfn_al = _named_fn_raw(ctx, args[0], ["Int"], "Bool")
+                            if rfn_al != ""
+                                return f"huaT_bool(hua_list_all_i({be}, {rfn_al}))"
+                            end
+                        end
+                        fn_c = _item_fn(ctx, args[0])
+                        if fn_c != ""
+                            return f"hua_list_{mname}_rv({be}, {fn_c})"
+                        end
                         fn_c = _named_fn(ctx, args[0])
                         if fn_c != ""
                             return f"hua_list_{mname}_fn({be}, {fn_c})"
                         end
                     end
                     if mname == "fold" and args.len == 2
+                        if ctx.prog.exprs[base_id].ty == "[Int]" and ctx.prog.exprs[args[0]].ty == "Int"
+                            rfn_f = _named_fn_raw(ctx, args[1], ["Int", "Int"], "Int")
+                            if rfn_f != ""
+                                when _match_int_hof(ctx, base_id, "map", "Int")
+                                    Hold(ms) =>
+                                        when _match_int_hof(ctx, ms.base_id, "keep", "Bool")
+                                            Hold(ks) => return f"huaT_int(hua_list_keep_map_fold_i({_emit_expr(ctx, ks.base_id)}, {_emit_raw(ctx, args[0])}, {ks.fn_c}, {ms.fn_c}, {rfn_f}))"
+                                            Absent => return f"huaT_int(hua_list_map_fold_i({_emit_expr(ctx, ms.base_id)}, {_emit_raw(ctx, args[0])}, {ms.fn_c}, {rfn_f}))"
+                                        end
+                                    Absent =>
+                                        when _match_int_hof(ctx, base_id, "keep", "Bool")
+                                            Hold(ks) => return f"huaT_int(hua_list_keep_fold_i({_emit_expr(ctx, ks.base_id)}, {_emit_raw(ctx, args[0])}, {ks.fn_c}, {rfn_f}))"
+                                            Absent => return f"huaT_int(hua_list_fold_i_inline({be}, {_emit_raw(ctx, args[0])}, {rfn_f}))"
+                                        end
+                                end
+                            end
+                        end
                         fst = _emit_expr(ctx, args[0])
                         fval = _item_fn(ctx, args[1])
                         thunk = _fold_thunk(ctx, args[1])
@@ -5360,12 +5432,6 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         end
                         if fval != ""
                             return f"hua_list_fold_rv({be}, {fst}, {fval})"
-                        end
-                        if ctx.prog.exprs[base_id].ty == "[Int]" and ctx.prog.exprs[args[0]].ty == "Int"
-                            rfn_f = _named_fn_raw(ctx, args[1], ["Int", "Int"], "Int")
-                            if rfn_f != ""
-                                return f"huaT_int(hua_list_fold_i({be}, {_emit_raw(ctx, args[0])}, {rfn_f}))"
-                            end
                         end
                         return f"hua_list_fold_fn({be}, {fst}, {_named_fn(ctx, args[1])})"
                     end

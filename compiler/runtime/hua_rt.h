@@ -877,8 +877,93 @@ HuaVal hua_list_sorted_by_fn(HuaVal l, HuaVal (*key_fn)(HuaVal), bool desc);
 HuaVal hua_list_map_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_keep_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_keep_i(HuaVal l, bool (*fn)(int64_t));
+static inline void hua_list_add_i(HuaVal* lp, int64_t x) {
+    if (lp->tag == HUA_LIST && lp->as.l->rc == 1 && lp->as.l->len < lp->as.l->cap) {
+        HuaList* ls = lp->as.l;
+        ls->items[ls->len++] = huaT_int(x);
+        return;
+    }
+    hua_pend_push(huaT_int(x));
+    hua_list_add_pend(lp);
+}
+static inline void hua_list_add_f(HuaVal* lp, double x) {
+    if (lp->tag == HUA_LIST && lp->as.l->rc == 1 && lp->as.l->len < lp->as.l->cap) {
+        HuaList* ls = lp->as.l;
+        ls->items[ls->len++] = huaT_float(x);
+        return;
+    }
+    hua_pend_push(huaT_float(x));
+    hua_list_add_pend(lp);
+}
+static inline void hua_list_add_b(HuaVal* lp, bool x) {
+    if (lp->tag == HUA_LIST && lp->as.l->rc == 1 && lp->as.l->len < lp->as.l->cap) {
+        HuaList* ls = lp->as.l;
+        ls->items[ls->len++] = huaT_bool(x);
+        return;
+    }
+    hua_pend_push(huaT_bool(x));
+    hua_list_add_pend(lp);
+}
 HuaVal hua_list_map_ii(HuaVal l, int64_t (*fn)(int64_t));
 int64_t hua_list_fold_i(HuaVal l, int64_t start, int64_t (*fn)(int64_t, int64_t));
+static inline int64_t hua_list_fold_i_inline(HuaVal l, int64_t acc, int64_t (*ff)(int64_t, int64_t)) {
+    if (l.tag != HUA_LIST) return acc;
+    HuaList* ls = l.as.l;
+    int64_t n = ls->len;
+    HuaVal* items = ls->items;
+    for (int64_t i = 0; i < n; i++) acc = ff(acc, items[i].as.i);
+    return acc;
+}
+static inline int64_t hua_list_keep_fold_i(HuaVal l, int64_t acc, bool (*kf)(int64_t), int64_t (*ff)(int64_t, int64_t)) {
+    if (l.tag != HUA_LIST) return acc;
+    HuaList* ls = l.as.l;
+    int64_t n = ls->len;
+    HuaVal* items = ls->items;
+    for (int64_t i = 0; i < n; i++) {
+        int64_t x = items[i].as.i;
+        if (kf(x)) acc = ff(acc, x);
+    }
+    return acc;
+}
+static inline int64_t hua_list_map_fold_i(HuaVal l, int64_t acc, int64_t (*mf)(int64_t), int64_t (*ff)(int64_t, int64_t)) {
+    if (l.tag != HUA_LIST) return acc;
+    HuaList* ls = l.as.l;
+    int64_t n = ls->len;
+    HuaVal* items = ls->items;
+    for (int64_t i = 0; i < n; i++) acc = ff(acc, mf(items[i].as.i));
+    return acc;
+}
+static inline int64_t hua_list_keep_map_fold_i(HuaVal l, int64_t acc, bool (*kf)(int64_t), int64_t (*mf)(int64_t), int64_t (*ff)(int64_t, int64_t)) {
+    if (l.tag != HUA_LIST) return acc;
+    HuaList* ls = l.as.l;
+    int64_t n = ls->len;
+    HuaVal* items = ls->items;
+    for (int64_t i = 0; i < n; i++) {
+        int64_t x = items[i].as.i;
+        if (kf(x)) acc = ff(acc, mf(x));
+    }
+    return acc;
+}
+static inline bool hua_list_any_i(HuaVal l, bool (*pf)(int64_t)) {
+    if (l.tag != HUA_LIST) return false;
+    HuaList* ls = l.as.l;
+    int64_t n = ls->len;
+    HuaVal* items = ls->items;
+    for (int64_t i = 0; i < n; i++) {
+        if (pf(items[i].as.i)) return true;
+    }
+    return false;
+}
+static inline bool hua_list_all_i(HuaVal l, bool (*pf)(int64_t)) {
+    if (l.tag != HUA_LIST) return true;
+    HuaList* ls = l.as.l;
+    int64_t n = ls->len;
+    HuaVal* items = ls->items;
+    for (int64_t i = 0; i < n; i++) {
+        if (!pf(items[i].as.i)) return false;
+    }
+    return true;
+}
 HuaVal hua_list_any_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_all_fn(HuaVal l, HuaVal (*fn)(HuaVal));
 HuaVal hua_list_fold_fn(HuaVal l, HuaVal start, HuaVal (*fn)(HuaVal, HuaVal));
