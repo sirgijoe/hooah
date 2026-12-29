@@ -56,6 +56,12 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <fcntl.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/param.h>
+#include <sys/mount.h>   /* fstatfs */
+#else
+#include <sys/statvfs.h>
+#endif
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -4244,6 +4250,41 @@ static void ffs_stamp(HuaVal* mpp, const char* c) {
     hua_drop(sm);
 }
 
+/* ---- how much fits on a fake disk. The size is kept with the stamps (a name with "//" is never a path); without one nothing is checked. */
+#define FFS_SIZE_KEY "//size"
+#define FFS_SIZE_ELSE 1099511627776LL
+#define FFS_FULL_WHY "the disk is full"
+
+static int64_t ffs_len(HuaVal v) {
+    if (v.tag == HUA_BYTES) return v.as.y ? v.as.y->len : 0;
+    return v.tag == HUA_TEXT && v.as.t ? (int64_t)strlen(v.as.t) : 0;
+}
+
+/* the size given to fs.fake, or -1 */
+static int64_t ffs_size(HuaVal mp) {
+    HuaVal sm = ffs_stamps(mp);
+    HuaVal o = hua_map_get(sm, hua_text(FFS_SIZE_KEY));
+    int64_t n = (o.as.opt.has && o.as.opt.inner->tag == HUA_INT) ? o.as.opt.inner->as.i : -1;
+    hua_drop(sm);
+    return n;
+}
+
+static int64_t ffs_held(HuaVal mp) {
+    int64_t n = 0;
+    MAP_FLAT(mp.as.m);
+    for (int64_t i = 0; i < mp.as.m->len; i++) n += ffs_len(mp.as.m->entries[i].val);
+    return n;
+}
+
+/* may the file at c become `len` bytes long? */
+static bool ffs_fits(HuaVal mp, const char* c, int64_t len) {
+    int64_t size = ffs_size(mp);
+    if (size < 0) return true;
+    HuaVal o = hua_map_get(mp, hua_text(c));
+    int64_t was = o.as.opt.has ? ffs_len(*o.as.opt.inner) : 0;
+    return len <= was || len - was <= size - ffs_held(mp);
+}
+
 HuaVal hua_fs_fake(HuaVal files) {
     HuaVal v = make_cap(CAP_FILES);
     HuaVal mp = hua_map_new();
@@ -4262,6 +4303,18 @@ HuaVal hua_fs_fake(HuaVal files) {
     }
     v.as.cap->fake_files = make_cap_box(mp);
     v.as.cap->root_dir = xstrdup(".");
+    return v;
+}
+
+HuaVal hua_fs_fake_sized(HuaVal files, HuaVal size) {
+    if (size.as.i < 0) hua_fault("R814", "fs.fake: the size of the disk cannot be negative");
+    HuaVal v = hua_fs_fake(files);
+    HuaVal* mpp = v.as.cap->fake_files;
+    if (ffs_held(*mpp) > size.as.i) hua_fault("R814", "fs.fake: the files are larger than the disk");
+    HuaVal sm = ffs_stamps(*mpp);
+    hua_map_set(&sm, hua_text(FFS_SIZE_KEY), size);
+    hua_map_set(mpp, hua_text(""), sm);
+    hua_drop(sm);
     return v;
 }
 
@@ -4318,8 +4371,10 @@ static HuaVal ffs_write(HuaVal* mpp, const char* full, HuaVal content, HuaVal or
         ok = ffs_dir(*mpp, par);
         xfree(par);
     }
-    if (ok) { hua_map_set(mpp, hua_text(c.p), content); ffs_stamp(mpp, c.p); }
+    bool full_disk = ok && !ffs_fits(*mpp, c.p, ffs_len(content));
+    if (ok && !full_disk) { hua_map_set(mpp, hua_text(c.p), content); ffs_stamp(mpp, c.p); }
     xfree(c.p);
+    if (full_disk) return ffs_failed(orig, FFS_FULL_WHY);
     return ok ? hua_pass(hua_nothing()) : ffs_failed(orig, "cannot write file");
 }
 
@@ -4328,6 +4383,7 @@ static HuaVal ffs_append(HuaVal* mpp, const char* full, HuaVal content, HuaVal o
     FfsPath c = ffs_canon(*mpp, full, true);
     if (c.bad || c.slash || !ffs_file(*mpp, c.p)) { xfree(c.p); return ffs_write(mpp, full, content, orig); }
     HuaVal* at = hua_index_ptr(mpp, hua_text(c.p));
+    if (!ffs_fits(*mpp, c.p, ffs_len(*at) + ffs_len(content))) { xfree(c.p); return ffs_failed(orig, FFS_FULL_WHY); }
     if (at->tag == HUA_BYTES) hua_set(at, hua_bytes_concat(*at, hua_bytes_of_text(content)));
     else hua_text_append(at, content);
     ffs_stamp(mpp, c.p);
@@ -13902,6 +13958,7 @@ static void fw_put_fake(FrSlot* s, const void* p, size_t n) {
 static const char* fw_put(FrSlot* s, const void* p, size_t n) {
     if (n == 0) return NULL;
     if (n > (uint64_t)(INT64_MAX - s->pos)) return "the file would be too large";
+    if (s->fbox && !ffs_fits(*s->fbox, s->fkey, s->pos + (int64_t)n)) return FW_FULL_WHY;
     if (s->fbox) { fw_put_fake(s, p, n); s->pos += (int64_t)n; return NULL; }
     for (size_t o = 0; o < n;) {
         size_t want = n - o < FW_PIECE ? n - o : FW_PIECE;
@@ -17371,6 +17428,7 @@ static HuaVal zfake_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
         xfree(keys); xfree(sorted);
         if (clash) { why = clash; goto bad; }
     }
+    if (!ffs_fits(*cap.as.cap->fake_files, FFS_SIZE_KEY, (int64_t)total)) { why = FFS_FULL_WHY; goto bad; }   /* all of it is new: nothing is replaced */
     {
         HuaVal mk = hua_cap_make_dir(cap, dest);
         if (mk.tag == HUA_RES && !mk.as.res.ok) { z_free_ents(ents, cnt); xfree(d); return mk; }
@@ -17685,9 +17743,12 @@ static HuaVal ffs_copy(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal
         if (!ok) r = ffs_failed(orig, "cannot copy (is the destination folder there?)");
         else {
             HuaVal val = *hua_map_get(*mpp, hua_text(s.p)).as.opt.inner;
-            hua_map_set(mpp, hua_text(d.p), val);
-            ffs_stamp(mpp, d.p);
-            r = hua_pass(hua_nothing());
+            if (!ffs_fits(*mpp, d.p, ffs_len(val))) r = ffs_failed(orig, FFS_FULL_WHY);
+            else {
+                hua_map_set(mpp, hua_text(d.p), val);
+                ffs_stamp(mpp, d.p);
+                r = hua_pass(hua_nothing());
+            }
         }
     }
     xfree(s.p);
@@ -19084,6 +19145,83 @@ static HuaVal ffs_set_rights(HuaVal cap, HuaVal path, bool runnable) {
     else r = fs_notfound(path);
     xfree(c.p);
     return r;
+}
+
+/* free (to this user) and total bytes of the disk that holds the place; -1 with errno set */
+static int cf_space(const CfAt* a, bool dir, int64_t* free_b, int64_t* total) {
+#ifdef _WIN32
+    HANDLE h = a->dir;
+    if (dir && cf_dir(a->dir, a->name, &h) != 0) h = a->dir;
+    wchar_t* w = (wchar_t*)xmalloc(32800 * sizeof(wchar_t));
+    DWORD n = GetFinalPathNameByHandleW(h, w, 32760, VOLUME_NAME_DOS);
+    if (n == 0) n = GetFinalPathNameByHandleW(h, w, 32760, FILE_NAME_OPENED | VOLUME_NAME_DOS);
+    if (n == 0 || n >= 32760) n = GetFinalPathNameByHandleW(h, w, 32760, VOLUME_NAME_GUID);   /* a disk with no letter */
+    ULARGE_INTEGER mine, all;
+    BOOL ok = FALSE;
+    if (n > 0 && n < 32760) {
+        if (w[n - 1] != L'\\') { w[n] = L'\\'; w[n + 1] = L'\0'; }
+        ok = GetDiskFreeSpaceExW(w, &mine, &all, NULL);
+    }
+    xfree(w);
+    if (h != a->dir) CloseHandle(h);
+    if (!ok) { errno = EIO; return -1; }
+    uint64_t f = mine.QuadPart, t = all.QuadPart;
+#else
+    int fd = dir ? openat(a->dir, a->name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;   /* the folder may be another disk */
+    int on = fd >= 0 ? fd : a->dir;
+#ifdef __APPLE__
+    struct statfs s;   /* its statvfs counts blocks in 32 bits */
+    int r = fstatfs(on, &s);
+    uint64_t f = r == 0 ? (uint64_t)s.f_bavail * (uint64_t)s.f_bsize : 0, t = r == 0 ? (uint64_t)s.f_blocks * (uint64_t)s.f_bsize : 0;
+#else
+    struct statvfs s;
+    int r = fstatvfs(on, &s);
+    uint64_t f = r == 0 ? (uint64_t)s.f_bavail * (uint64_t)s.f_frsize : 0, t = r == 0 ? (uint64_t)s.f_blocks * (uint64_t)s.f_frsize : 0;
+#endif
+    int e = errno;
+    if (fd >= 0) dh_close(fd);
+    errno = e;
+    if (r != 0) return -1;
+#endif
+    *total = t > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)t;
+    *free_b = f > (uint64_t)*total ? *total : (int64_t)f;
+    return 0;
+}
+
+HuaVal hua_cap_space(HuaVal cap, HuaVal path) {
+    WIN_NAME(cap, path);
+    int64_t f = 0, t = 0;
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
+        bool den = false;
+        HuaVal full = cap_join(cap, path.as.t, &den);
+        if (den) return fs_denied(path);
+        HuaVal mp = *cap.as.cap->fake_files;
+        FfsPath c = ffs_canon(mp, full.as.t, true);
+        bool there = !c.bad && (ffs_dir(mp, c.p) || (!c.slash && ffs_file(mp, c.p)));
+        xfree(c.p);
+        if (!there) return fs_notfound(path);
+        t = ffs_size(mp);
+        if (t < 0) t = FFS_SIZE_ELSE;
+        f = t - ffs_held(mp);
+        if (f < 0) f = 0;
+    } else {
+        CfAt at;
+        CfSt st;
+        memset(&st, 0, sizeof st);
+        int rc = cf_at(cap, path.as.t, CF_FOLLOW, &at);
+        int e = errno;
+        if (rc == 0) {
+            cf_stat(&at, &st);
+            if (!st.there || (at.slash && !st.dir)) { rc = CF_BAD; e = ENOENT; }
+            else { rc = cf_space(&at, st.dir, &f, &t); e = errno; }
+        }
+        cf_done(&at);
+        if (rc == CF_OUT || (rc != 0 && cap_confined(cap) && e == ELOOP)) return fs_denied(path);
+        if (rc != 0) return e == ENOENT || e == ENOTDIR || e == ENAMETOOLONG ? fs_notfound(path) : fs_failed(path, "cannot read the size of the disk");
+    }
+    const char* fn[2] = { "free", "total" };
+    HuaVal fv[2] = { hua_int(f), hua_int(t) };
+    return hua_pass(hua_data("fs.Space", 0, 2, fn, fv, NULL));
 }
 
 /* the time as ms since 1970, the time of the last use left alone; ERANGE: the system does not take it */

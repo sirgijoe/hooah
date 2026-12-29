@@ -2711,3 +2711,4 @@ pass	compiler/tests/batch2/buffer_files.hua	2 examples: 2 passed, 0 failed
 reject	compiler/tests/batch2/buffer_order.hua	this expression has a call that changes `buf`
 pass	compiler/tests/batch2/times.hua	2 examples: 2 passed, 0 failed
 reject	compiler/tests/batch2/times_read_only.hua	`fs.Read` has no method `.set_modified(..)`
+pass	compiler/tests/batch2/space.hua	11 examples: 11 passed, 0 failed

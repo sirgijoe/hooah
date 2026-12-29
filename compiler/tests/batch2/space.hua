@@ -1,0 +1,132 @@
+// 1.5: files.space, and a fake disk of a given size: the examples; run.sh and run.ps1 compare `space <path>` with what the system says.
+use fs
+
+rule _why(e fs.Error) Text
+    when e
+        fs.NotFound(p) => f"NotFound {p}"
+        fs.Denied(p) => f"Denied {p}"
+        fs.BadPath(p) => f"BadPath {p}"
+        fs.Failed(p, why) => f"Failed {p}: {why}"
+    end
+end
+
+rule _free(files fs.Read, p Text) Text
+    when files.space(p)
+        Pass(s) => f"{s.free} of {s.total}"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _write(files fs.Files, p Text, t Text) Text
+    when files.write(p, t)
+        Pass(_) => "ok"
+        Fail(e) => _why(e)
+    end
+end
+
+// a rule may take and give the record
+rule used(s fs.Space) Int
+    s.total - s.free
+end
+
+>> _free(fs.fake({}), ".") == "1099511627776 of 1099511627776"
+>> _free(fs.fake({"d/a": "12345"}), "d") == "1099511627771 of 1099511627776"
+>> _free(fs.fake_read({"d/a": "12345"}), "d/a") == "1099511627771 of 1099511627776"
+>> _free(fs.fake({"d/a": "12345"}), "b") == "NotFound b"
+>> _free(fs.fake({"d/a": "12345"}), "d/a/") == "NotFound d/a/"
+>> _free(fs.fake({"d/a": "12345"}).within("d"), "../b") == "Denied ../b"
+>> _free(fs.fake({"a": "12345"}, 5), "a") == "0 of 5"
+>> _free(fs.fake({}, 0), ".") == "0 of 0"
+
+// each way to write: what fits is written, what does not leaves the file as it was
+rule fills(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    log.add(_free(files, "."))
+    log.add(_write(files, "a", "123456"))
+    log.add(_free(files, "."))
+    log.add(_write(files, "b", "12345"))
+    log.add(f"{files.exists("b")}")
+    log.add(_write(files, "a", "1234567890"))
+    log.add(_write(files, "a", "12345678901"))
+    log.add(files.read("a")?)
+    log.add(_write(files, "a", "1234"))
+    when files.append("a", "5678901")
+        Pass(_) => log.add("ok")
+        Fail(e) => log.add(_why(e))
+    end
+    files.append("a", "5")?
+    log.add(files.read("a")?)
+    when files.copy("a", "c")
+        Pass(_) => log.add("ok")
+        Fail(e) => log.add(_why(e))
+    end
+    log.add(_free(files, "."))
+    when files.copy("a", "d")
+        Pass(_) => log.add("ok")
+        Fail(e) => log.add(_why(e))
+    end
+    files.remove("c")?
+    log.add(_free(files, "."))
+    when files.write_new("n", "123456")
+        Pass(_) => log.add("ok")
+        Fail(e) => log.add(_why(e))
+    end
+    when files.write_private("n", Bytes("123456"))
+        Pass(_) => log.add("ok")
+        Fail(e) => log.add(_why(e))
+    end
+    when files.write_bytes("n", Bytes("123456"))
+        Pass(_) => log.add("ok")
+        Fail(e) => log.add(_why(e))
+    end
+    // piece by piece, over what is there first, and into a gap
+    id = files.open_update("a")?
+    defer files.close(id)
+    files.write_chunk(id, "ABCDE12345")?
+    when files.write_chunk(id, "6")
+        Pass(_) => log.add("ok")
+        Fail(e) => log.add(_why(e))
+    end
+    log.add(files.read("a")?)
+    files.seek(id, 0)?
+    files.write_chunk(id, "abc")?
+    log.add(files.read("a")?)
+    Pass(log)
+end
+
+rule told(files fs.Files) Text
+    when fills(files)
+        Pass(log) => log.join("|")
+        Fail(e) => "stopped: " + _why(e)
+    end
+end
+
+>> told(fs.fake({}, 10)) == "10 of 10|ok|4 of 10|Failed b: the disk is full|false|ok|Failed a: the disk is full|1234567890|ok|Failed a: the disk is full|12345|ok|0 of 10|Failed a: the disk is full|5 of 10|Failed n: the disk is full|Failed n: the disk is full|Failed n: the disk is full|Failed a: the disk is full|ABCDE12345|abcDE12345"
+
+// an archive that does not fit writes nothing
+rule _unzip(files fs.Files, leave Int) Text fails fs.Error
+    files.write("w/a.txt", "0123456789".repeat(100))?
+    files.zip("a.zip", ["w/a.txt"])?
+    files.write("pad", "x".repeat(files.space(".")?.free - leave))?
+    before = _free(files, ".")
+    when files.unzip("a.zip", "out")
+        Pass(_) => return Pass(f"ok {files.read("out/w/a.txt")?.len}")
+        Fail(e) =>
+            after = _free(files, ".")
+            return Pass(f"{_why(e)} {before == after} {files.info("out").is_fail}")
+    end
+end
+
+>> _unzip(fs.fake({"w/x": ""}, 5000), 1000).or("?") == "ok 1000"
+>> _unzip(fs.fake({"w/x": ""}, 5000), 999).or("?") == "Failed a.zip: the disk is full true true"
+
+rule main(sys) fails fs.Error
+    if sys.args.len == 0
+        return Pass(Nothing)
+    end
+    p = sys.args[0]
+    s = sys.files.space(p)?
+    r = sys.files.read_only(p).space(".")?
+    sys.print(f"{s.free} {s.total} {s.free >= 0 and s.free <= s.total and used(s) >= 0 and r.total == s.total} {_free(sys.files, p + "/none").starts_with("NotFound")}")
+    Pass(Nothing)
+end

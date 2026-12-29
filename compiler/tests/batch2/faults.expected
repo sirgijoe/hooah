@@ -11,3 +11,5 @@ into_far	fault[R803]: 1 bytes at 9223372036854775807 do not fit in a Buffer of 8
 from_at	fault[R803]: 1 bytes at -1 do not fit in a Buffer of 8 bytes
 from_count	fault[R803]: -1 bytes at 0 do not fit in a Buffer of 8 bytes
 from_past	fault[R803]: 0 bytes at 9 do not fit in a Buffer of 8 bytes
+size_below	fault[R814]: fs.fake: the size of the disk cannot be negative
+size_small	fault[R814]: fs.fake: the files are larger than the disk

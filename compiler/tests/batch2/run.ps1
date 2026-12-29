@@ -63,6 +63,10 @@ $n++; $o = Invoke-Hua "build `"$D\times.hua`" -OutExe `"$T\tm.exe`""; if ($rc -n
 New-Item -ItemType Directory -Force "$T\tm" | Out-Null
 $o = @(& "$T\tm.exe" "$T\tm") -join "|"
 if ($o -ne "story: same|1700000000000|far time: right") { Write-Bad "times: $o" }
+# 1.5: the free space, within 5% of what the system says
+$n++; $o = Invoke-Hua "build `"$D\space.hua`" -OutExe `"$T\sp.exe`""; if ($rc -ne 0) { Write-Bad "build space.hua: $o" }
+$o = "$(& "$T\sp.exe" $T)"; $w = $o.Split(" "); $free = ([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($T))).AvailableFreeSpace
+if (-not $o.EndsWith(" true true") -or [Math]::Abs([double]$w[0] - $free) -gt $free * 0.05) { Write-Bad "space: $o, the system says $free free" }
 if ($env:HUA_BIG -eq "1") {
     $n++; $o = Invoke-Hua "build `"$D\big_file.hua`" -OutExe `"$T\big.exe`""; if ($rc -ne 0) { Write-Bad "build big_file.hua: $o" }
     $o = Invoke-Peak "$T\big.exe" "$T\big.bin"

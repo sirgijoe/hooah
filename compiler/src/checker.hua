@@ -2660,7 +2660,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:time.iso" => return "DT"
         "mod:rand.fake" => return "I"
         "mod:io.fake_out" => return "-"
-        "mod:fs.fake" => return "FM"
+        "mod:fs.fake" => return "FM|FM,I"
         "mod:fs.fake_read" => return "FM"
         "mod:fs.NotFound" => return "T"
         "mod:fs.Denied" => return "T"
@@ -2789,6 +2789,7 @@ rule _fs_sig(name Text) Text
         "write_new" => return "T,TY"
         "make_private" => return "T"
         "set_modified" => return "T,I"
+        "space" => return "T"
         "make_runnable" => return "T"
         "within" => return "T"
         "append" => return "T,T"
@@ -3410,7 +3411,7 @@ rule _nominal_kind(env Env, t Text) Text
     if _capability_ty(t)
         return "capability"
     end
-    if t in ["http.Response", "proc.Result", "time.DateTime", "fs.Info", "net.Datagram", "NativeError", "json.Error", "csv.Error"] or _lookup_data_in_mods(env, t).is_hold
+    if t in ["http.Response", "proc.Result", "time.DateTime", "fs.Info", "fs.Space", "net.Datagram", "NativeError", "json.Error", "csv.Error"] or _lookup_data_in_mods(env, t).is_hold
         return "record"
     end
     if _choice_variants(env, t).len > 0 or _stdlib_variants(t).len > 0
@@ -5913,6 +5914,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else
                         prog.errors.add(f"line {ln}: `fs.Info` has no field `.{fname}`; it has `.size`, `.modified`, `.is_folder` and `.is_link`")
                     end
+                else if bt == "fs.Space"
+                    if fname in ["free", "total"]
+                        ty = "Int"
+                    else
+                        prog.errors.add(f"line {ln}: `fs.Space` has no field `.{fname}`; it has `.free` and `.total`")
+                    end
                 else if ast.is_cell_ty(bt)
                     if fname == "get"
                         ty = ast.cell_inner(bt)
@@ -7082,6 +7089,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bytes!fs.Error"
                     else if mname == "info" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "fs.Info!fs.Error"
+                    else if mname == "space" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
+                        ty = "fs.Space!fs.Error"
                     else if mname == "read_at" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "Bytes!fs.Error"
                     else if mname == "realpath" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
@@ -8943,7 +8952,7 @@ end
 
 // The types of Hooah's own libraries a Cell may hold. A type that is not here, not a record or choice made of these, and not a scalar is
 // refused, so that a new kind of handle is never let in by default.
-CELL_PLAIN = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "NativeError", "json.Value", "hash.State", "fs.Info", "http.Response", "proc.Result", "time.DateTime", "net.Datagram", "ai.Error", "csv.Error", "fs.Error", "gzip.Error", "http.Error", "json.Error", "net.Error", "regex.Error"]
+CELL_PLAIN = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "NativeError", "json.Value", "hash.State", "fs.Info", "fs.Space", "http.Response", "proc.Result", "time.DateTime", "net.Datagram", "ai.Error", "csv.Error", "fs.Error", "gzip.Error", "http.Error", "json.Error", "net.Error", "regex.Error"]
 
 // Why a Cell cannot hold a value of type `t`; "" when it can. It holds plain data only, which is what keeps cells from ever pointing at
 // each other: the runtime frees by counting, and a circle would never be freed. A plugin handle is refused too: it is closed, not replaced.
@@ -12446,6 +12455,7 @@ rule builtin_signatures() [Text]
         "`files.move(src, dst)` -> `Nothing fails fs.Error`",
         "`files.remove(p)` -> `Nothing fails fs.Error`",
         "`files.info(p)` -> `fs.Info fails fs.Error`",
+        "`files.space(p)` -> `fs.Space fails fs.Error`",
         "`files.realpath(p)` -> `Text fails fs.Error`",
         "`files.copy(src, dst)` -> `Nothing fails fs.Error`",
         "`files.sync(p)` -> `Nothing fails fs.Error`",
@@ -12455,6 +12465,7 @@ rule builtin_signatures() [Text]
         "`files.read_only(dir)` -> `fs.Read`",
         "`files.within(dir)` -> `fs.Files`",
         "`fs.fake(routes)` -> `fs.Files`",
+        "`fs.fake(routes, size)` -> `fs.Files`",
         "`fs.fake_read(routes)` -> `fs.Read`",
         "`files.open(p)` -> `Int fails fs.Error`",
         "`files.read_chunk(id, max)` -> `Bytes? fails fs.Error`",

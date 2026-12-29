@@ -54,6 +54,10 @@ ok; mkdir "$T/tl.d"; echo x >"$T/tl.d/real"; ln -s real "$T/tl.d/b.txt"; touch -
 printf 'rule main(sys) fails fs.Error\n    f = sys.files\n    f.set_modified(sys.args[0] + "/b.txt", 1_300_000_000_000)?\n    sys.print(f"{f.info(sys.args[0] + "/real")?.modified}")\n    Pass(Nothing)\nend\n' >"$T/tl.hua"
 sh "$HS" run "$T/tl.hua" "$T/tl.d" >"$T/o" 2>&1; grep -q '^1300000000000$' "$T/o" || bad "set_modified through a link: $(flat "$T/o")"
 [ -n "$(find "$T/tl.d/b.txt" -prune ! -newer "$T/tl.d/real")" ] || bad "set_modified changed the link itself"
+# 1.5: the free space, within 5% of what df says
+ok; sh "$HS" build $D/space.hua -o "$T/sp" >"$T/o" 2>&1 || bad "build space.hua: $(flat "$T/o")"
+"$T/sp" "$T" >"$T/o" 2>&1; set -- $(cat "$T/o"); df=$(df -Pk "$T" | awk 'NR==2 {print $4 * 1024}')
+[ "$3 $4" = "true true" ] && awk -v a="${1:-0}" -v b="$df" 'BEGIN { d = a > b ? a - b : b - a; exit !(d <= b * 0.05) }' || bad "space: $(flat "$T/o"), df says $df free"
 if [ "${HUA_BIG:-0}" = 1 ]; then
   ok; sh "$HS" build $D/big_file.hua -o "$T/big" >"$T/o" 2>&1 || bad "build big_file.hua: $(flat "$T/o")"
   peak "$T/big" "$T/big.bin"

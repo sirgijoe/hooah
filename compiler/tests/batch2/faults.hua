@@ -1,5 +1,6 @@
 // Batch 2: one fault per run, picked by the first argument (run.sh and run.ps1 read faults.expected: case, tab, the text wanted).
 use bits
+use fs
 
 rule go(name Text, files fs.Files, zero Int) Int fails fs.Error
     when name
@@ -9,6 +10,8 @@ rule go(name Text, files fs.Files, zero Int) Int fails fs.Error
         "float_nan" => return Pass(Text(bits.to_float(0x7ff8000000000000 + zero)).len)
         "float_minus_inf" => return Pass(Text(bits.to_float(0xfff0000000000000 + zero)).len)
         "seek" => return _seek(files, zero - 1)
+        "size_below" => return Pass(fs.fake({}, zero - 1).space(".")?.total)
+        "size_small" => return Pass(fs.fake({"a": "12345"}, zero + 4).space(".")?.total)
         "into_at" => return _span(files, true, zero - 1, 1)
         "into_max" => return _span(files, true, 0, zero - 1)
         "into_past" => return _span(files, true, 3, zero + 6)
