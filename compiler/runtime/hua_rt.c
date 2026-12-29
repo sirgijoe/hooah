@@ -11516,7 +11516,7 @@ static int m_kq(void) {
     return kq;
 }
 static void be_wait(struct pollfd* pf, int n, int64_t us) {
-    int kq = n > 0 && g_mapp ? m_kq() : -1;
+    int kq = (n > 0 || us > 0) && g_mapp ? m_kq() : -1;
     if (!g_mapp) { poll(pf, (nfds_t)n, us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000)); return; }
     if (n > 0 && kq < 0 && (us < 0 || us > 20000)) us = 20000;      /* no way to put them into the run loop: look again soon */
     struct kevent k;
@@ -11525,6 +11525,11 @@ static void be_wait(struct pollfd* pf, int n, int64_t us) {
         EV_SET(&k, (uintptr_t)pf[i].fd, (pf[i].events & POLLOUT) ? EVFILT_WRITE : EVFILT_READ, EV_ADD, 0, 0, NULL);
         if (kevent(kq, &k, 1, NULL, 0, &now) < 0 && (us < 0 || us > 20000)) us = 20000;
     }
+    /* the run loop's own timers may be up to 10 ms late, so the end of the wait is a timer of the kqueue that the system may not put off */
+    if (kq >= 0 && us > 0) {
+        EV_SET(&k, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS | NOTE_CRITICAL, us, NULL);
+        kevent(kq, &k, 1, NULL, 0, &now);
+    }
     if (kq >= 0) cf_arm(g_m_cffd, 1);
     id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
     id until = us < 0 ? mo0(mc_cls("NSDate"), "distantFuture") : mo_d(mc_cls("NSDate"), "dateWithTimeIntervalSinceNow:", (double)us / 1000000.0);
@@ -11532,6 +11537,10 @@ static void be_wait(struct pollfd* pf, int n, int64_t us) {
     mv0(pool, "release");
     for (int i = 0; kq >= 0 && i < n; i++) {
         EV_SET(&k, (uintptr_t)pf[i].fd, (pf[i].events & POLLOUT) ? EVFILT_WRITE : EVFILT_READ, EV_DELETE, 0, 0, NULL);
+        kevent(kq, &k, 1, NULL, 0, &now);
+    }
+    if (kq >= 0 && us > 0) {
+        EV_SET(&k, 1, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);   /* gone already when it was what ended the wait */
         kevent(kq, &k, 1, NULL, 0, &now);
     }
 }

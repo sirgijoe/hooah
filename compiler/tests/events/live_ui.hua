@@ -1,5 +1,6 @@
 // The event loop with a real window, driven by run.sh (Xvfb) and run.ps1. Arguments: the part, this program's file name, the key sender (send.c).
 //   mixed   a key, a connection, a child's line and a timer, all from one ev.next(-1) (plan row C01); then the window is closed from outside
+//   wake    a connection, a child's line and end, and a timer with a window open that nobody touches (macOS, where no key can be sent)
 //   idle    a window nobody touches, for as many ms as the last argument says
 //   step    how long u.step(ms) really takes
 //   drag    a 10 ms timer while the window is held in a drag for as many ms as the last argument says (Windows): how late is the worst beat
@@ -74,6 +75,50 @@ rule mixed(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, me Text
         end
     end
     say(out, again == 1, "watching a window that is not open says quit once")
+    Pass(Nothing)
+end
+
+rule wake(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, clock time.Clock, me Text) fails net.Error
+    srv = n.listen("127.0.0.1:0")?
+    defer n.close(srv)
+    ev.watch_net(n, srv)
+    seen = {Text}()
+    each i from 0..10
+        a = n.connect(f"127.0.0.1:{n.local_port(srv)}", 5000)?
+        defer n.close(a)
+        t0 = clock.mono_ms()
+        while ev.next(3000) != event.Net(srv) and clock.mono_ms() - t0 < 3000
+            u.present()
+        end
+        took = clock.mono_ms() - t0
+        if took > 1000
+            seen.add("late net")
+        end
+        n.close(n.accept(srv, 0)?)
+    end
+    say(out, not ("late net" in seen), "10 connections wake the wait")
+    kid = r.start(me, ["child", "x"], "")
+    defer r.close(kid)
+    ev.watch_proc(r, kid)
+    t0 = clock.mono_ms()
+    while r.state(kid) == "running" and clock.mono_ms() - t0 < 5000
+        if ev.next(5000) == event.Proc(kid)
+            if r.poll(kid).contains("up")
+                seen.add("child")
+            end
+        end
+    end
+    say(out, "child" in seen and r.state(kid) == "done:0" and clock.mono_ms() - t0 < 3000, "a child's line and its end do")
+    beat = ev.timer(50)
+    beats = 0
+    t1 = clock.mono_ms()
+    while beats < 20 and clock.mono_ms() - t1 < 5000
+        if ev.next(-1) == event.Timer(beat)
+            beats += 1
+        end
+    end
+    took = clock.mono_ms() - t1
+    say(out, beats == 20 and took >= 950 and took < 1300, f"20 beats of a 50 ms timer ({took} ms)")
     Pass(Nothing)
 end
 
@@ -192,6 +237,9 @@ rule main(sys) fails net.Error
     ev.watch_ui(u)
     if part == "mixed"
         return mixed(sys.out, u, ev, sys.net, sys.proc, path.join(sys.app_dir(), sys.args[1]), path.join(sys.app_dir(), sys.args[2]))
+    end
+    if part == "wake"
+        return wake(sys.out, u, ev, sys.net, sys.proc, sys.clock, path.join(sys.app_dir(), sys.args[1]))
     end
     if part == "drag"
         drag(sys.out, ev, sys.proc, sys.clock, path.join(sys.app_dir(), sys.args[2]), Int(sys.args[3]).or(1000))

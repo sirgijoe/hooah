@@ -37,7 +37,18 @@ if [ "$(uname)" = Linux ] && printf 'int main(void){return 0;}' >"$T/t.c" && cc 
 else echo "SKIP events: ring_race (no thread sanitizer here)"; fi
 
 # with a real window, on a private X server
+macwindow() {   # needs somebody logged in at the screen; no key can be sent, so what is not the window wakes the wait
+  HUA_CC="$T/cc" sh "$HS" build $D/live_ui.hua -o "$T/live_ui" >"$T/o" 2>&1 || { bad "live_ui.hua does not build: $(tail -5 "$T/o")"; return; }
+  sh "$HS" build $D/live_ui.hua -o "$T/live_ui2" >/dev/null 2>&1
+  timeout 60 "$T/live_ui" wake live_ui >"$T/o" 2>&1
+  grep -q 'the window did not open' "$T/o" && { echo "SKIP events: the window part (no screen to open a window on)"; return; }
+  oks "$T/o" 3 "a socket, a child and a timer with a window open"
+  timeout 60 "$T/live_ui2" step x x >"$T/o" 2>&1; oks "$T/o" 5 "u.step"
+  timeout 90 "$T/live_ui" idle x x $((SECS * 1000)) >"$T/o" 2>&1; oks "$T/o" 1 "idle with a window"
+  w=$(sed '1,/^idle from here/d' "$T/o" | grep -c '^ev: wake'); n=$((n+1)); [ "$w" -le 3 ] || bad "idle with a window for $SECS s: the wait came back $w times"   # AppKit may have news of its own
+}
 window() {
+  [ "$(uname)" = Darwin ] && { macwindow; return; }
   [ "$(uname)" = Linux ] || { echo "SKIP events: the window part (Linux only)"; return; }
   command -v Xvfb >/dev/null 2>&1 || { echo "SKIP events: the window part (Xvfb is not installed)"; return; }
   cc -O1 $D/send.c -o "$T/send" -lX11 >"$T/o" 2>&1 || { echo "SKIP events: the window part (no X11 headers)"; return; }
