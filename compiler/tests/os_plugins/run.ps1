@@ -66,6 +66,17 @@ $want = @("os=windows", "sys_os=windows", "cpus=$([Environment]::ProcessorCount)
     "missing=there is no ``no such folder/x``", "inside=read", "outside=no access to ``..``",
     "disk=$((New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Root))).TotalSize)")
 foreach ($l in $want) { if ($o -cnotcontains $l) { Write-Bad "sysinfo_real: expected $l in: $($o -join ' | ')" } }
+$cores = (Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum
+if ($o -cnotcontains "cores=$cores") { Write-Bad "sysinfo_real: expected cores=$cores in: $($o -join ' | ')" }
+# the registry of the display drivers names each real card and, in most drivers, its memory
+$cards = @(Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*" -ErrorAction SilentlyContinue)
+foreach ($g in @($o -match "^gpu=")) {
+    $name = $g.Substring(4, $g.LastIndexOf(": ") - 4); $mem = [int64]$g.Substring($g.LastIndexOf(": ") + 2)
+    $reg = @($cards | Where-Object { $_.DriverDesc -ceq $name })
+    if ($reg.Count -eq 0) { Write-Bad "sysinfo_real: no display driver is named $name" }
+    elseif ($reg[0]."HardwareInformation.qwMemorySize" -and ($mem -le 0 -or $mem -gt $reg[0]."HardwareInformation.qwMemorySize")) { Write-Bad "sysinfo_real: memory of ${g}" }
+}
+if (-not ($o -match "^gpus=[0-9]+$")) { Write-Bad "sysinfo_real: the graphics cards are not known: $($o -join ' | ')" }
 if (-not ($o -match "^version=.*\(build $($cv.CurrentBuildNumber)\)$")) { Write-Bad "sysinfo_real: version in: $($o -join ' | ')" }
 
 # notify: built only; a run would put a message on the screen (notify_real.hua says how to do that by hand)

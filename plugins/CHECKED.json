@@ -119,7 +119,7 @@
     },
     "sysinfo": {
       "version": "0.1.0",
-      "manifest": "sha256:e793555d01c62584dc2b416a3a012477907e52a1be48f2998593a708b4198842"
+      "manifest": "sha256:b567db215ffafae96c5fccd9bd3b70379dd7ba24e3bc37077eb4778feca15e57"
     },
     "tar": {
       "version": "0.1.0",

@@ -1,4 +1,4 @@
-// sysinfo: facts about the computer the program runs on: system, version, processors, memory, disk, host name.
+// sysinfo: facts about the computer the program runs on: system, version, processors, memory, disk, host name, graphics cards.
 // `read` takes the file capability, since it looks at a disk; with fs.fake(..) it gives `fake()`, the same made-up computer on every system.
 use sysinfo_raw
 
@@ -6,6 +6,11 @@ choice Error
     SysNoPath(path Text)
     SysDenied(path Text)
     SysFailed(why Text)
+end
+
+data Gpu
+    name Text
+    memory Int?         // bytes of its own video memory; Absent when the system does not tell
 end
 
 data Info
@@ -18,12 +23,14 @@ data Info
     disk Int            // bytes, of the disk that holds the path
     disk_free Int       // bytes this user can still write there
     host Text
+    cores Int?          // cores behind `cpus` (a core often counts as two processors); Absent when the system does not tell
+    gpus [Gpu]?         // graphics cards; [] when there is none, Absent when the system does not tell
 end
 
 // all facts at once; `path` is a file or folder on the disk that is meant ("." the current folder)
 rule read(files fs.Read, path Text) Info fails Error
     when sysinfo_raw.read(files, path)
-        Pass(t) => Pass(Info(t[0], t[1], t[2], _int(t[3]), _int(t[4]), _int(t[5]), _int(t[6]), _int(t[7]), t[8]))
+        Pass(t) => Pass(Info(t[0], t[1], t[2], _int(t[3]), _int(t[4]), _int(t[5]), _int(t[6]), _int(t[7]), t[8], _known(t[9]), _gpus(t)))
         Fail(e) =>
             when e.code
                 -3 => Pass(fake())
@@ -36,11 +43,32 @@ end
 
 // change a field for a test: i = sysinfo.fake(), i.disk_free = 0
 rule fake() Info
-    Info("linux", "Fake 1.0", "x86_64", 4, 8589934592, 4294967296, 107374182400, 53687091200, "fake-host")
+    Info("linux", "Fake 1.0", "x86_64", 4, 8589934592, 4294967296, 107374182400, 53687091200, "fake-host", Hold(2), Hold([Gpu("Fake GPU", Hold(12884901888))]))
 end
 
 rule _int(t Text) Int
     Int(t).or(0)
+end
+
+rule _known(t Text) Int?
+    if t == "0"
+        return Absent
+    end
+    Int(t)
+end
+
+// after the first eleven texts: name and memory of each card
+rule _gpus(t [Text]) [Gpu]?
+    if t[10] != "1"
+        return Absent
+    end
+    out = [Gpu]()
+    i = 11
+    while i + 1 < t.len
+        out.add(Gpu(t[i], Int(t[i + 1])))
+        i += 2
+    end
+    Hold(out)
 end
 
 // a number of bytes for people: 1024 to a KB, one digit after the point

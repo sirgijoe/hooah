@@ -17,7 +17,7 @@ rule _odd(i sysinfo.Info) Text
     if i.cpus < 1 or i.memory < 100000000 or i.memory_free < 1 or i.memory_free > i.memory
         odd.add("processors or memory")
     end
-    if i.disk < 1000000 or i.disk_free < 0 or i.disk_free > i.disk
+    if i.disk < 1000000 or i.disk_free < 0 or i.disk_free > i.disk or i.cores.or(1) > i.cpus
         odd.add("disk")
     end
     odd.join(", ")
@@ -35,6 +35,21 @@ rule main(sys)
             sys.print(f"disk={i.disk}")
             sys.print(f"disk_free={i.disk_free}")
             sys.print(f"host={i.host}")
+            when i.cores
+                Hold(n) => sys.print(f"cores={n}")
+                Absent => sys.print("cores=unknown")
+            end
+            when i.gpus
+                Hold(cards) =>
+                    sys.print(f"gpus={cards.len}")
+                    each g from cards
+                        when g.memory
+                            Hold(m) => sys.print(f"gpu={g.name}: {m}")
+                            Absent => sys.print(f"gpu={g.name}: unknown")
+                        end
+                    end
+                Absent => sys.print("gpus=unknown")
+            end
             sys.print(f"odd={_odd(i)}")
         Fail(e) => sys.print("failed: " + sysinfo.error_text(e))
     end

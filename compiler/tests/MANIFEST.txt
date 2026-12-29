@@ -1324,7 +1324,7 @@ probe	compiler/tests/os_plugins/watch_real.hua
 probe	compiler/tests/os_plugins/watch_random.hua
 pass	plugins/tar/tests/all.hua	83 examples: 83 passed
 probe	compiler/tests/os_plugins/tar_real.hua
-pass	plugins/sysinfo/tests/all.hua	11 examples: 11 passed
+pass	plugins/sysinfo/tests/all.hua	16 examples: 16 passed
 probe	compiler/tests/os_plugins/sysinfo_real.hua
 pass	plugins/notify/tests/all.hua	16 examples: 16 passed
 probe	compiler/tests/os_plugins/notify_real.hua

@@ -10,6 +10,8 @@ mach_host_self	macOS: the computer, for the next one
 host_statistics64	macOS: memory in use
 mach_task_self_	macOS: this program, to give the host port back
 mach_port_deallocate	the same
+GetLogicalProcessorInformationEx	Windows: the number of cores
+CreateDXGIFactory1	Windows: names and memory of the graphics cards; draws nothing
 getpagesize	macOS: the unit of the memory numbers
 GetVolumePathNameW	Windows: the disk that holds the path the program handed over (fs)
 GetDiskFreeSpaceExW	its size and free room

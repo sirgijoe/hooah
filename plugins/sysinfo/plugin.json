@@ -14,12 +14,12 @@
   ],
   "fm": "FM-sysinfo.md",
   "fake": "sysinfo.fake",
-  "native": {"abi":1,"sources":["native/shim.c"],"include":[],"defines":["_GNU_SOURCE=1"],"system_libs":{"windows":["advapi32"]},"upstream":{},"audit":"native/AUDIT.txt"},
+  "native": {"abi":1,"sources":["native/shim.c"],"include":[],"defines":["_GNU_SOURCE=1"],"system_libs":{"windows":["advapi32","dxgi"]},"upstream":{},"audit":"native/AUDIT.txt"},
   "files": {
-    "sysinfo.hua": "sha256:5d8025e838f63b29d78a2d609e19a92916ec4d3549aba72374891e8ee673216c",
+    "sysinfo.hua": "sha256:e1b921cfa049bda717a3e08cf965c5f4aad2e0d81ea96aa24ff9c25125d8e9c7",
     "sysinfo_raw.hua": "sha256:49ca4879f5594c67debb1a879037d4573d4e65e6cf3f35be847a0c0c79267a05",
-    "FM-sysinfo.md": "sha256:c9fa537cf86245abd6ad6ddbbd44382feb0e82f0c2a46111cb50328057861bd5",
-    "native/shim.c": "sha256:9de4ef37e32cc413bfe93ed7a8eaed776ba1e8d60c870b842f13e7e7d115d87e",
-    "native/AUDIT.txt": "sha256:b01e7a2df65f3e9caae9495be3098e9f2339b3b6895d7bc15df0563345a14d3e"
+    "FM-sysinfo.md": "sha256:2f8074f60b9b5465a5b225a0940db991aff7b87334b43f7b7762eabd5445756a",
+    "native/shim.c": "sha256:63699f17a7a5c88c26c41e605d697f751474b7a2abf1879cb8b9aaa98177df03",
+    "native/AUDIT.txt": "sha256:3e51251dd6f70666d7c07a5f0f67206349366d3548952f9d1db526ea30a46a36"
   }
 }
