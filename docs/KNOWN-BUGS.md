@@ -33,6 +33,25 @@ Speed:
 - A record field read in a hot loop is about 2.7x slower than a local (`record_field_slow`).
 - `pdf.fill_rect` grows faster than linear per page (`pdf_fill_rect_quadratic`).
 
+Also open (from the 2026-12-29 review). Rerun on e21122c:
+- `and` / `or` accept an optional or result value (`and_or_non_bool`).
+- `math.pi` without brackets passes the check and fails in the C compiler (`math_pi_no_brackets`).
+- `each i from 10..0` runs zero times without a warning; nothing counts down (`empty_range_silent`).
+- The `"a" * 3` message says there is no text repetition; `.repeat(n)` exists (`text_times_message`).
+- `let`, `var`, `mut`, `elif`, `match` and `x: Int` get messages that do not say what to write (`msg_*`).
+- Stale manual lines in the `httpd`, `websocket`, `smtp` and `unicode` plugin manuals.
+- The core manual writes `...` inside code forms, and a model copies it into its program.
+
+Recorded earlier, not rerun today:
+- The recursion limit depends on the C compiler and optimisation level, not on Hooah.
+- Evaluation order is partly left to C.
+- A very large written list takes gcc and MSVC minutes to compile.
+- `mqtt` calls fail when a message arrives while they wait; memcached, mysql and postgres read ahead.
+- `textdiff.apply` refuses a valid patch that deletes a line starting `-- `.
+- `files.list` says `NotFound` on access denied; `files.move` copies across drives silently.
+- `hua.exe build -Gui` run directly makes no exe; `hua.cmd` mangles `%` and `^`.
+- `rename` refuses when a local shares the rule's name; on Windows `tr.` and `tr ` write onto `tr`.
+
 ## Limits (by choice or not yet built, not bugs)
 - **Copies:** `r = f(x); x = r.x` no longer copies `x`. It still copies when the call also reads `r` (`r = f(x, r.n)`) or a second name holds the record (`s = f(x); r = s`): about 4 s against 7 ms for 40,000 appends (2026-12-22).
 - **Unknown types skip checks:** a value the checker cannot type (mostly an empty `[]`, `{}` or `Absent`) is not checked. `HUA_UNKNOWN=1 hua check` lists the sites. The cases shown to let wrong code pass (imported constants, imported `when` arms, built-in errors, `x == []`) were closed on 2026-12-23.

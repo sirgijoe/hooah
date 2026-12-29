@@ -1,0 +1,5 @@
+use math
+
+rule main(sys)
+    sys.print(math.pi)
+end

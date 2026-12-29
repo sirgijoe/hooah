@@ -1,0 +1,4 @@
+rule main(sys)
+    mut x = 1
+    sys.print(x)
+end
