@@ -1,0 +1,5 @@
+rule main(sys) fails Text
+    sys.print(regex.replace("(a)(b)", "ab", "$2$1").or_err("e")?)
+    sys.print(regex.replace("(a)(b)", "ab", "\\2\\1").or_err("e")?)
+    Pass(Nothing)
+end

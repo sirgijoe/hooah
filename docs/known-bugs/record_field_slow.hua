@@ -1,0 +1,22 @@
+data R
+    k Int
+end
+rule main(sys)
+    r = R(sys.clock.mono_ms() % 7)
+    each rep from 0..3
+        t = sys.clock.mono_us()
+        a = 0
+        each i from 0..200000000
+            a = (a + r.k + i) % 1000003
+        end
+        e1 = sys.clock.mono_us() - t
+        k = r.k
+        t2 = sys.clock.mono_us()
+        b = 0
+        each i from 0..200000000
+            b = (b + k + i) % 1000003
+        end
+        e2 = sys.clock.mono_us() - t2
+        sys.print(f"field={e1} local={e2} {a == b}")
+    end
+end

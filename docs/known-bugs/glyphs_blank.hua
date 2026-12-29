@@ -1,0 +1,21 @@
+rule ink(t Text) Int
+    u = ui.fake([0, 0, 800, 600])
+    u.clear(16777215)
+    u.draw_text(10, 10, 20, 0, 16777215, false, t)
+    n = 0
+    each x from 0..60
+        each y from 0..50
+            if u.fake_pixel(x, y) != 16777215
+                n += 1
+            end
+        end
+    end
+    n
+end
+rule main(sys)
+    each t from ["a", "?", "✓", "日", "😀", ""]
+        sys.print(f"[{t}] ink={ink(t)}")
+    end
+    u = ui.fake([0, 0, 800, 600])
+    sys.print(u.fake_pixel(900, 700))
+end

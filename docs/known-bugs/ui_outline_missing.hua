@@ -1,0 +1,5 @@
+rule main(sys)
+    u = ui.fake({})
+    u.outline(1, 1, 1, 1, 0)
+    u.min_size(1, 1)
+end

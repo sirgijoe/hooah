@@ -1,0 +1,13 @@
+use pdf
+rule main(sys) fails Text
+    each n from [2000, 4000, 8000]
+        d = pdf.new_doc()
+        d = pdf.add_a4(d)?
+        t = sys.clock.mono_us()
+        each i from 0..n
+            d = pdf.fill_rect(d, 1.0, 1.0, 1.0, 1.0)?
+        end
+        sys.print(f"n={n} us={sys.clock.mono_us() - t}")
+    end
+    Pass(Nothing)
+end

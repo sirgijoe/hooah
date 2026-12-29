@@ -1,0 +1,8 @@
+use path
+rule f(path Text) Text
+    path.name(path)
+end
+>> f("a/b") == "b"
+rule main(sys)
+    sys.print(f("x"))
+end

@@ -1,0 +1,4 @@
+rule main(sys)
+    xs = [(1, "a"), (2, "b")]
+    sys.print(xs.len)
+end

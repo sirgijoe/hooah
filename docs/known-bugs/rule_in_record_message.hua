@@ -1,0 +1,9 @@
+data R
+    v Int
+    rule twice() Int
+        v * 2
+    end
+end
+rule main(sys)
+    sys.print(R(1).v)
+end
