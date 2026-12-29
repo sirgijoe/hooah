@@ -1608,7 +1608,7 @@ end
 >> parse("rule f(n Int) Int\n    if n > 1\n        return 1\n    end\n    end\n    n\nend\n\nrule g() Int\n    2\nend\n").errors == ["line 6: unexpected `n` outside any rule: `rule f` (line 1) was closed by the `end` on line 5; an extra `end` between them closed it early"]
 >> parse("rule f() Int\n    1\nend\nsys.print(1)\n").errors == ["line 4: unexpected top-level `sys`"]
 >> parse("rule f() Int\n    g(1,\nend\n").errors == ["line 2: the value on this line is not finished; close its `(` or `[`, or write the value"]
->> parse("rule main(sys)\n    each i in 0..2\n        sys.print(i)\n    end\nend\n").errors[1] == "line 5: unexpected top-level `end`"
+>> parse("rule main(sys)\n    each i in 0..2\n        sys.print(i)\n    end\nend\n").errors == ["line 2: write `each i from ...`, not `in`"]
 >> parse("rule Int) Int\n    x = 1\n    if x > 0\n        return 1\n    end\n    0\nend\n").errors == ["line 1: expected `(` after `rule Int` (skipped 5 lines of the body, up to the `end` on line 7)"]
 >> parse("rule f() Int\n    1\nend\nfoo bar\nbaz\n\nqux\n").errors == ["line 4: unexpected top-level `foo` (and the next 2 lines, to line 7)"]
 
@@ -1994,8 +1994,12 @@ rule _parse_stmt(p Parser) StmtParse
         end
         p = _bump(p)
         if _tok(p).kind != "KW" or _tok(p).val != "from"
-            p = _err(p, t.line, "expected `from` after `each` variable")
-            return StmtParse(p, -1, false)
+            if _tok(p).val != "in"
+                p = _err(p, t.line, "expected `from` after `each` variable")
+                return StmtParse(p, -1, false)
+            end
+            // `in` is what other languages write: say so once and read the loop as `from`, so the body does not cascade
+            p = _err(p, t.line, "write `each " + vt.val + " from ...`, not `in`")
         end
         p = _bump(p)
         it = _parse_expr(p)

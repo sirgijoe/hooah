@@ -580,7 +580,12 @@ try {
         else { $OutAbs = Join-Path (Get-Location) $OutExe }
         $tmpOut = "$OutAbs.tmp.$PID"
         Copy-Item -LiteralPath $Built -Destination $tmpOut -Force
-        Move-Item -LiteralPath $tmpOut -Destination $OutAbs -Force
+        try { Move-Item -LiteralPath $tmpOut -Destination $OutAbs -Force -ErrorAction Stop }
+        catch {
+            Remove-Item -LiteralPath $tmpOut -Force -ErrorAction SilentlyContinue
+            [Console]::Error.WriteLine("cannot replace $OutAbs; if that program is running, close it and build again ($($_.Exception.Message.Trim()))")
+            $code = 1; break
+        }
         Write-Host "Built: $OutAbs"
         $code = 0; break
     }

@@ -1,0 +1,9 @@
+rule main(sys)
+    each t in [0, 1]
+        if t > 0
+            sys.out.print("a")
+        else
+            sys.out.print("b")
+        end
+    end
+end

@@ -2726,3 +2726,5 @@ pass	compiler/tests/batch2/times.hua	2 examples: 2 passed, 0 failed
 reject	compiler/tests/batch2/times_read_only.hua	`fs.Read` has no method `.set_modified(..)`
 pass	compiler/tests/batch2/space.hua	11 examples: 11 passed, 0 failed
 pass	compiler/tests/batch2/temps.hua	8 examples: 8 passed, 0 failed
+reject	compiler/tests/each_in/bad.hua	write `each t from ...`, not `in`
+reject	compiler/tests/each_in/one_error.hua	1 error(s)
