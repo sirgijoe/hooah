@@ -57,7 +57,7 @@ end
 >> _plugin_root("compiler/tests/plugins/p/shipped/d/d.hua") == "compiler/tests/plugins/p/shipped"
 >> _plugin_root("plugins/tls/tests/all.hua") == "plugins"
 rule _plugin_root(f Text) Text
-    real = f.starts_with("compiler/tests/native_plugin/") or f.starts_with("compiler/tests/sqlite_plugin/") or f.starts_with("compiler/tests/secrets_plugin/") or f.starts_with("compiler/tests/crypto_plugin/") or f.starts_with("compiler/tests/win_names/") or f.starts_with("compiler/tests/rv_faults/native_")
+    real = f.starts_with("compiler/tests/native_plugin/") or f.starts_with("compiler/tests/sqlite_plugin/") or f.starts_with("compiler/tests/secrets_plugin/") or f.starts_with("compiler/tests/crypto_plugin/") or f.starts_with("compiler/tests/os_plugins/") or f.starts_with("compiler/tests/win_names/") or f.starts_with("compiler/tests/rv_faults/native_")
     if real or not f.starts_with("compiler/tests/")
         return "plugins"
     end

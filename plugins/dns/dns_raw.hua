@@ -1,0 +1,2 @@
+// The native half of dns: one signature. The C side is native/shim.c (hp_dns_servers). Use the `dns` module, not this one.
+native rule servers() [Text] fails NativeError

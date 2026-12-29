@@ -1,0 +1,720 @@
+// dns: looks up DNS records (A, AAAA, CNAME, MX, TXT, SRV, NS, PTR, SOA, CAA) at the name servers of this computer or at servers you name.
+// The protocol (RFC 1035) is written here and every packet goes through the caller's net.Net: UDP, then TCP when the answer was cut.
+// The C half only reads which servers the system uses. `dns.fake(..)` answers from a map and has no network.
+use dns_raw
+use ipnet
+use net
+use rand
+
+MAX_CNAMES = 16
+MAX_STRAYS = 16     // datagrams that are not the answer, before a try is given up
+
+choice Error
+    DnsNoName(name Text)
+    DnsBadInput(why Text)
+    DnsNoServers(why Text)
+    DnsFailed(name Text, why Text)
+end
+
+data Record
+    name Text
+    kind Text
+    ttl Int
+    value Text
+end
+
+data Mail
+    priority Int
+    host Text
+end
+
+data Service
+    priority Int
+    weight Int
+    port Int
+    host Text
+end
+
+data Resolver
+    n net.Net
+    rng rand.Source
+    servers [Text]
+    timeout_ms Int
+    tries Int
+    routes {Text: [Text]}
+    fake_why Text?      // Hold: a fake; its text, when not empty, is why every lookup fails
+end
+
+data _Name
+    text Text
+    next Int
+end
+
+data _Reply
+    rcode Int
+    cut Bool
+    records [Record]
+end
+
+// ---- which servers -------------------------------------------------------------------------------------------
+
+// the servers this computer uses, best first
+rule open(n net.Net, rng rand.Source) Resolver fails Error
+    when dns_raw.servers()
+        Pass(found) =>
+            if found.is_empty
+                return Fail(DnsNoServers("this computer names no DNS server"))
+            end
+            with_servers(n, rng, found.unique)
+        Fail(e) => Fail(DnsNoServers(e.msg))
+    end
+end
+
+// `servers`: "1.1.1.1", "1.1.1.1:5353", "2606:4700::1111" or "[2606:4700::1111]:53"
+rule with_servers(n net.Net, rng rand.Source, servers [Text]) Resolver fails Error
+    if servers.is_empty
+        return Fail(DnsNoServers("the list of servers is empty"))
+    end
+    addrs = [Text]()
+    each s from servers
+        addrs.add(_server_addr(s)?)
+    end
+    Pass(Resolver(n, rng, addrs, 2000, 2, {Text: [Text]}(), Absent))
+end
+
+// how long one server gets for one try, and how often the list is gone through
+rule with_limits(r Resolver, timeout_ms Int, tries Int) Resolver
+    Resolver(r.n, r.rng, r.servers, timeout_ms.max(1), tries.max(1), r.routes, r.fake_why)
+end
+
+// a resolver without a network: "<name> <KIND>" -> the values. A name that has no entry of any kind is DnsNoName.
+rule fake(routes {Text: [Text]}) Resolver
+    low = {Text: [Text]}()
+    each k from routes.keys
+        low[k.lower] = routes[k]
+    end
+    Resolver(net.fake(), rand.fake(1), [Text](), 1, 1, low, Hold(""))
+end
+
+// a resolver whose every lookup fails with DnsFailed(name, why)
+rule fake_failing(why Text) Resolver
+    Resolver(net.fake(), rand.fake(1), [Text](), 1, 1, {Text: [Text]}(), Hold(why))
+end
+
+>> _server_addr("1.1.1.1") == Pass("1.1.1.1:53")
+>> _server_addr("127.0.0.1:5353") == Pass("127.0.0.1:5353")
+>> _server_addr("2606:4700:0:0::1111") == Pass("[2606:4700::1111]:53")
+>> _server_addr("[::1]:5353") == Pass("[::1]:5353")
+>> _server_addr("[::1]") == Pass("[::1]:53")
+>> _server_addr("dns.example").is_fail
+>> _server_addr("1.1.1.1:0").is_fail
+>> _server_addr("1.1.1.1:65536").is_fail
+>> _server_addr("[::1]x").is_fail
+>> _server_addr("").is_fail
+rule _server_addr(s Text) Text fails Error
+    bad = DnsBadInput(f"`{s}` is not the address of a DNS server; write 1.1.1.1, 1.1.1.1:53, 2606:4700::1111 or [2606:4700::1111]:53")
+    host = s
+    port = "53"
+    if s.starts_with("[")
+        at = s.index_of("]").ok_or(bad)?
+        host = s[1..at]
+        rest = s[at + 1..]
+        if rest != ""
+            if not rest.starts_with(":")
+                return Fail(bad)
+            end
+            port = rest[1..]
+        end
+    else if s.count(":") == 1
+        halves = s.split(":")
+        host = halves[0]
+        port = halves[1]
+    end
+    a = ipnet.parse_addr(host).or_err(bad)?
+    num = Int(port).ok_or(bad)?
+    if num < 1 or num > 65535 or not port.is_digits
+        return Fail(bad)
+    end
+    if ipnet.is_v6(a)
+        return Pass(f"[{ipnet.format_addr(a)}]:{num}")
+    end
+    Pass(f"{ipnet.format_addr(a)}:{num}")
+end
+
+// ---- the messages (RFC 1035) ---------------------------------------------------------------------------------
+
+rule _kind_code(kind Text) Int
+    when kind
+        "A" => 1
+        "NS" => 2
+        "CNAME" => 5
+        "SOA" => 6
+        "PTR" => 12
+        "MX" => 15
+        "TXT" => 16
+        "AAAA" => 28
+        "SRV" => 33
+        "CAA" => 257
+        _ => 0
+    end
+end
+
+rule _kind_name(code Int) Text
+    when code
+        1 => "A"
+        2 => "NS"
+        5 => "CNAME"
+        6 => "SOA"
+        12 => "PTR"
+        15 => "MX"
+        16 => "TXT"
+        28 => "AAAA"
+        33 => "SRV"
+        257 => "CAA"
+        _ => f"TYPE{code}"
+    end
+end
+
+// the name as it is asked for: no dot at the end, 1 to 253 characters, labels of 1 to 63
+>> _clean("Example.COM.") == Pass("Example.COM")
+>> _clean("_sip._tcp.example.com") == Pass("_sip._tcp.example.com")
+>> _clean("0/25.2.0.192.in-addr.arpa").is_pass
+>> _clean("").is_fail
+>> _clean(".").is_fail
+>> _clean("a..b").is_fail
+>> _clean("a b").is_fail
+>> _clean("b\u{fc}cher.example").is_fail
+>> _clean("a".repeat(63) + ".example").is_pass
+>> _clean("a".repeat(64) + ".example").is_fail
+>> _clean("abc.".repeat(63) + "a").is_pass
+>> _clean("abc.".repeat(63) + "ab").is_fail
+rule _clean(name Text) Text fails Error
+    t = name
+    if t.ends_with(".")
+        t = t[0..t.len - 1]
+    end
+    if t == "" or t.len > 253
+        return Fail(DnsBadInput(f"`{name}` is not a DNS name: it must have 1 to 253 characters"))
+    end
+    each label from t.split(".")
+        if label == "" or label.len > 63
+            return Fail(DnsBadInput(f"`{name}` is not a DNS name: each part between the dots must have 1 to 63 characters"))
+        end
+    end
+    each c from t.codes
+        if c > 126
+            return Fail(DnsBadInput(f"`{name}` is not a DNS name: only ASCII can be asked for; write the xn-- form of an international name"))
+        end
+        letter = (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or (c >= 48 and c <= 57)
+        if not letter and c != 45 and c != 46 and c != 95 and c != 47 and c != 42
+            return Fail(DnsBadInput(f"`{name}` is not a DNS name: it holds a character other than letters, digits, `-`, `_`, `/`, `*` and dots"))
+        end
+    end
+    Pass(t)
+end
+
+// one question, recursion wanted
+>> _question(258, "a.bc", 1).to_list == [1, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 97, 2, 98, 99, 0, 0, 1, 0, 1]
+rule _question(id Int, name Text, code Int) Bytes
+    buf = Buffer(name.len + 18)
+    buf.set_uint16_be(0, id)
+    buf[2] = 1
+    buf[5] = 1
+    at = 12
+    each label from name.split(".")
+        buf[at] = label.len
+        buf.write(at + 1, Bytes(label))
+        at += label.len + 1
+    end
+    buf.set_uint16_be(at + 1, code)
+    buf.set_uint16_be(at + 3, 1)
+    buf.to_bytes
+end
+
+rule _byte(b Bytes, at Int) Int fails Text
+    Pass(b.get(at).ok_or("the answer is cut short")?)
+end
+
+rule _u16(b Bytes, at Int) Int fails Text
+    if at + 2 > b.len
+        return Fail("the answer is cut short")
+    end
+    Pass(b.uint16_be(at))
+end
+
+rule _u32(b Bytes, at Int) Int fails Text
+    if at + 4 > b.len
+        return Fail("the answer is cut short")
+    end
+    Pass(b.uint32_be(at))
+end
+
+rule _part(b Bytes, at Int, count Int) Bytes fails Text
+    if count < 0 or at + count > b.len
+        return Fail("the answer is cut short")
+    end
+    Pass(b[at..at + count])
+end
+
+// bytes as they are written in a zone file: \. and \\ for a dot and a backslash in a label, \DDD for what cannot be printed
+>> _shown(Bytes("a.b\\"), true) == "a\\.b\\\\"
+>> _shown(Bytes([200, 32, 65]).or(Bytes("")), true) == "\\200\\032A"
+rule _shown(b Bytes, label Bool) Text
+    out = [Text]()
+    each i from 0..b.len
+        c = b[i]
+        if c < 32 or c > 126 or (label and c == 32)
+            out.add("\\" + Text(c).pad_start(3, "0"))
+        else if c == 92 or (label and c == 46)
+            out.add("\\" + [c].as_text.or(""))
+        else
+            out.add([c].as_text.or(""))
+        end
+    end
+    out.join("")
+end
+
+// The name at `at`. A pointer must lead backwards each time, so a loop cannot happen.
+rule _read_name(b Bytes, at Int) _Name fails Text
+    labels = [Text]()
+    pos = at
+    next = -1
+    lowest = at
+    size = 0
+    while true
+        n = _byte(b, pos)?
+        if n >= 192
+            low = _byte(b, pos + 1)?
+            if next < 0
+                next = pos + 2
+            end
+            pos = (n - 192) * 256 + low
+            if pos >= lowest
+                return Fail("a name in the answer points forward")
+            end
+            lowest = pos
+        else if n >= 64
+            return Fail("a name in the answer has an unknown form")
+        else if n == 0
+            if next < 0
+                next = pos + 1
+            end
+            break
+        else
+            size += n + 1
+            if size > 254
+                return Fail("a name in the answer is too long")
+            end
+            labels.add(_shown(_part(b, pos + 1, n)?, true))
+            pos += n + 1
+        end
+    end
+    Pass(_Name(labels.join("."), next))
+end
+
+rule _texts(b Bytes, at Int, end_at Int) Text fails Text
+    pieces = [Bytes]()
+    pos = at
+    while pos < end_at
+        n = _byte(b, pos)?
+        if pos + 1 + n > end_at
+            return Fail("a text in the answer runs past its record")
+        end
+        pieces.add(b[pos + 1..pos + 1 + n])
+        pos += n + 1
+    end
+    whole = pieces.join(Bytes(""))
+    Pass(whole.as_text.or(_shown(whole, false)))
+end
+
+rule _value(msg Bytes, code Int, at Int, size Int) Text fails Text
+    raw = _part(msg, at, size)?
+    b = msg[0..at + size]   // so a record cannot read on into the next one
+    if code == 1 or code == 28
+        if (code == 1 and size != 4) or (code == 28 and size != 16)
+            return Fail("an address in the answer has the wrong length")
+        end
+        return Pass(ipnet.format_addr(ipnet.Addr(code == 28, raw.to_list)))
+    end
+    if code == 2 or code == 5 or code == 12
+        return Pass(_read_name(b, at)?.text)
+    end
+    if code == 15
+        host = _read_name(b, at + 2)?
+        return Pass(f"{_u16(b, at)?} {_dot(host.text)}")
+    end
+    if code == 16
+        return _texts(b, at, at + size)
+    end
+    if code == 33
+        host = _read_name(b, at + 6)?
+        return Pass(f"{_u16(b, at)?} {_u16(b, at + 2)?} {_u16(b, at + 4)?} {_dot(host.text)}")
+    end
+    if code == 6
+        first = _read_name(b, at)?
+        who = _read_name(b, first.next)?
+        nums = [Text]()
+        each i from 0..5
+            nums.add(Text(_u32(b, who.next + i * 4)?))
+        end
+        return Pass(f"{_dot(first.text)} {_dot(who.text)} {nums.join(" ")}")
+    end
+    if code == 257
+        tag_len = _byte(b, at + 1)?
+        if tag_len + 2 > size
+            return Fail("a CAA record in the answer is cut short")
+        end
+        tag = _shown(b[at + 2..at + 2 + tag_len], true)
+        return Pass(f"{b[at]} {tag} {_shown(b[at + 2 + tag_len..at + size], false)}")
+    end
+    Pass(hex.encode(raw))
+end
+
+// the root name is written "."
+rule _dot(name Text) Text
+    if name == ""
+        return "."
+    end
+    name
+end
+
+// true when `b` can be the answer to our question: the same id, an answer, the same name and kind
+rule _is_ours(b Bytes, id Int, name Text, code Int) Bool
+    if b.len < 12 or b.uint16_be(0) != id or b[2] < 128 or b.uint16_be(4) != 1
+        return false
+    end
+    when _read_name(b, 12)
+        Pass(q) => q.text.lower == name.lower and q.next + 4 <= b.len and b.uint16_be(q.next) == code and b.uint16_be(q.next + 2) == 1
+        Fail(_) => false
+    end
+end
+
+// the message `tail` after a head and the question `a.bc`: what `_read_reply` makes of it ("a.bc" is at 12, the first answer at 22)
+rule _try(kind Text, count Int, tail Text) Text
+    b = hex.decode("123481800001" + hex.text(count, 4) + "00000000" + "0161026263000001" + "0001" + tail).or(Bytes(""))
+    when _read_reply(b, "A.bc", _kind_code(kind))
+        Pass(got) => got.records.map(rec => f"{rec.name} {rec.kind} {rec.ttl} {rec.value}").join("|")
+        Fail(why) => why
+    end
+end
+
+>> _try("A", 1, "c00c000100010000003c000401020304") == "a.bc A 60 1.2.3.4"
+>> _try("A", 0, "") == ""
+>> _try("AAAA", 1, "c00c001c00010000003c001020010db8000000000000000000000001") == "a.bc AAAA 60 2001:db8::1"
+>> _try("MX", 1, "c00c000f00010000003c00050005016dc00e") == "the answer is cut short"
+>> _try("MX", 1, "c00c000f00010000003c00060005016dc00e") == "a.bc MX 60 5 m.bc"
+>> _try("TXT", 1, "c00c001000010000003c0006026869022121") == "a.bc TXT 60 hi!!"
+>> _try("TXT", 1, "c00c001000010000003c000201ff") == "a.bc TXT 60 \\255"
+>> _try("SRV", 1, "c00c002100010000003c000a0001000201bb0173c00e") == "a.bc SRV 60 1 2 443 s.bc"
+>> _try("CAA", 1, "c00c010100010000003c000a0005697373756578797a") == "a.bc CAA 60 0 issue xyz"
+>> _try("SOA", 1, "c00c000600010000003c001ac00c016dc00e0000000100000002000000030000000400000005") == "a.bc SOA 60 a.bc m.bc 1 2 3 4 5"
+// a CNAME is followed, in any order; a record of another name is left out
+>> _try("A", 2, "c00c000500010000003c0004017ac00e" + "017ac00e000100010000003c000401020304") == "z.bc A 60 1.2.3.4"
+>> _try("A", 2, "017ac00e000100010000003c000401020304" + "c00c000500010000003c0004017ac00e") == "z.bc A 60 1.2.3.4"
+>> _try("A", 1, "017ac00e000100010000003c000401020304") == ""
+>> _try("CNAME", 1, "c00c000500010000003c0004017ac00e") == "a.bc CNAME 60 z.bc"
+// a CNAME that leads to itself ends
+>> _try("A", 1, "c00c000500010000003c0002c00c") == ""
+// hostile: a pointer to itself, forward, past the end; records cut short; a wrong length
+>> _try("A", 1, "c016000100010000003c000401020304") == "a name in the answer points forward"
+>> _try("A", 1, "c0ff000100010000003c000401020304") == "a name in the answer points forward"
+>> _try("A", 1, "c0") == "the answer is cut short"
+>> _try("A", 1, "4161000100010000003c000401020304") == "a name in the answer has an unknown form"
+>> _try("A", 1, "c00c000100010000003c0004010203") == "the answer is cut short"
+>> _try("A", 1, "c00c000100010000003c0003010203") == "an address in the answer has the wrong length"
+>> _try("A", 9, "c00c000100010000003c000401020304") == "the answer is cut short"
+>> _try("TXT", 1, "c00c001000010000003c0003096869") == "a text in the answer runs past its record"
+>> _try("CAA", 1, "c00c010100010000003c0003000978") == "a CAA record in the answer is cut short"
+rule _read_reply(b Bytes, name Text, code Int) _Reply fails Text
+    rcode = b[3] % 16
+    cut = (b[2] div 2) % 2 == 1
+    if cut or rcode != 0
+        return Pass(_Reply(rcode, cut, [Record]()))
+    end
+    at = _read_name(b, 12)?.next + 4
+    found = [Record]()
+    each i from 0..b.uint16_be(6)
+        owner = _read_name(b, at)?
+        rtype = _u16(b, owner.next)?
+        class = _u16(b, owner.next + 2)?
+        ttl = _u32(b, owner.next + 4)?
+        size = _u16(b, owner.next + 8)?
+        start = owner.next + 10
+        _ = _part(b, start, size)?
+        if class == 1 and (rtype == code or rtype == 5)
+            if ttl > 2147483647
+                ttl = 0
+            end
+            found.add(Record(owner.text, _kind_name(rtype), ttl, _value(b, rtype, start, size)?))
+        end
+        at = start + size
+    end
+    Pass(_Reply(0, false, _follow(found, name, _kind_name(code))))
+end
+
+// the records of `kind` that belong to `name`, or to the name its CNAMEs lead to
+rule _follow(found [Record], name Text, kind Text) [Record]
+    at = name.lower
+    if kind != "CNAME"
+        targets = {Text: Text}()
+        each rec from found
+            if rec.kind == "CNAME"
+                targets[rec.name.lower] = rec.value.lower
+            end
+        end
+        each hop from 0..MAX_CNAMES
+            when targets.get(at)
+                Hold(t) => at = t
+                Absent => break
+            end
+        end
+    end
+    out = [Record]()
+    each rec from found
+        if rec.kind == kind and rec.name.lower == at
+            out.add(rec)
+        end
+    end
+    out
+end
+
+// ---- asking --------------------------------------------------------------------------------------------------
+
+rule _net_why(e net.Error) Text
+    when e
+        net.BadAddress(addr) => f"`{addr}` is not an address"
+        net.Unreachable(_, why) => why
+        net.TimedOut(_) => "no answer in time"
+        net.Closed(_) => "the server closed the connection"
+        net.Failed(_, why) => why
+    end
+end
+
+rule _bind_addr(server Text) Text
+    if server.starts_with("[::1]")
+        return "[::1]:0"
+    end
+    if server.starts_with("[")
+        return "[::]:0"
+    end
+    if server.starts_with("127.")
+        return "127.0.0.1:0"
+    end
+    "0.0.0.0:0"
+end
+
+// The answer over UDP. What does not come from the server, or is no answer to this question, is passed over: anyone can send to the port.
+rule _ask_udp(r Resolver, server Text, name Text, code Int) _Reply fails Text
+    id = r.rng.bytes(2).uint16_be(0)
+    sock = 0
+    when r.n.udp_bind(_bind_addr(server))
+        Pass(s) => sock = s
+        Fail(e) => return Fail(_net_why(e))
+    end
+    defer r.n.close(sock)
+    when r.n.udp_send(sock, server, _question(id, name, code))
+        Pass(_) => Nothing
+        Fail(e) => return Fail(_net_why(e))
+    end
+    each i from 0..MAX_STRAYS
+        when r.n.udp_recv(sock, 65507, r.timeout_ms)
+            Pass(d) =>
+                if d.from == server and _is_ours(d.data, id, name, code)
+                    return _read_reply(d.data, name, code)
+                end
+            Fail(e) => return Fail(_net_why(e))
+        end
+    end
+    Fail("only datagrams that are not the answer")
+end
+
+rule _read_all(r Resolver, sock Int, count Int) Bytes fails Text
+    pieces = [Bytes]()
+    got = 0
+    while got < count
+        when r.n.read(sock, count - got, r.timeout_ms)
+            Pass(b) =>
+                if b.is_empty
+                    return Fail("the server closed the connection")
+                end
+                pieces.add(b)
+                got += b.len
+            Fail(e) => return Fail(_net_why(e))
+        end
+    end
+    Pass(pieces.join(Bytes("")))
+end
+
+rule _ask_tcp(r Resolver, server Text, name Text, code Int) _Reply fails Text
+    id = r.rng.bytes(2).uint16_be(0)
+    ask = _question(id, name, code)
+    head = Buffer(2)
+    head.set_uint16_be(0, ask.len)
+    sock = 0
+    when r.n.connect(server, r.timeout_ms)
+        Pass(s) => sock = s
+        Fail(e) => return Fail(_net_why(e))
+    end
+    defer r.n.close(sock)
+    when r.n.write(sock, head.to_bytes.concat(ask))
+        Pass(_) => Nothing
+        Fail(e) => return Fail(_net_why(e))
+    end
+    size = _read_all(r, sock, 2)?.uint16_be(0)
+    b = _read_all(r, sock, size)?
+    if not _is_ours(b, id, name, code)
+        return Fail("the server answered something else")
+    end
+    _read_reply(b, name, code)
+end
+
+rule _ask(r Resolver, server Text, name Text, code Int) _Reply fails Text
+    first = _ask_udp(r, server, name, code)?
+    if not first.cut
+        return Pass(first)
+    end
+    second = _ask_tcp(r, server, name, code)?
+    if second.cut
+        return Fail("the answer is cut short, also over TCP")
+    end
+    Pass(second)
+end
+
+rule _rcode_why(rcode Int) Text
+    when rcode
+        1 => "the server says the question is malformed"
+        2 => "the server failed (SERVFAIL)"
+        4 => "the server does not answer this kind of question"
+        5 => "the server refused"
+        _ => f"the server answered with code {rcode}"
+    end
+end
+
+rule _from_fake(r Resolver, name Text, kind Text) [Record] fails Error
+    why = r.fake_why.or("")
+    if why != ""
+        return Fail(DnsFailed(name, why))
+    end
+    low = name.lower
+    known = false
+    each k from r.routes.keys
+        if k.starts_with(low + " ")
+            known = true
+        end
+    end
+    if not known
+        return Fail(DnsNoName(name))
+    end
+    Pass(r.routes.get(f"{low} {kind.lower}").or([Text]()).map(v => Record(name, kind, 60, v)))
+end
+
+// The records of one kind. Empty: the name exists and has none of that kind. DnsNoName: there is no such name.
+rule lookup(r Resolver, name Text, kind Text) [Record] fails Error
+    code = _kind_code(kind)
+    if code == 0
+        return Fail(DnsBadInput(f"`{kind}` is not a kind of record this plugin asks for; the kinds are A AAAA CNAME MX TXT SRV NS PTR SOA CAA"))
+    end
+    ask = _clean(name)?
+    low = ask.lower
+    if (low == "localhost" or low.ends_with(".localhost")) and r.fake_why.is_absent   // never asked for (RFC 6761)
+        when kind
+            "A" => return Pass([Record(ask, kind, 0, "127.0.0.1")])
+            "AAAA" => return Pass([Record(ask, kind, 0, "::1")])
+            _ => return Pass([Record]())
+        end
+    end
+    if r.fake_why.is_hold
+        return _from_fake(r, ask, kind)
+    end
+    whys = [Text]()
+    each t from 0..r.tries
+        each server from r.servers
+            when _ask(r, server, ask, code)
+                Pass(got) =>
+                    if got.rcode == 0
+                        return Pass(got.records)
+                    end
+                    if got.rcode == 3
+                        return Fail(DnsNoName(ask))
+                    end
+                    whys.add(f"{server}: {_rcode_why(got.rcode)}")
+                Fail(why) => whys.add(f"{server}: {why}")
+            end
+        end
+    end
+    Fail(DnsFailed(ask, whys.unique.join("; ")))
+end
+
+// ---- the usual questions -------------------------------------------------------------------------------------
+
+// every address of a host, IPv4 first; an address given as the name comes back as it is
+rule addresses(r Resolver, host Text) [Text] fails Error
+    when ipnet.parse_addr(host)
+        Pass(a) => return Pass([ipnet.format_addr(a)])
+        Fail(_) => Nothing
+    end
+    out = lookup(r, host, "A")?.map(rec => rec.value)
+    when lookup(r, host, "AAAA")
+        Pass(more) => out = out.concat(more.map(rec => rec.value))
+        Fail(e) =>
+            if out.is_empty
+                return Fail(e)
+            end
+    end
+    Pass(out)
+end
+
+// where mail for a domain goes, the server to try first at the start; a host "." says the domain takes no mail
+rule mail(r Resolver, domain Text) [Mail] fails Error
+    out = [Mail]()
+    each rec from lookup(r, domain, "MX")?
+        w = rec.value.words
+        if w.len == 2
+            out.add(Mail(Int(w[0]).or(0), w[1]))
+        end
+    end
+    Pass(out.sorted(.priority))
+end
+
+rule texts(r Resolver, name Text) [Text] fails Error
+    Pass(lookup(r, name, "TXT")?.map(rec => rec.value))
+end
+
+// `name` is like _imaps._tcp.example.com; lowest priority first, in it the highest weight first
+rule services(r Resolver, name Text) [Service] fails Error
+    out = [Service]()
+    each rec from lookup(r, name, "SRV")?
+        w = rec.value.words
+        if w.len == 4
+            out.add(Service(Int(w[0]).or(0), Int(w[1]).or(0), Int(w[2]).or(0), w[3]))
+        end
+    end
+    Pass(out.sorted(.weight, desc).sorted(.priority))
+end
+
+// the name that is asked for to find the host of an address
+>> reverse_name("192.0.2.5") == Pass("5.2.0.192.in-addr.arpa")
+>> reverse_name("2001:db8::1") == Pass("1." + "0.".repeat(23) + "8.b.d.0.1.0.0.2.ip6.arpa")
+>> reverse_name("example.com").is_fail
+rule reverse_name(ip Text) Text fails Error
+    a = ipnet.parse_addr(ip).or_err(DnsBadInput(f"`{ip}` is not an IP address"))?
+    back = a.bytes.reversed
+    if ipnet.is_v4(a)
+        return Pass(back.map(x => Text(x)).join(".") + ".in-addr.arpa")
+    end
+    Pass(back.map(x => hex.text(x % 16, 1) + "." + hex.text(x div 16, 1)).join(".") + ".ip6.arpa")
+end
+
+// the host names of an address
+rule hosts(r Resolver, ip Text) [Text] fails Error
+    Pass(lookup(r, reverse_name(ip)?, "PTR")?.map(rec => rec.value))
+end
+
+rule error_text(e Error) Text
+    when e
+        DnsNoName(name) => f"there is no name {name}"
+        DnsBadInput(why) => why
+        DnsNoServers(why) => why
+        DnsFailed(name, why) => f"looking up {name} failed: {why}"
+    end
+end

@@ -4,6 +4,8 @@ plugins/audio/audio.hua	native/data plugin source: cannot be checked directly as
 plugins/audio/audio_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/crypto/crypto.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/crypto/crypto_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/dns/dns.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/dns/dns_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/image/image.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/image/image_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/nativedemo/nativedemo.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua

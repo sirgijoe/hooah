@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "name": "dns",
+  "version": "0.1.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "net",
+    "rand"
+  ],
+  "requires": [
+    "ipnet 0.1.0"
+  ],
+  "modules": [
+    "dns",
+    "dns_raw"
+  ],
+  "fm": "FM-dns.md",
+  "fake": "dns.fake",
+  "native": {"abi":1,"sources":["native/shim.c"],"include":[],"defines":[],"system_libs":{"windows":["iphlpapi"]},"upstream":{},"audit":"native/AUDIT.txt"},
+  "files": {
+    "dns.hua": "sha256:2c68365181a5320a1059409e1a10e150c3c0f522d6f3532746c5831d7c904c93",
+    "dns_raw.hua": "sha256:466c60b8b728de384f78cf5c93fbe00c44df4604eff65397d47548b7af116f93",
+    "FM-dns.md": "sha256:8132f5959f2577b5388cf6431479b5475653a47f0fb385000d1c9f455f2fc29a",
+    "native/shim.c": "sha256:f8082b783113d2c3fbf3d0f2dd7a2d83766cada159b16a137aec0ef9eb4e8a45",
+    "native/AUDIT.txt": "sha256:7a0e1aa75ec043f7f6ae1e47ea6821ca95b82585b90bf96275a0673325c307ea"
+  }
+}

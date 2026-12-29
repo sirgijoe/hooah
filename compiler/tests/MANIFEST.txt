@@ -1315,6 +1315,10 @@ support	plugins/crypto/tests/rfc.hua
 pass	compiler/tests/crypto_plugin/both.hua	1 examples: 1 passed
 probe	compiler/tests/crypto_plugin/live.hua
 probe	compiler/tests/crypto_plugin/speed.hua
+# plugins that reach the operating system: dns; the real system is compiler/tests/os_plugins
+pass	plugins/dns/tests/all.hua	78 examples: 78 passed
+probe	compiler/tests/os_plugins/dns_server.hua
+probe	compiler/tests/os_plugins/dns_real.hua
 # http and https without curl (G1 / X15): the core runtime client with the tls plugin engine; every scenario (throwaway CA, chunked, gzip, redirects, 1 MB, proxies, strace) is compiler/tests/http_tls/run.sh
 probe	compiler/tests/http_tls/driver.hua
 # smtp plugin (SMTP client over net and tls: strict replies, AUTH PLAIN/LOGIN, STARTTLS protocol side, message builder with RFC 2047 and MIME; scripted-server transcripts on net.fake, real TLS in memory) and websocket plugin (RFC 6455 client and server over net and tls, frame fuzz, loopback echo, wss in memory)

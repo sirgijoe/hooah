@@ -1,0 +1,16 @@
+dns symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: net rand 
+sources: native/shim.c
+allowed beyond needs (native/AUDIT-EXTRA.txt):
+  fopen: reads /etc/resolv.conf, a fixed path, for the names of the DNS servers (Linux and macOS)
+  fgets: the same
+  __fgets_chk: the same
+  fclose: the same
+  GetAdaptersAddresses: the DNS servers of the network adapters, on Windows; it sends nothing
+undefined symbols, one per line:
+fclose
+fgets
+fopen
+hp_push_text
+strchr
+strncmp

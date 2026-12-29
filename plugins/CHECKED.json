@@ -21,6 +21,10 @@
       "version": "0.1.0",
       "manifest": "sha256:c72f4d3606989c048613f01bbd5f2d8e33eda550d9a31a86bc04240987f7e8dd"
     },
+    "dns": {
+      "version": "0.1.0",
+      "manifest": "sha256:2f0e3142f08940448346d0529bdd0066914d9d097e8481d3d60482485e71e72f"
+    },
     "flags": {
       "version": "0.1.0",
       "manifest": "sha256:044e1cf0b06b31fbfa6ad96245daf8a1bccbc46cc1cb9d4e4a45859255910f44"

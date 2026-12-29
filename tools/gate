@@ -48,6 +48,7 @@ step "compiler selection"      sh compiler/tests/toolchain_select/run.sh
 step "native plugin route"       sh compiler/tests/native_plugin/run.sh
 step "sqlite plugin"             sh compiler/tests/sqlite_plugin/run.sh
 step "secrets plugin"            sh compiler/tests/secrets_plugin/run.sh
+step "OS plugins"                sh compiler/tests/os_plugins/run.sh
 step "image plugin"              sh compiler/tests/image_plugin/run.sh
 step "audio plugin"              sh compiler/tests/audio_plugin/run.sh
 step "tls plugin"                sh compiler/tests/tls_plugin/run.sh
