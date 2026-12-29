@@ -1,4 +1,4 @@
-/* hua_plugin.h: the whole C interface of a native Hooah plugin (ABI version 1). A plugin's shim includes only this file
+/* hua_plugin.h: the whole C interface of a native Hooah plugin (ABI version 1; version 2 adds the last part). A plugin's shim includes only this file
    and its library's own headers; it never includes hua_rt.h.
 
    For each `native rule name(params) Result fails NativeError` in the plugin, the shim defines
@@ -71,6 +71,33 @@ int64_t hp_list_int(const HpList* l, int64_t i);
 double hp_list_float(const HpList* l, int64_t i);
 const char* hp_list_text(const HpList* l, int64_t i, int64_t* n);
 
+#ifdef __cplusplus
+}
+#endif
+#endif
+
+/* ABI version 2 (`"abi": 2` in plugin.json): events from C, and threads. All of version 1 stays as it is, with one rule changed: with
+   `"threads": true` a thread may live between calls, but only as long as the handle that owns it. So:
+   - a rule that gives a handle may make sources and queues and start threads. They belong to that handle: hp_<plugin>_<H>_close(h)
+     must stop and join every thread of h (and end every system callback) before it returns; then the runtime frees the sources and queues.
+     When the rule fails it has stopped its threads itself. A rule that gives no handle must not make a source or a queue (fault R821).
+   - a plugin's thread, and a callback on a system thread, may call only hp_queue_read, hp_queue_write and hp_source_post. These never
+     wait, allocate or touch a Hooah value. Nothing else of the runtime may be called there.
+   - at the program's end (also sys.exit, a fault, and the first stop signal) the runtime closes every open handle, newest first. A close
+     that takes over 2 seconds ends the program with one line on stderr. */
+#if defined(HP_ABI) && HP_ABI >= 2 && !defined(HUA_PLUGIN_H_2)
+#define HUA_PLUGIN_H_2
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct HpSource HpSource;   /* something the program can wait for: `ev.watch(id)`, then `event.Plugin(id, count)` */
+typedef struct HpQueue HpQueue;     /* a ring of bytes between two threads: one only writes, one only reads */
+HpSource* hp_source_new(HpCall* c);                                  /* NULL: out of memory */
+int64_t hp_source_id(const HpSource* s);                             /* the id to give the program (a rule with the result Int) */
+void hp_source_post(HpSource* s, int64_t n);                         /* n more things have happened; the program gets the sum since its last event */
+HpQueue* hp_queue_new(HpCall* c, int64_t bytes);                     /* 1 byte to 1 GB; NULL: out of memory or a size outside that */
+int64_t hp_queue_write(HpQueue* q, const void* p, int64_t n);        /* how many bytes went in: fewer than n when it is full. When the size and */
+int64_t hp_queue_read(HpQueue* q, void* p, int64_t n);               /* every n are multiples of k (a frame), so is every answer. Same for read. */
 #ifdef __cplusplus
 }
 #endif

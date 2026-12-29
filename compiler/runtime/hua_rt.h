@@ -269,6 +269,7 @@ struct HuaCap {
     void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer; CAP_EVENTS: a fake's EvLoop */
     void (*close_fn)(void*);   /* CAP_PLUGIN: hp_<plugin>_<Handle>_close */
     const char* type_name;     /* CAP_PLUGIN: "<plugin>.<Handle>" (a string literal of the generated code) */
+    struct HpOwn* own;         /* CAP_PLUGIN of ABI version 2: its sources and queues, and its place in the list of open handles */
     void* pins;                /* CAP_PLUGIN: folders held for a handle whose plugin did not take them (HpPin list, Windows) */
 };
 
@@ -954,6 +955,7 @@ HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id);
 HuaVal hua_event_watch_proc(HuaVal cap, HuaVal runner, HuaVal id);
 HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch);
 HuaVal hua_event_watch_ui(HuaVal cap, HuaVal ui);
+HuaVal hua_event_watch(HuaVal cap, HuaVal id);
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id);
 HuaVal hua_proc_read_line(HuaVal cap, HuaVal id);
 HuaVal hua_proc_wait(HuaVal cap, HuaVal id);
@@ -1090,6 +1092,9 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt);
 
 
 /* Native plugin glue (finish plan D1): the generated wrapper of each `native rule` calls these. See hua_plugin.h. */
+#ifndef HP_ABI
+#define HP_ABI 2
+#endif
 #include "hua_plugin.h"
 struct HpList { HuaVal v; };
 struct HpCall {
@@ -1100,6 +1105,8 @@ struct HpCall {
     HuaVal list;                /* a list result being built (tag HUA_LIST once started) */
     HpPin* pins;                /* the folders held for this call's limited paths */
     int refused;                /* a limited path was given and the plugin never asked for its folder */
+    int abi;                    /* 2: set by the generated code of a plugin of ABI version 2 */
+    struct HpOwn* own;          /* the sources and queues made in this call */
 };
 enum { HP_R_NOTHING = 0, HP_R_INT, HP_R_FLOAT, HP_R_BOOL, HP_R_TEXT, HP_R_BYTES, HP_R_LIST_INT, HP_R_LIST_FLOAT, HP_R_LIST_TEXT, HP_R_HANDLE };
 void hua_hp_begin(HpCall* c, const char* where);

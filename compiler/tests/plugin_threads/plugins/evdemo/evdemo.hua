@@ -1,0 +1,53 @@
+// evdemo: a plugin whose handles own a thread (ABI 2), for compiler/tests/plugin_threads. Not for real use.
+use evdemo_raw
+
+data Worker
+    h evdemo_raw.Worker
+end
+
+// kind 0 posts n times, 1 sends back what it is given, 2 posts once after n ms, 3 never stops
+>> open(0, 5, 0).is_fail
+>> open(2, 0, 16).is_pass
+rule open(kind Int, n Int, ring Int) Worker fails Text
+    when evdemo_raw.worker(kind, n, ring)
+        Pass(h) => Pass(Worker(h))
+        Fail(e) => Fail(e.msg)
+    end
+end
+
+// the id for ev.watch
+rule source(w Worker) Int
+    evdemo_raw.source(w.h)
+end
+
+rule push(w Worker, b Bytes) Int
+    evdemo_raw.push(w.h, b)
+end
+
+rule take(w Worker, max Int) Bytes
+    evdemo_raw.take(w.h, max)
+end
+
+// a handle is closed after its last use: `defer evdemo.hold(w)` makes that the end of the rule
+rule hold(w Worker)
+    evdemo_raw.hold(w.h)
+end
+
+rule no_owner()
+    evdemo_raw.no_owner()
+end
+
+// what one push into a new queue of `ring` bytes takes, and that nothing comes back from a worker that only posts
+>> pushed(4, Bytes("abcdef")) == 4
+>> pushed(9, Bytes("abcdef")) == 6
+>> pushed(0, Bytes("abcdef")) == -1
+rule pushed(ring Int, b Bytes) Int
+    when open(2, 0, ring)
+        Pass(w) =>
+            if source(w) < 1 or take(w, 9).len != 0
+                return -2
+            end
+            push(w, b)
+        Fail(_) => -1
+    end
+end

@@ -1217,7 +1217,7 @@ reject	compiler/tests/plugins/native_bad_define/entry.hua	native define `bad-def
 reject	compiler/tests/plugins/native_bad_lib/entry.hua	system library `foo` is not on Hooah's list for linux
 reject	compiler/tests/plugins/native_source_escapes/entry.hua	native source `../cdemo.c` must be a relative path
 reject	compiler/tests/plugins/native_unknown_field/entry.hua	native block has an unknown field `flags`
-reject	compiler/tests/plugins/native_bad_abi/entry.hua	native.abi is 2
+reject	compiler/tests/plugins/native_bad_abi/entry.hua	native.abi is 3
 reject	compiler/tests/plugins/native_no_block/entry.hua	needs a `native` block
 reject	compiler/tests/plugins/native_unpinned_header/entry.hua	native/extra.h is in a native include folder but not listed in files
 reject	compiler/tests/plugins/native_shipped_tampered/entry.hua	native/cdemo.c does not match its recorded hash
@@ -2688,6 +2688,13 @@ pass	compiler/tests/events/loop_fake.hua	15 examples: 15 passed
 probe	compiler/tests/events/live.hua
 probe	compiler/tests/events/faults.hua
 probe	compiler/tests/events/live_ui.hua
+pass	compiler/tests/plugin_threads/entry.hua	2 examples: 2 passed
+probe	compiler/tests/plugin_threads/live.hua
+support	compiler/tests/plugin_threads/plugins/evdemo/evdemo.hua
+support	compiler/tests/plugin_threads/plugins/evdemo/evdemo_raw.hua
+reject	compiler/tests/plugins/native_threads_abi1/entry.hua	native.threads is true, but only a plugin of ABI 2 may keep a thread
+support	compiler/tests/plugins/native_threads_abi1/plugins/cdemo/cdemo.hua
+support	compiler/tests/plugins/native_threads_abi1/plugins/cdemo/cdemo_raw.hua
 probe	compiler/tests/ui_real/pixels.hua
 reject	compiler/tests/events/bad_arg.hua	argument 1 of `event.Loop.watch_net` must be net.Net, found proc.Runner
 reject	compiler/tests/events/bad_case.hua	`Click` is not a case of event.Event (its cases: Ui, Net, Proc, Timer, Plugin, Stop, Idle)

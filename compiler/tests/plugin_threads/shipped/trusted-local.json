@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "plugins": {
+    "../plugins/evdemo": {
+      "version": "1.0.0",
+      "manifest": "sha256:d8e450ce16120043cb405c7d5bf69988e32aabcc8aebb2961388e330d7df5546"
+    }
+  }
+}

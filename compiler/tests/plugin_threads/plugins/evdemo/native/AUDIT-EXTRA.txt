@@ -1,0 +1,6 @@
+# <symbol><TAB><why>
+fputs	the close of a handle says so on stderr, for the test
+stderr	the close of a handle says so on stderr, for the test
+__acrt_iob_func	stderr on Windows
+usleep	the test thread waits
+Sleep	the test thread waits

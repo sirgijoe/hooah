@@ -1,0 +1,26 @@
+evdemo symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: 
+sources: native/evdemo.c
+allowed beyond needs (native/AUDIT-EXTRA.txt):
+  fputs: the close of a handle says so on stderr, for the test
+  stderr: the close of a handle says so on stderr, for the test
+  __acrt_iob_func: stderr on Windows
+  usleep: the test thread waits
+  Sleep: the test thread waits
+undefined symbols, one per line:
+calloc
+fputs
+free
+hp_bytes
+hp_fail
+hp_queue_new
+hp_queue_read
+hp_queue_write
+hp_source_id
+hp_source_new
+hp_source_post
+pthread_create
+pthread_join
+snprintf
+stderr
+usleep

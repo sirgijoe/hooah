@@ -22,6 +22,9 @@ defs=$(sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "$P/plugin.json" | tr -d '"' 
 LISTS="$ROOT/tools/plugin_audit.lists"
 list_of() { awk -F'\t' -v n="$1" '$1==n {print $2}' "$LISTS"; }
 allow=$(list_of base)
+# ABI 2: the event and queue calls of hua_plugin.h, and with `"threads":true` the thread calls of the row `threads`
+ABI=$(sed -n 's/.*"abi"[[:space:]]*:[[:space:]]*\([0-9]*\).*/\1/p' "$P/plugin.json" | head -1)
+grep -q '"threads"[[:space:]]*:[[:space:]]*true' "$P/plugin.json" && allow="$allow $(list_of threads)"
 for n in $needs; do allow="$allow $(list_of "$n")"; done
 # native/AUDIT-EXTRA.txt (optional, pinned in files): <symbol><TAB><why>, one per line, for a symbol the plugin's needs do not cover but its library
 # needs anyway (sqlite's file system layer asks the time and the environment). Each one is written into the audit file, so a reviewer reads the reason.
@@ -37,6 +40,7 @@ if [ "$host" = Darwin ]; then strip='s/^_//'; else strip='s/^_\([^_]\)/\1/'; fi
 for s in $srcs; do
   i=$((i+1))
   set -- -std=gnu11 -O1 -fno-stack-protector -D_FORTIFY_SOURCE=0 -w -c -I"$ROOT/compiler/runtime" -include "$ROOT/compiler/runtime/hua_plugin.h"
+  [ "${ABI:-1}" = 2 ] && set -- "$@" -DHP_ABI=2
   for d in $inc; do set -- "$@" "-I$P/$d"; done
   for d in $defs; do set -- "$@" "-D$d"; done
   "$CC" "$@" "$P/$s" -o "$T/o$i.o" 2>"$T/err" || { echo "plugin_audit: $s does not compile:"; head -5 "$T/err"; exit 1; }

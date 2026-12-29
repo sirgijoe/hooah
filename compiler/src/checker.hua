@@ -2634,6 +2634,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "signal.trigger" => return "T"
         "event.next" => return "I"
         "event.timer" => return "I"
+        "event.watch" => return "I"
         "event.watch_net" => return "NN,I"
         "event.watch_proc" => return "PR,I"
         "event.watch_signal" => return "SW"
@@ -6756,7 +6757,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "event.Event"
                     else if bt == "event.Loop" and mname == "timer"
                         ty = "Int"
-                    else if bt == "event.Loop" and mname in ["watch_net", "watch_proc", "watch_signal", "watch_ui"]
+                    else if bt == "event.Loop" and mname in ["watch", "watch_net", "watch_proc", "watch_signal", "watch_ui"]
                         ty = "Nothing"
                     else if bt == "StdMod:env" and mname == "fake"
                         ty = "env.Env"
@@ -12566,6 +12567,7 @@ rule builtin_signatures() [Text]
         "`ev.watch_proc(runner, id)` -> `Nothing`",
         "`ev.watch_signal(w)` -> `Nothing`",
         "`ev.watch_ui(u)` -> `Nothing`",
+        "`ev.watch(id)` -> `Nothing`",
         "`w.requested()` -> `Bool`",
         "`w.wait(ms)` -> `Bool`",
         "`w.reason()` -> `Text`",

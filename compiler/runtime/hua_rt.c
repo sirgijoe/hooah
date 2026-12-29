@@ -282,12 +282,13 @@ void hua_temp_sweep(size_t mark) {
 }
 
 /* The case that began at case_begin faulted: drop its temporaries, then free what the rules it left still held. */
+static void hp_handle_close(HuaCap* c);
 static void case_free(size_t mark) {
     hua_temp_sweep(mark);
     g_case_on = false;
     for (size_t k = 0; k < g_case_caps_n; k++) {
         HuaCap* c = g_case_caps[k];
-        if (c->close_fn && c->ptr) c->close_fn(c->ptr);
+        if (c->close_fn && c->ptr) hp_handle_close(c);
     }
     g_case_caps_n = 0;
     for (size_t i = 0; i < g_case_cap; i++) {
@@ -1529,6 +1530,9 @@ HuaVal hua_own(HuaVal v) {
 
 static void rt_hp_pins_drop(void* p);
 static void ev_loop_gone(HuaCap* c);
+static int g_end_code = 1;   /* the exit code when a plugin's thread does not stop and the program is ended by force */
+static void rt_stop_point(void);
+static bool rt_nap(int64_t ms);
 static void drop_cap_box(HuaVal* p) {
     if (!p) return;
     HuaBox* bx = (HuaBox*)p;
@@ -1660,7 +1664,7 @@ static void drop_one(HuaVal v) {
                 if (c->kind == CAP_UI && c->is_fake) px_fake_gone(c);
                 if (c->kind == CAP_EVENTS) ev_loop_gone(c);
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
-                if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) c->close_fn(c->ptr);   /* a native handle: its plugin frees it, once */
+                if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) hp_handle_close(c);   /* a native handle: its plugin frees it, once */
                 if (c->pins) rt_hp_pins_drop(c->pins);
                 xfree(c->root_dir);
                 xfree(c->sub_dir);
@@ -3532,6 +3536,7 @@ void hua_sys_exit(HuaVal code) {
     if (n < 0 || n > 255) hua_fault("R814", "exit code outside 0..255");
     fflush(stdout);
     fflush(stderr);
+    if (n) g_end_code = (int)n;
     exit((int)n);
 }
 
@@ -5603,7 +5608,7 @@ int64_t hua_clock_mono_us(HuaVal cap) {
 void hua_clock_sleep(HuaVal cap, int64_t ms) {
     if (ms < 0) ms = 0;
     if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms = hua_iadd(cap.as.cap->fake_ms, ms); cap.as.cap->fake_mono = hua_iadd(cap.as.cap->fake_mono, ms); return; }
-    if (ms == 0) return;
+    if (ms == 0 || rt_nap(ms)) return;
 #ifdef _WIN32
     Sleep((DWORD)(ms > 0x7fffffffLL ? 0x7fffffffLL : ms));
 #else
@@ -9716,6 +9721,7 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
     int64_t end = timeout_ms > 0 ? rt_mono_us() + (timeout_ms > 1000000000LL ? 1000000000LL : timeout_ms) * 1000 : 0;
     for (;;) {
         char ev[PX_EV_LEN];
+        rt_stop_point();
         ui_pump();
         if (!ui_is_open() && hua_px_event_count() == 0) return hua_text("quit");
         if (ui_take(ev)) return hua_text(ev);
@@ -10102,6 +10108,7 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
     int64_t end = timeout_ms > 0 ? rt_mono_us() + (timeout_ms > 1000000000LL ? 1000000000LL : timeout_ms) * 1000 : 0;
     for (;;) {
         char ev[PX_EV_LEN];
+        rt_stop_point();
         ui_pump();
         if (!ui_is_open() && hua_px_event_count() == 0) return hua_text("quit");
         if (ui_take(ev)) return hua_text(ev);
@@ -13726,6 +13733,19 @@ static void sig_handler(int sig) {
 }
 #endif
 
+static void ev_wake_make(void) {   /* before the first thread or signal that may use it */
+#ifdef _WIN32
+    if (!g_ev_wake) g_ev_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+#else
+    int fd[2];
+    if (g_ev_wake[0] < 0 && pipe(fd) == 0) {
+        for (int i = 0; i < 2; i++) { fcntl(fd[i], F_SETFD, FD_CLOEXEC); fcntl(fd[i], F_SETFL, fcntl(fd[i], F_GETFL) | O_NONBLOCK); }
+        g_ev_wake[0] = fd[0];
+        g_ev_wake[1] = fd[1];
+    }
+#endif
+}
+
 static void sig_install(void) {
     if (g_sig_installed) return;
     g_sig_installed = true;
@@ -15008,7 +15028,9 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
    it waits: Linux and macOS in poll, Windows in WaitForMultipleObjects. Readiness is always looked at again after a wait, so what woke it
    never matters and a wake that finds nothing goes back to sleep. sys.events is one loop for the whole program; each fake has its own, moves its
    clock instead of waiting, and may only watch fakes (as a real one only real things). */
-enum { EV_NET = 1, EV_PROC, EV_TIMER, EV_SIGNAL, EV_UI };
+enum { EV_NET = 1, EV_PROC, EV_TIMER, EV_SIGNAL, EV_UI, EV_PLUGIN };
+static HpSource* hp_source_of(int64_t id);
+static int64_t hp_source_count(HpSource* s, bool take);
 typedef struct {
     int kind;
     int64_t id;
@@ -15114,19 +15136,20 @@ HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch) {
     ev_same_kind(lp, watch.tag == HUA_CAP && watch.as.cap->is_fake, "stop signal");
     if (!lp->clock) {
         if (ev_find(lp, EV_SIGNAL, 0)) return hua_nothing();
-#ifdef _WIN32
-        if (!g_ev_wake) g_ev_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-#else
-        int fd[2];
-        if (g_ev_wake[0] < 0 && pipe(fd) == 0) {
-            for (int i = 0; i < 2; i++) { fcntl(fd[i], F_SETFD, FD_CLOEXEC); fcntl(fd[i], F_SETFL, fcntl(fd[i], F_GETFL) | O_NONBLOCK); }
-            g_ev_wake[0] = fd[0];
-            g_ev_wake[1] = fd[1];
-        }
-#endif
+        ev_wake_make();
     }
     EvSrc* s = ev_add(lp, EV_SIGNAL, 0);
     if (lp->clock) s->from = make_cap_box(watch);
+    return hua_nothing();
+}
+
+/* A plugin's source (hp_source_new), by the id its plugin gives. It leaves the loop when the handle that owns it is closed. */
+HuaVal hua_event_watch(HuaVal cap, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, false, "plugin source");
+    if (ev_find(lp, EV_PLUGIN, id.as.i)) return hua_nothing();
+    if (!hp_source_of(id.as.i)) hua_fault("R814", "ev.watch: no open plugin handle has an event source with this id");
+    ev_add(lp, EV_PLUGIN, id.as.i);
     return hua_nothing();
 }
 
@@ -15163,7 +15186,8 @@ static void ev_look(EvLoop* lp) {
         else if (s->kind == EV_PROC && !s->unknown) {
             PsSlot* p = ps_get(hua_int(s->id));
             if (p) ps_pump(p); else gone = true;
-        } else if (s->kind == EV_UI && !s->unknown && !lp->clock) {
+        } else if (s->kind == EV_PLUGIN) gone = !hp_source_of(s->id);
+        else if (s->kind == EV_UI && !s->unknown && !lp->clock) {
             ui_pump();
             gone = !ui_is_open() && hua_px_event_count() == 0;
         }
@@ -15196,6 +15220,7 @@ static bool ev_ready(EvLoop* lp, EvSrc* s, int64_t now) {
     if (s->unknown) return true;
     if (s->kind == EV_NET) return lp->clock ? ns_fake_ready(ns_get_raw(s->id, NULL)) : s->ready;
     if (s->kind == EV_TIMER) return now >= s->due;
+    if (s->kind == EV_PLUGIN) return hp_source_count(hp_source_of(s->id), false) > 0;
     if (s->kind == EV_SIGNAL) return !s->told && (s->from ? sig_get(*s->from) : (int)g_sig_which) != 0;
     if (s->kind == EV_UI) return hua_px_event_count() > 0 || (!lp->clock && ui_due_us() == 0);
     PsSlot* p = ps_get(hua_int(s->id));
@@ -15211,6 +15236,7 @@ static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
         s->due += ((now - s->due) / s->every + 1) * s->every;
         return hua_choice_named("event.Timer", 3, "id", 1, id);
     }
+    if (s->kind == EV_PLUGIN) return hua_choice_named("event.Plugin", 4, "id|count", 2, id, hua_int(hp_source_count(hp_source_of(s->id), true)));
     if (s->kind == EV_SIGNAL) { s->told = true; return hua_choice_of("event.Stop", 5, 0); }
     int kind = s->kind;
     char text[PX_EV_LEN] = "quit";      /* what u.step says of a window that is not open */
@@ -15338,6 +15364,7 @@ HuaVal hua_event_next(HuaVal cap, HuaVal ms) {
     int64_t now = ev_now(lp);
     int64_t until = ms.as.i < 0 ? -1 : now + (ms.as.i > 1000000000000LL ? 1000000000000LL : ms.as.i) * 1000;
     for (;;) {
+        rt_stop_point();
         ev_look(lp);
         now = ev_now(lp);
         if (lp->at >= lp->n) lp->at = 0;
@@ -22591,6 +22618,7 @@ static __thread HpCall* g_hp_call;
 #endif
 
 void hua_hp_begin(HpCall* c, const char* where) {
+    rt_stop_point();
     memset(c, 0, sizeof *c);
     c->where = where;
     g_hp_call = c;
@@ -23006,6 +23034,290 @@ const char* hp_list_text(const HpList* l, int64_t i, int64_t* n) {
 /* ---- the result ---- */
 static void hp_call_free(HpCall* c) { free(c->data); free(c->msg); c->data = NULL; c->msg = NULL; }
 
+/* ---- C interface 2: event sources, queues and threads that belong to a handle (see hua_plugin.h)
+   What a plugin's thread shares with the program is the count of a source, the two counters of a queue and the wake of the event loop,
+   nothing else: no value, no reference count and no allocation is ever touched there. Every open handle of such a plugin is in a list,
+   newest first; it leaves it when its last reference goes, and what is left is closed when the program ends. */
+#if defined(_MSC_VER) && !defined(__clang__)
+static int64_t hp_get(const volatile int64_t* p) { return ReadAcquire64((const volatile LONG64*)p); }
+static void hp_set(volatile int64_t* p, int64_t v) { WriteRelease64((volatile LONG64*)p, v); }
+static int64_t hp_add(volatile int64_t* p, int64_t v) { return InterlockedExchangeAdd64((volatile LONG64*)p, v); }
+static int64_t hp_swap(volatile int64_t* p, int64_t v) { return InterlockedExchange64((volatile LONG64*)p, v); }
+#else
+static int64_t hp_get(const volatile int64_t* p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }
+static void hp_set(volatile int64_t* p, int64_t v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
+static int64_t hp_add(volatile int64_t* p, int64_t v) { return __atomic_fetch_add(p, v, __ATOMIC_ACQ_REL); }
+static int64_t hp_swap(volatile int64_t* p, int64_t v) { return __atomic_exchange_n(p, v, __ATOMIC_ACQ_REL); }
+#endif
+
+struct HpSource { volatile int64_t count; int64_t id; HpSource* next; };
+struct HpQueue {
+    HpQueue* next; int64_t size;
+    char apart1[64]; volatile int64_t wrote;   /* bytes ever written: only the writer changes it */
+    char apart2[64]; volatile int64_t took;    /* bytes ever read: only the reader changes it */
+    char apart3[64]; uint8_t data[1];
+};
+typedef struct HpOwn { HpSource* src; HpQueue* q; HuaCap* cap; const char* where; struct HpOwn* newer; struct HpOwn* older; } HpOwn;
+static HpOwn* g_hp_newest = NULL;
+static volatile int64_t g_hp_open = 0;     /* how many are in the list */
+static volatile int64_t g_hp_stop = 0;     /* a stop signal the program did not ask to handle itself */
+static volatile int64_t g_hp_busy = 0;     /* the name (a string literal) of the handle being closed, for the message */
+
+static HpOwn* hp_own(HpCall* c) {
+    if (!c->own) c->own = (HpOwn*)calloc(1, sizeof(HpOwn));
+    return c->own;
+}
+
+static void hp_own_free(HpOwn* o) {
+    if (!o) return;
+    while (o->src) { HpSource* n = o->src->next; free(o->src); o->src = n; }
+    while (o->q) { HpQueue* n = o->q->next; free(o->q); o->q = n; }
+    free(o);
+}
+
+HpSource* hp_source_new(HpCall* c) {
+    static int64_t ids = 0;
+    HpOwn* o = c ? hp_own(c) : NULL;
+    HpSource* s = o ? (HpSource*)calloc(1, sizeof *s) : NULL;
+    if (!s) return NULL;
+    ev_wake_make();
+    s->id = ++ids;
+    s->next = o->src;
+    o->src = s;
+    return s;
+}
+int64_t hp_source_id(const HpSource* s) { return s ? s->id : 0; }
+void hp_source_post(HpSource* s, int64_t n) {
+    if (s && n > 0 && hp_add(&s->count, n) == 0) ev_wake();   /* the first since the program looked: a count that waits already has woken it */
+}
+
+static HpSource* hp_source_of(int64_t id) {
+    for (HpOwn* o = g_hp_newest; o; o = o->older)
+        for (HpSource* s = o->src; s; s = s->next) if (s->id == id) return s;
+    return NULL;
+}
+static int64_t hp_source_count(HpSource* s, bool take) { return !s ? 0 : take ? hp_swap(&s->count, 0) : hp_get(&s->count); }
+
+HpQueue* hp_queue_new(HpCall* c, int64_t bytes) {
+    if (!c || bytes < 1 || bytes > 1073741824) return NULL;
+    HpOwn* o = hp_own(c);
+    HpQueue* q = o ? (HpQueue*)calloc(1, sizeof *q + (size_t)bytes) : NULL;
+    if (!q) return NULL;
+    q->size = bytes;
+    q->next = o->q;
+    o->q = q;
+    return q;
+}
+
+int64_t hp_queue_write(HpQueue* q, const void* p, int64_t n) {
+    if (!q || !p) return 0;
+    int64_t w = q->wrote, room = q->size - (w - hp_get(&q->took));
+    if (n > room) n = room;
+    if (n <= 0) return 0;
+    int64_t at = w % q->size, one = n < q->size - at ? n : q->size - at;
+    memcpy(q->data + at, p, (size_t)one);
+    if (n > one) memcpy(q->data, (const uint8_t*)p + one, (size_t)(n - one));
+    hp_set(&q->wrote, w + n);
+    return n;
+}
+
+int64_t hp_queue_read(HpQueue* q, void* p, int64_t n) {
+    if (!q || !p) return 0;
+    int64_t r = q->took, have = hp_get(&q->wrote) - r;
+    if (n > have) n = have;
+    if (n <= 0) return 0;
+    int64_t at = r % q->size, one = n < q->size - at ? n : q->size - at;
+    memcpy(p, q->data + at, (size_t)one);
+    if (n > one) memcpy((uint8_t*)p + one, q->data, (size_t)(n - one));
+    hp_set(&q->took, r + n);
+    return n;
+}
+
+/* ---- closing. A guard thread ends the program when closing takes over 2 seconds; one guard covers all the handles closed at the end. */
+#define HP_CLOSE_MS 2000
+static size_t hp_late_line(char* buf, size_t room) {   /* no stdio: it also runs in a signal handler */
+    const char* part[3] = { "hua: a thread of the native plugin did not stop within 2 seconds (the handle of ", (const char*)(intptr_t)hp_get(&g_hp_busy), "); the program ends without it\n" };
+    size_t n = 0;
+    if (!part[1]) part[1] = "a native rule";
+    for (int i = 0; i < 3; i++) for (const char* s = part[i]; *s && n < room; s++) buf[n++] = *s;
+    return n;
+}
+#ifdef _WIN32
+static HANDLE g_hp_closed = NULL, g_hp_guard = NULL;
+static void hp_say_late(void) {
+    char line[300];
+    DWORD put;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), line, (DWORD)hp_late_line(line, sizeof line), &put, NULL);
+}
+static DWORD WINAPI hp_guard(LPVOID arg) {
+    (void)arg;
+    if (WaitForSingleObject(g_hp_closed, HP_CLOSE_MS) == WAIT_TIMEOUT) { hp_say_late(); TerminateProcess(GetCurrentProcess(), (UINT)g_end_code); }
+    return 0;
+}
+static bool hp_guard_on(void) {
+    if (g_hp_guard) return false;
+    if (!g_hp_closed) g_hp_closed = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (g_hp_closed) g_hp_guard = CreateThread(NULL, 0, hp_guard, NULL, 0, NULL);
+    return g_hp_guard != NULL;
+}
+static void hp_guard_off(void) {
+    SetEvent(g_hp_closed);
+    WaitForSingleObject(g_hp_guard, INFINITE);
+    CloseHandle(g_hp_guard);
+    g_hp_guard = NULL;
+}
+#else
+static int g_hp_closed[2];
+static pthread_t g_hp_guard;
+static bool g_hp_guarded = false;
+static void hp_say_late(void) {
+    char line[300];
+    if (write(2, line, hp_late_line(line, sizeof line)) < 0) {}
+}
+static void* hp_guard(void* arg) {
+    (void)arg;
+    struct pollfd p = { g_hp_closed[0], POLLIN, 0 };
+    if (poll(&p, 1, HP_CLOSE_MS) == 0) { hp_say_late(); _exit(g_end_code); }
+    return NULL;
+}
+static bool hp_guard_on(void) {
+    sigset_t all, was;
+    if (g_hp_guarded || pipe(g_hp_closed) != 0) return false;
+    fcntl(g_hp_closed[0], F_SETFD, FD_CLOEXEC);
+    fcntl(g_hp_closed[1], F_SETFD, FD_CLOEXEC);
+    sigfillset(&all);   /* signals stay with the program's own thread */
+    pthread_sigmask(SIG_SETMASK, &all, &was);
+    g_hp_guarded = pthread_create(&g_hp_guard, NULL, hp_guard, NULL) == 0;
+    pthread_sigmask(SIG_SETMASK, &was, NULL);
+    if (!g_hp_guarded) { close(g_hp_closed[0]); close(g_hp_closed[1]); }
+    return g_hp_guarded;
+}
+static void hp_guard_off(void) {
+    close(g_hp_closed[1]);   /* the guard sees the end of the pipe */
+    pthread_join(g_hp_guard, NULL);
+    close(g_hp_closed[0]);
+    g_hp_guarded = false;
+}
+#endif
+
+static void hp_handle_close(HuaCap* c) {
+    void* p = c->ptr;
+    HpOwn* o = c->own;
+    c->ptr = NULL;
+    c->own = NULL;
+    if (!o) { c->close_fn(p); return; }
+    if (o->newer) o->newer->older = o->older; else g_hp_newest = o->older;
+    if (o->older) o->older->newer = o->newer;
+    hp_set(&g_hp_busy, (int64_t)(intptr_t)o->where);
+    bool mine = hp_guard_on();
+    c->close_fn(p);
+    if (mine) hp_guard_off();
+    hp_add(&g_hp_open, -1);
+    hp_own_free(o);
+}
+
+static void hp_close_all(void) {
+    if (!g_hp_newest) return;
+    fflush(stdout);   /* the guard may end the program without the usual flush */
+    hp_set(&g_hp_busy, (int64_t)(intptr_t)g_hp_newest->where);
+    bool mine = hp_guard_on();
+    while (g_hp_newest) hp_handle_close(g_hp_newest->cap);
+    if (mine) hp_guard_off();
+}
+
+/* ---- the first stop signal of a program that does not use sys.signals: it only sets a flag, the program closes its handles at its next
+   call that may wait or that goes to a plugin (rt_stop_point), and then it ends by the signal as it always did. 2 seconds in all. */
+#ifdef _WIN32
+static HANDLE g_hp_stopped = NULL;
+static BOOL WINAPI hp_on_stop(DWORD t) {
+    (void)t;
+    if (hp_get(&g_hp_open) == 0 || hp_swap(&g_hp_stop, 1)) return FALSE;
+    ev_wake();
+    if (WaitForSingleObject(g_hp_stopped, HP_CLOSE_MS) == WAIT_TIMEOUT) hp_say_late();
+    return FALSE;   /* the default action ends the program */
+}
+static void hp_stop_install(void) {
+    if (g_sig_installed) return;
+    g_hp_stopped = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (g_hp_stopped) SetConsoleCtrlHandler(hp_on_stop, TRUE);
+}
+static void rt_stop_point(void) {
+    if (!hp_get(&g_hp_stop)) return;
+    hp_close_all();
+    fflush(stdout);
+    SetEvent(g_hp_stopped);
+    Sleep(INFINITE);
+}
+#else
+static void hp_die(int sig) {
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+static void hp_on_alarm(int sig) { (void)sig; hp_say_late(); hp_die((int)hp_get(&g_hp_stop)); _exit(1); }
+static void hp_on_stop(int sig) {
+    if (hp_get(&g_hp_open) == 0 || hp_swap(&g_hp_stop, sig)) { hp_die(sig); return; }
+    ev_wake();
+    signal(SIGALRM, hp_on_alarm);
+    alarm(HP_CLOSE_MS / 1000);
+}
+static void hp_stop_install(void) {
+    if (g_sig_installed) return;
+    for (int i = 0; i < 2; i++) {
+        struct sigaction sa;
+        int sig = i ? SIGTERM : SIGINT;
+        if (sigaction(sig, NULL, &sa) != 0 || sa.sa_handler != SIG_DFL) continue;   /* ignored (nohup) stays ignored */
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = hp_on_stop;
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        sigaction(sig, &sa, NULL);
+    }
+}
+static void rt_stop_point(void) {
+    int sig = (int)hp_get(&g_hp_stop);
+    if (!sig) return;
+    hp_close_all();
+    fflush(stdout);
+    hp_die(sig);
+}
+#endif
+
+/* clock.sleep while a plugin's handle is open: a stop signal, which may come to another thread, must end it. False: sleep as usual. */
+static bool rt_nap(int64_t ms) {
+    if (hp_get(&g_hp_open) == 0) return false;
+    int64_t end = rt_mono_ms() + ms;
+    if (end < ms) end = INT64_MAX;
+    for (;;) {
+        rt_stop_point();
+        int64_t left = end - rt_mono_ms();
+        if (left <= 0) return true;
+        if (left > 1000000000) left = 1000000000;
+#ifdef _WIN32
+        WaitForSingleObject(g_ev_wake, (DWORD)left);
+#else
+        struct pollfd p = { g_ev_wake[0], POLLIN, 0 };
+        char junk[64];
+        poll(&p, 1, (int)left);
+        while (read(g_ev_wake[0], junk, sizeof junk) > 0) {}
+#endif
+    }
+}
+
+static void hp_handle_open(HuaCap* cap, HpCall* c) {
+    static bool first = true;
+    HpOwn* o = hp_own(c);
+    if (!o) hua_fault("R809", "out of memory");
+    c->own = NULL;
+    if (first) { first = false; ev_wake_make(); atexit(hp_close_all); hp_stop_install(); }
+    o->cap = cap;
+    o->where = c->where;
+    o->older = g_hp_newest;
+    if (g_hp_newest) g_hp_newest->newer = o;
+    g_hp_newest = o;
+    cap->own = o;
+    hp_add(&g_hp_open, 1);
+}
+
 HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVal scalar, const char* type_name, void (*close_fn)(void*), void* hptr) {
     HuaVal out;
     const char* why = NULL;
@@ -23014,6 +23326,15 @@ HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVa
     int made = rc == 0 && !c->failed;
     HpPin* kept = NULL;
     hp_pins_settle(c, made && rkind == HP_R_HANDLE && hptr ? &kept : NULL);
+    if (c->abi >= 2) {
+        if (rkind != HP_R_HANDLE && c->own) { hp_own_free(c->own); hp_unfailable(c->where, "made an event source or a queue, but gives no handle that could own it"); }
+        if (!made || !hptr) {
+            if (hptr && close_fn) close_fn(hptr);
+            hptr = NULL;
+            hp_own_free(c->own);
+            c->own = NULL;
+        }
+    }
     if (c->refused && !made) {
         static const char no[] = "access denied: this native plugin cannot open files in a folder limited by within() or read_only()";
         const char* wh = c->where;
@@ -23071,6 +23392,7 @@ HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVa
             case_cap(val.as.cap);
             val.as.cap->type_name = type_name;
             val.as.cap->pins = kept;
+            if (c->abi >= 2) hp_handle_open(val.as.cap, c);
             break;
     }
     if (why) {

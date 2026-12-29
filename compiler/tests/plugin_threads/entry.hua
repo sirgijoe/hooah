@@ -1,0 +1,9 @@
+// The parts of a threaded native plugin that an example can show; live.hua is the rest.
+use evdemo
+
+>> evdemo.pushed(3, Bytes("abcdef")) == 3
+>> evdemo.open(0, 5, 0).is_fail
+
+rule main(sys)
+    sys.print("ok")
+end

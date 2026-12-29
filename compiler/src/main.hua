@@ -30,6 +30,7 @@ end
 // The `native` block of a native plugin (kind "native"): the C files and how they are built. Every field is required.
 data NativeBlock
     abi Int
+    threads Bool?
     sources [Text]
     include [Text]
     defines [Text]
@@ -198,14 +199,16 @@ rule _native_errors(m Manifest, nkeys [Text], errs [Text]) [Text]
                 errs.add("a `native` block is only for a plugin of kind `native`")
                 return errs
             end
-            nknown = ["abi", "sources", "include", "defines", "system_libs", "upstream", "audit"]
+            nknown = ["abi", "threads", "sources", "include", "defines", "system_libs", "upstream", "audit"]
             each nk from nkeys
                 if not (nk in nknown)
                     errs.add(f"plugin.json native block has an unknown field `{nk}`; the fields are {nknown.join(", ")}")
                 end
             end
-            if nb.abi != 1
-                errs.add(f"native.abi is {nb.abi}; this compiler's C interface (hua_plugin.h) is ABI 1")
+            if nb.abi != 1 and nb.abi != 2
+                errs.add(f"native.abi is {nb.abi}; this compiler's C interface (hua_plugin.h) is ABI 1 or 2")
+            else if nb.abi == 1 and nb.threads.or(false)
+                errs.add("native.threads is true, but only a plugin of ABI 2 may keep a thread; set `abi` to 2")
             end
             if nb.sources.len == 0
                 errs.add("native.sources is empty; list the C files (C only, no C++)")
@@ -1003,6 +1006,18 @@ rule _resolve_uses(files fs.Read, shipped fs.Read, prog ast.ProgramAst, origin T
     st
 end
 
+// The version of the C interface that the plugin `name` asks for; 1 for one that has none.
+rule _native_abi(st LoadState, name Text) Int
+    when _manifest_of(st, name)
+        Absent => 1
+        Hold(m) =>
+            when m.native
+                Absent => 1
+                Hold(nb) => nb.abi
+            end
+    end
+end
+
 rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text, origin Text, st LoadState) LoadState
     if origin == "" and mod_name != "entry"
         when st.name_file.get(mod_name)
@@ -1058,6 +1073,10 @@ rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text,
             end
             st = _resolve_uses(files, shipped, prog, origin, mod_name, file_path, st)
             st.visited.add(mod_name)
+            // the generated code of a native rule asks for its plugin's ABI by this mark
+            if origin != "" and prog.natives.len > 0 and not ("abi 2" in prog.natives) and _native_abi(st, origin) == 2
+                prog.natives.add("abi 2")
+            end
             mfile = ""
             if origin == ""
                 mfile = file_path
@@ -1311,8 +1330,8 @@ rule _pin(folder Text, files fs.Files, out io.Out) fails Text
     end
     pinned = Manifest(m.format, m.name, m.version, m.kind, m.hua, m.needs, m.requires, m.modules, m.fm, m.fake, m.data, m.native, fresh)
     body_out = json.emit_pretty(pinned) + "\n"
-    // an absent `data` or `native` is not written at all
-    body_out = body_out.replace("  \"data\": null,\n", "").replace("  \"native\": null,\n", "")
+    // an absent `data`, `native` or `native.threads` is not written at all
+    body_out = body_out.replace("  \"data\": null,\n", "").replace("  \"native\": null,\n", "").replace("\"threads\":null,", "")
     files.write(path.join(folder, "plugin.json"), body_out).or_err("cannot write plugin.json")?
     out.print(f"pinned {m.name} {m.version}: {fresh.len} file(s)")
 end
@@ -1324,6 +1343,16 @@ rule _trust(folder Text, files fs.Files, app_dir Text, env_root Text?, out io.Ou
     m = json.parse<Manifest>(txt).or_err("plugin.json: cannot read it as a plugin manifest")?
     if m.kind != "native"
         return Fail(f"plugin `{m.name}` is not a native plugin (it has no C code), so it needs no trust")
+    end
+    threads = false
+    libs = [Text]()
+    when m.native
+        Hold(nb) =>
+            threads = nb.threads.or(false)
+            each os from nb.system_libs.keys.sorted
+                libs.add(f"{nb.system_libs[os].join(", ")} on {os}")
+            end
+        Absent => _ = 0
     end
     tpath = path.join(plugin_root(env_root, app_dir), "trusted-local.json")
     where = files.realpath(folder).or_err(f"cannot find the folder {folder}")?
@@ -1337,6 +1366,12 @@ rule _trust(folder Text, files fs.Files, app_dir Text, env_root Text?, out io.Ou
     files.write(tpath, json.emit_pretty(TrustedList(1, plugins)) + "\n").or_err(f"cannot write {tpath}")?
     out.print(f"trusted {m.name} {m.version} in {tpath}")
     out.print(f"note: `{m.name}` is native code. It runs with full access to this machine and your account; its `needs` list does not limit it. Keep this trust only if you trust whoever wrote it.")
+    each lib from libs
+        out.print(f"note: `{m.name}` is linked with {lib}")
+    end
+    if threads
+        out.print(f"note: `{m.name}` keeps threads of its own running while a program holds one of its handles.")
+    end
 end
 
 // `hua fmt <file> [--check|--stdout]`: rewrite the whitespace of a source file (see devtools.hua); --check only reports, --stdout prints.
