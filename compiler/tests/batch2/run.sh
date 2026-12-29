@@ -2,7 +2,8 @@
 # Batch 2, "files and numbers" (Dec 2026): what the fixtures here cannot check on their own (they also run from compiler/tests/MANIFEST.txt).
 # Run alone: sh compiler/tests/batch2/run.sh. Prints FAIL lines and a summary. Windows twin: run.ps1.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
-HS="$ROOT/hua.sh"; D=compiler/tests/batch2; T=$(mktemp -d "${TMPDIR:-/tmp}/batch2.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0; n=0
+# T without links in it (on macOS /var is one): the names of `within(d).temp_file(..)` come with the links resolved, on every system
+HS="$ROOT/hua.sh"; D=compiler/tests/batch2; T=$(mktemp -d "${TMPDIR:-/tmp}/batch2.XXXXXX"); T=$(cd "$T" && pwd -P); trap 'rm -rf "$T"' EXIT; fail=0; n=0
 bad() { echo "FAIL batch2: $1"; fail=1; }
 ok() { n=$((n+1)); }
 flat() { tr '\n' '|' <"$1" | head -c 500; }
