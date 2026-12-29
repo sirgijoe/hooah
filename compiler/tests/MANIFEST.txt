@@ -963,7 +963,7 @@ reject	compiler/tests/miscompile-tests/or_default/or_default_json_parse.hua	must
 pass	compiler/tests/record_fields_modules/values_field_across_modules.hua	0 failed
 pass	compiler/tests/record_fields_modules/keys_field_across_modules.hua	0 failed
 support	compiler/tests/record_fields_modules/rec_values.hua
-reject	compiler/tests/miscompile-tests/when_and_variants/clash/main.hua	declared in both
+pass	compiler/tests/miscompile-tests/when_and_variants/clash/main.hua	3 examples: 3 passed
 support	compiler/tests/miscompile-tests/when_and_variants/clash/colors.hua
 support	compiler/tests/miscompile-tests/when_and_variants/clash/shade.hua
 reject	compiler/tests/miscompile-tests/when_and_variants/arm_after_wildcard.hua	after `_`
@@ -2681,3 +2681,12 @@ reject	compiler/tests/reject_review_second.hua	use one key followed by desc in .
 reject	compiler/tests/reject_review_selector.hua	.amount is only a selector inside .sorte
 reject	compiler/tests/reject_review_direction.hua	desc is only a direction inside .sorted
 reject	compiler/tests/reject_review_absent.hua	expected a field, a key rule or desc in
+# Batch 2 (Dec 2026), files and numbers. Also run by batch2/run.sh and run.ps1.
+pass	compiler/tests/batch2/same_name.hua	18 examples: 18 passed, 0 failed
+reject	compiler/tests/batch2/bare_arm.hua	line 6: the cases of toml.Error are written with their module: `toml.OutOfRange`, not `OutOfRange`
+reject	compiler/tests/batch2/cross_arm.hua	line 6: the cases of toml.Error are written with their module: `toml.OutOfRange`, not `yaml.OutOfRange`
+reject	compiler/tests/batch2/cross_eq.hua	`==` compares toml.Error with yaml.Error, which are never equal
+reject	compiler/tests/batch2/cross_pass.hua	argument `e` of `f` expects toml.Error, found yaml.Error
+pass	compiler/tests/batch2/rename/main.hua	5 examples: 5 passed, 0 failed
+pass	compiler/tests/batch2/rename/a_mod.hua
+pass	compiler/tests/batch2/rename/b_mod.hua

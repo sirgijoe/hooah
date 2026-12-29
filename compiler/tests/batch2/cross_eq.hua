@@ -1,0 +1,6 @@
+use toml
+use yaml
+
+rule f(a toml.Error, b yaml.Error) Bool
+    a == b
+end

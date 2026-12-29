@@ -1,0 +1,10 @@
+use toml
+use yaml
+
+rule f(e toml.Error) Text
+    toml.message(e)
+end
+
+rule g() Text
+    f(yaml.OutOfRange(1, 2, "w"))
+end

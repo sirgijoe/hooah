@@ -7704,6 +7704,38 @@ rule _own_module(env Env, ty Text) Text
     ty[0..dot]
 end
 
+// The module that `ty` comes from when it is a choice of a Hooah module this file uses, else "".
+rule _used_module(env Env, ty Text) Text
+    dot = ty.index_of(".").or(0)
+    if dot > 0 and ty[0..dot] in env.uses and _choice_variants(env, ty).len > 0
+        return ty[0..dot]
+    end
+    ""
+end
+
+// How many of this file and the modules it uses declare a variant `name`.
+rule _variant_owners(env Env, name Text) Int
+    n = 0
+    if env.variant_to_choice.contains(name)
+        n = 1
+    end
+    each u from env.uses
+        if env.mods.contains(u)
+            if env.mods[u].choices.any(c => c.variants.any(v => v.name == name))
+                n += 1
+            end
+        end
+    end
+    n
+end
+
+rule _pat_shown(arm ast.ArmNode) Text
+    if arm.pat_mod == ""
+        return arm.pat_name
+    end
+    f"{arm.pat_mod}.{arm.pat_name}"
+end
+
 rule _stdlib_variants(ty Text) [Text]
     if ty == "fs.Error"
         return ["NotFound", "Denied", "BadPath", "Failed"]
@@ -7965,6 +7997,9 @@ rule _check_when_arms(prog ast.ProgramAst, env Env, head_ty Text, arms [ast.ArmN
             else if _own_module(env, ht) != "" and arm2.pat_mod != _own_module(env, ht) and arm2.pat_name in allowed
                 // without its module the arm never matches at run time, and the rule would give Nothing
                 prog.errors.add(f"line {arm2.line}: the cases of {ht} are written with their module: `{_own_module(env, ht)}.{arm2.pat_name}`, not `{arm2.pat_name}`")
+            else if _used_module(env, ht) != "" and arm2.pat_name in allowed and arm2.pat_mod != _used_module(env, ht) and (arm2.pat_mod != "" or _variant_owners(env, arm2.pat_name) > 1)
+                // the match at run time is by the case's name alone, so another module's case, or a bare name that several choices have, is refused
+                prog.errors.add(f"line {arm2.line}: the cases of {ht} are written with their module: `{_used_module(env, ht)}.{arm2.pat_name}`, not `{_pat_shown(arm2)}`")
             else if arm2.pat_mod == "json" and _top_bang(ht) > 0 and _res_side(ht, "Pass") == "json.Value"
                 prog.errors.add(f"line {arm2.line}: `json.parse` can fail, so this `when` is over a Result: match `Pass(v)` and `Fail(e)` (then `when v` for its cases), or unwrap it first with `?` or `.or(json.Null)`")
                 break
@@ -9833,22 +9868,6 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
                 end
             else
                 seen_v[v4.name] = c4.name
-            end
-        end
-    end
-
-    // two used modules may not declare the same variant name: a bare `Red` in a `when` arm would not say which one
-    seen_uv = {Text: Text}()
-    each um from env.uses
-        if env.mods.contains(um)
-            each uc2 from env.mods[um].choices
-                each uv2 from uc2.variants
-                    if seen_uv.contains(uv2.name) and seen_uv[uv2.name] != um
-                        prog.errors.add(f"the variant `{uv2.name}` is declared in both `{seen_uv[uv2.name]}` and `{um}`, which this file uses; a variant name can belong to one module only, so rename one of them")
-                    else
-                        seen_uv[uv2.name] = um
-                    end
-                end
             end
         end
     end

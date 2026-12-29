@@ -19,6 +19,7 @@ step "inline rules"            sh compiler/tests/inline/run.sh
 step "each over a rule value"     sh compiler/tests/eachrule/run.sh
 step "cells"                      sh compiler/tests/cell/run.sh
 step "buffers"                    sh compiler/tests/buffer/run.sh
+step "batch 2, files and numbers" sh compiler/tests/batch2/run.sh
 step "known-bug fixes"         sh compiler/tests/l4/run.sh
 step "app builders' bugs"     sh compiler/tests/apps_bugs1/run.sh
 step "files inside one folder" sh compiler/tests/fs_confined/run.sh

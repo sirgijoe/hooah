@@ -1,7 +1,21 @@
-// A10 reject: `Red` is a variant of two choices, one in each used module.
+// A10: `Red` is a variant of two choices, one in each used module; each is written with its module, so both fit in one file (batch 2, 1.7).
 use colors
 use shade
 
-rule main(sys)
-    sys.print("x")
+rule paint(c colors.Color) Text
+    when c
+        colors.Red => "red color"
+        colors.Green => "green color"
+    end
 end
+
+rule dim(s shade.Shade) Text
+    when s
+        shade.Red => "red shade"
+        shade.Dark => "dark shade"
+    end
+end
+
+>> paint(colors.Red) == "red color"
+>> dim(shade.Red) == "red shade"
+>> dim(shade.Dark) == "dark shade"

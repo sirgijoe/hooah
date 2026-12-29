@@ -1,0 +1,17 @@
+choice Error
+    OutOfRange(n Int)
+    Other
+end
+
+rule make(n Int) Error
+    OutOfRange(n)
+end
+
+rule text(e Error) Text
+    when e
+        OutOfRange(n) => f"r{n}"
+        Other => "o"
+    end
+end
+
+>> text(make(4)) == "r4"

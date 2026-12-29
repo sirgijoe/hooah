@@ -1,0 +1,24 @@
+use a_mod
+use b_mod
+
+rule fa(e a_mod.Error) Text
+    when e
+        a_mod.OutOfRange(n) => f"a {n}"
+        a_mod.Other => "o"
+    end
+end
+
+rule fb(e b_mod.Error) Text
+    when e
+        b_mod.OutOfRange(n) => f"b {n}"
+        b_mod.Other => "o"
+    end
+end
+
+rule mk() a_mod.Error
+    a_mod.OutOfRange(1)
+end
+
+>> fa(a_mod.OutOfRange(3)) == "a 3"
+>> fb(b_mod.OutOfRange(3)) == "b 3"
+>> fa(mk()) == "a 1"

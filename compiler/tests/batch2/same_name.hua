@@ -1,0 +1,80 @@
+// Batch 2, item 1.7: toml, yaml and dates each declare `OutOfRange` (toml and yaml also `Syntax`), and this file has its own.
+use toml
+use yaml
+use dates
+
+choice Reading
+    OutOfRange(limit Int)
+    Fine
+end
+
+rule from_toml(txt Text) Text
+    when toml.parse(txt)
+        Pass(_) => "ok"
+        Fail(e) => toml_case(e)
+    end
+end
+
+rule toml_case(e toml.Error) Text
+    when e
+        toml.OutOfRange(l, c, _) => f"toml {l}:{c}"
+        toml.Syntax(_, _, _) => "toml syntax"
+        _ => "toml other"
+    end
+end
+
+rule from_yaml(txt Text) Text
+    when yaml.parse(txt)
+        Pass(_) => "ok"
+        Fail(e) => yaml_case(e)
+    end
+end
+
+rule yaml_case(e yaml.Error) Text
+    when e
+        yaml.OutOfRange(l, c, _) => f"yaml {l}:{c}"
+        yaml.Syntax(_, _, _) => "yaml syntax"
+        _ => "yaml other"
+    end
+end
+
+rule from_dates(txt Text) Text
+    when dates.parse_date(txt)
+        Pass(_) => "ok"
+        Fail(e) => dates_case(e)
+    end
+end
+
+rule dates_case(e dates.Error) Text
+    when e
+        dates.OutOfRange(w) => f"dates {w}"
+        dates.BadFormat(_) => "dates format"
+    end
+end
+
+// a bare name is this file's own variant
+rule own(r Reading) Text
+    when r
+        OutOfRange(n) => f"own {n}"
+        Fine => "own fine"
+    end
+end
+
+>> from_toml("a = 9223372036854775808") == "toml 1:5"
+>> from_toml("a = ") == "toml syntax"
+>> from_yaml("a: 99999999999999999999") == "yaml 1:4"
+>> from_dates("2026-13-01") == "dates month"
+>> from_dates("x") == "dates format"
+>> own(OutOfRange(4)) == "own 4"
+>> own(Fine) == "own fine"
+>> toml_case(toml.OutOfRange(1, 2, "w")) == "toml 1:2"
+>> yaml_case(yaml.OutOfRange(3, 4, "w")) == "yaml 3:4"
+>> Text(toml.OutOfRange(1, 2, "w")) == Text(yaml.OutOfRange(1, 2, "w"))
+>> Text(dates.OutOfRange("day")) == "OutOfRange(\"day\")"
+>> Text(OutOfRange(7)) == "OutOfRange(7)"
+>> json.emit(OutOfRange(7)) == "{\"OutOfRange\":{\"limit\":7}}"
+>> json.emit(dates.OutOfRange("day")) == "{\"OutOfRange\":{\"what\":\"day\"}}"
+>> json.emit(yaml.OutOfRange(1, 2, "w")) == "{\"OutOfRange\":{\"line\":1,\"col\":2,\"what\":\"w\"}}"
+>> json.parse<Reading>("{\"OutOfRange\":{\"limit\":7}}") == Pass(OutOfRange(7))
+>> yaml.OutOfRange(1, 2, "w") == yaml.OutOfRange(1, 2, "w")
+>> yaml.OutOfRange(1, 2, "w") != yaml.OutOfRange(1, 3, "w")

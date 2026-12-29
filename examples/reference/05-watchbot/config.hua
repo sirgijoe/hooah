@@ -1,5 +1,4 @@
-// The configuration file: TOML in, a typed Config out. It is its own module because the toml and dates plugins
-// both declare a variant called OutOfRange, and one file may not use both (plugin gap, see README).
+// The configuration file: TOML in, a typed Config out.
 use toml
 
 data Site
