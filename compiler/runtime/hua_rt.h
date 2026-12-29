@@ -734,6 +734,7 @@ HuaVal hua_cap_within(HuaVal cap, HuaVal dir);
 HuaVal hua_cap_write_new(HuaVal cap, HuaVal path, HuaVal data);
 HuaVal hua_cap_write_private(HuaVal cap, HuaVal path, HuaVal data);
 HuaVal hua_cap_make_private(HuaVal cap, HuaVal path);
+HuaVal hua_cap_set_modified(HuaVal cap, HuaVal path, HuaVal ms);
 HuaVal hua_cap_make_runnable(HuaVal cap, HuaVal path);
 HuaVal hua_path_join(HuaVal base, HuaVal part);
 HuaVal hua_path_name(HuaVal p);

@@ -1,0 +1,5 @@
+// must be rejected: an fs.Read changes nothing, not even a time
+rule f(files fs.Read) fails fs.Error
+    files.set_modified("a", 1)?
+    Pass(Nothing)
+end

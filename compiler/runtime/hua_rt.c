@@ -4402,6 +4402,7 @@ static HuaVal ffs_remove(HuaVal* mpp, const char* full, HuaVal orig) {
         else {
             char* m = ffs_marker(c.p);
             hua_map_remove(mpp, hua_text(m));
+            ffs_set_stamp(mpp, m, 0);
             xfree(m);
             r = hua_pass(hua_nothing());
         }
@@ -17518,7 +17519,7 @@ static HuaVal ffs_info(HuaVal* mpp, const char* full, HuaVal orig) {
     FfsPath c = ffs_canon(*mpp, full, true);
     HuaVal r;
     if (c.bad) r = fs_notfound(orig);
-    else if (ffs_dir(*mpp, c.p)) r = hua_pass(make_fs_info(0, 0, true, false));
+    else if (ffs_dir(*mpp, c.p)) { char* m = ffs_marker(c.p); r = hua_pass(make_fs_info(0, ffs_mtime(*mpp, m), true, false)); xfree(m); }
     else if (!c.slash && ffs_file(*mpp, c.p)) {
         HuaVal stored = *hua_map_get(*mpp, hua_text(c.p)).as.opt.inner;
         int64_t n = 0;
@@ -19083,6 +19084,83 @@ static HuaVal ffs_set_rights(HuaVal cap, HuaVal path, bool runnable) {
     else r = fs_notfound(path);
     xfree(c.p);
     return r;
+}
+
+/* the time as ms since 1970, the time of the last use left alone; ERANGE: the system does not take it */
+#define CF_TIME_WHY "the system does not take this time"
+static int cf_put_time(const CfAt* a, int64_t ms) {
+#ifdef _WIN32
+    if (ms > (INT64_MAX - 116444736000000000LL) / 10000) { errno = ERANGE; return -1; }
+    HANDLE h = cf_nt(a->dir, a->name, FILE_WRITE_ATTRIBUTES, 1, 0, false, NULL);
+    if (h == DH_NONE) return -1;
+    uint64_t t = (uint64_t)ms * 10000u + 116444736000000000ULL;
+    FILETIME ft = { (DWORD)(t & 0xFFFFFFFFu), (DWORD)(t >> 32) };
+    BOOL ok = SetFileTime(h, NULL, NULL, &ft);
+    DWORD e = ok ? 0 : GetLastError();
+    CloseHandle(h);
+    if (!ok) { errno = e == ERROR_INVALID_PARAMETER ? ERANGE : EACCES; return -1; }
+    return 0;
+#else
+    struct timespec ts[2];
+    memset(ts, 0, sizeof ts);
+    ts[0].tv_nsec = UTIME_OMIT;
+    ts[1].tv_sec = (time_t)(ms / 1000);
+    ts[1].tv_nsec = (long)(ms % 1000) * 1000000L;
+    if ((int64_t)ts[1].tv_sec != ms / 1000) { errno = ERANGE; return -1; }
+    int r = utimensat(a->dir, a->name, ts, AT_SYMLINK_NOFOLLOW);   /* a link was already followed; one put there since is not */
+    if (r != 0 && (errno == EINVAL || errno == EOVERFLOW)) errno = ERANGE;
+    return r;
+#endif
+}
+
+/* A file system may store the nearest time it has and say nothing: read it back, and undo it when it is another one (FAT keeps every second second). */
+static int cf_set_time(const CfAt* a, int64_t ms) {
+    CfSt was, now;
+    cf_stat(a, &was);
+    if (!was.there) { errno = ENOENT; return -1; }
+    if (a->slash && !was.dir) { errno = ENOTDIR; return -1; }
+    if (cf_put_time(a, ms) != 0) return -1;
+    cf_stat(a, &now);
+    if (now.there && (now.ms > ms ? now.ms - ms : ms - now.ms) > 2000) {
+        (void)cf_put_time(a, was.ms > 0 ? was.ms : 0);
+        errno = ERANGE;
+        return -1;
+    }
+    return 0;
+}
+
+HuaVal hua_cap_set_modified(HuaVal cap, HuaVal path, HuaVal ms) {
+    WIN_NAME(cap, path);
+    if (CF_READ_ONLY(cap)) return fs_denied(path);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
+        bool den = false;
+        HuaVal full = cap_join(cap, path.as.t, &den);
+        if (den) return fs_denied(path);
+        HuaVal* mpp = cap.as.cap->fake_files;
+        FfsPath c = ffs_canon(*mpp, full.as.t, true);
+        bool dir = !c.bad && ffs_dir(*mpp, c.p), there = dir || (!c.bad && !c.slash && ffs_file(*mpp, c.p));
+        if (there && ms.as.i >= 0) {
+            char* key = dir ? ffs_marker(c.p) : xstrdup(c.p);   /* a folder's time goes with its marker, so it moves with the folder */
+            ffs_set_stamp(mpp, key, ms.as.i);
+            xfree(key);
+        }
+        xfree(c.p);
+        return !there ? fs_notfound(path) : ms.as.i < 0 ? fs_failed(path, CF_TIME_WHY) : hua_pass(hua_nothing());
+    }
+    CfAt at;
+    int rc = cf_at(cap, path.as.t, CF_FOLLOW, &at);
+    int e = errno;
+    if (rc == 0) {   /* a time before 1970 is refused everywhere: `info` on Windows gives it as 0 */
+        CfSt st;
+        cf_stat(&at, &st);
+        if (st.there && ms.as.i < 0) { rc = CF_BAD; e = ERANGE; }
+        else { rc = cf_set_time(&at, ms.as.i); e = errno; }
+    }
+    cf_done(&at);
+    if (rc == 0) return hua_pass(hua_nothing());
+    if (rc == CF_OUT || (cap_confined(cap) && e == ELOOP)) return fs_denied(path);
+    if (e == ENOENT || e == ENOTDIR || e == ENAMETOOLONG) return fs_notfound(path);
+    return fs_failed(path, e == ERANGE ? CF_TIME_WHY : "cannot change its time");
 }
 
 HuaVal hua_cap_make_private(HuaVal cap, HuaVal path) {

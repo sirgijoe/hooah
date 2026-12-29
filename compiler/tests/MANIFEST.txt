@@ -2709,3 +2709,5 @@ reject	compiler/tests/batch2/write_bad_calls.hua	argument 2 of `fs.Files.write_c
 probe	compiler/tests/batch2/big_file.hua
 pass	compiler/tests/batch2/buffer_files.hua	2 examples: 2 passed, 0 failed
 reject	compiler/tests/batch2/buffer_order.hua	this expression has a call that changes `buf`
+pass	compiler/tests/batch2/times.hua	2 examples: 2 passed, 0 failed
+reject	compiler/tests/batch2/times_read_only.hua	`fs.Read` has no method `.set_modified(..)`

@@ -44,6 +44,16 @@ ok; sh "$HS" build $D/buffer_files.hua -o "$T/bf" >"$T/o" 2>&1 || bad "build buf
 mkdir "$T/bf.d"; peak "$T/bf" "$T/bf.d"
 grep -q '^story: same$' "$T/o" && grep -q '^64 MB through a Buffer: true$' "$T/o" || bad "buffer_files: $(tr '\n' '|' <"$T/o" | head -c 2000)"
 [ "${kb:-999999}" -lt 81920 ] || bad "buffer_files: peak memory $kb KB, want under 80 MB"
+# 1.4: the time of the last change, set and read back, and on a link the file it names
+ok; sh "$HS" build $D/times.hua -o "$T/tm" >"$T/o" 2>&1 || bad "build times.hua: $(flat "$T/o")"
+mkdir "$T/tm.d"; "$T/tm" "$T/tm.d" >"$T/o" 2>&1
+[ "$(cat "$T/o")" = "story: same
+1700000000000
+far time: right" ] || bad "times: $(flat "$T/o")"
+ok; mkdir "$T/tl.d"; echo x >"$T/tl.d/real"; ln -s real "$T/tl.d/b.txt"; touch -h -t 200001010000 "$T/tl.d/b.txt"
+printf 'rule main(sys) fails fs.Error\n    f = sys.files\n    f.set_modified(sys.args[0] + "/b.txt", 1_300_000_000_000)?\n    sys.print(f"{f.info(sys.args[0] + "/real")?.modified}")\n    Pass(Nothing)\nend\n' >"$T/tl.hua"
+sh "$HS" run "$T/tl.hua" "$T/tl.d" >"$T/o" 2>&1; grep -q '^1300000000000$' "$T/o" || bad "set_modified through a link: $(flat "$T/o")"
+[ -n "$(find "$T/tl.d/b.txt" -prune ! -newer "$T/tl.d/real")" ] || bad "set_modified changed the link itself"
 if [ "${HUA_BIG:-0}" = 1 ]; then
   ok; sh "$HS" build $D/big_file.hua -o "$T/big" >"$T/o" 2>&1 || bad "build big_file.hua: $(flat "$T/o")"
   peak "$T/big" "$T/big.bin"

@@ -2788,6 +2788,7 @@ rule _fs_sig(name Text) Text
         "write_private" => return "T,TY"
         "write_new" => return "T,TY"
         "make_private" => return "T"
+        "set_modified" => return "T,I"
         "make_runnable" => return "T"
         "within" => return "T"
         "append" => return "T,T"
@@ -4213,7 +4214,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return false
     end
     if cty == "fs.Files"
-        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "open_write", "open_update", "write_chunk", "seek", "seek_end", "write_from"]
+        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "open_write", "open_update", "write_chunk", "seek", "seek_end", "write_from", "set_modified"]
     end
     if cty == "time.Clock"
         return m == "sleep"
@@ -7085,7 +7086,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bytes!fs.Error"
                     else if mname == "realpath" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "Text!fs.Error"
-                    else if mname in ["copy", "sync", "write_private", "write_new", "make_private", "make_runnable"] and (bt == "System" or bt == "fs.Files")
+                    else if mname in ["copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "set_modified"] and (bt == "System" or bt == "fs.Files")
                         ty = "Nothing!fs.Error"
                     else if mname == "write_bytes" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "Nothing!fs.Error"
@@ -12437,6 +12438,7 @@ rule builtin_signatures() [Text]
         "`files.write_private(p, data)` -> `Nothing fails fs.Error`",
         "`files.write_new(p, data)` -> `Nothing fails fs.Error`",
         "`files.make_private(p)` -> `Nothing fails fs.Error`",
+        "`files.set_modified(p, ms)` -> `Nothing fails fs.Error`",
         "`files.make_runnable(p)` -> `Nothing fails fs.Error`",
         "`files.exists(p)` -> `Bool`",
         "`files.list(dir)` -> `[Text] fails fs.Error`",

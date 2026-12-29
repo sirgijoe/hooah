@@ -58,6 +58,11 @@ New-Item -ItemType Directory -Force "$T\bf" | Out-Null
 $o = Invoke-Peak "$T\bf.exe" "$T\bf"
 if ($o -ne "story: same|64 MB through a Buffer: true") { Write-Bad "buffer_files: $o" }
 if ($peak -eq 0 -or $peak -ge 80MB) { Write-Bad "buffer_files: peak memory $peak bytes, want under 80 MB" }
+# 1.4: the time of the last change, set and read back
+$n++; $o = Invoke-Hua "build `"$D\times.hua`" -OutExe `"$T\tm.exe`""; if ($rc -ne 0) { Write-Bad "build times.hua: $o" }
+New-Item -ItemType Directory -Force "$T\tm" | Out-Null
+$o = @(& "$T\tm.exe" "$T\tm") -join "|"
+if ($o -ne "story: same|1700000000000|far time: right") { Write-Bad "times: $o" }
 if ($env:HUA_BIG -eq "1") {
     $n++; $o = Invoke-Hua "build `"$D\big_file.hua`" -OutExe `"$T\big.exe`""; if ($rc -ne 0) { Write-Bad "build big_file.hua: $o" }
     $o = Invoke-Peak "$T\big.exe" "$T\big.bin"

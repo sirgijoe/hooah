@@ -1,0 +1,106 @@
+// 1.4: files.set_modified. The story runs on a fake (the examples) and, from run.sh and run.ps1, in a real folder: `times <empty folder>`.
+use fs
+
+rule _set(files fs.Files, p Text, ms Int) Text
+    when files.set_modified(p, ms)
+        Pass(_) => "ok"
+        Fail(e) =>
+            when e
+                fs.NotFound(q) => f"NotFound {q}"
+                fs.Denied(q) => f"Denied {q}"
+                fs.BadPath(q) => f"BadPath {q}"
+                fs.Failed(q, why) => f"Failed {q}: {why}"
+            end
+    end
+end
+
+rule _at(files fs.Read, p Text) Text
+    when files.info(p)
+        Pass(i) => f"{i.modified}"
+        Fail(_) => "none"
+    end
+end
+
+// `far` is past what the file system can hold; a fake holds every time
+rule story(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    files.make_dir("d/in")?
+    files.write("d/a.txt", "a")?
+    log.add(_set(files, "d/a.txt", 1_600_000_000_123))
+    log.add(_at(files, "d/a.txt"))
+    log.add(_set(files, "d", 1_500_000_000_456))
+    log.add(_at(files, "d"))
+    log.add(_set(files, "d/", 1_500_000_000_789))
+    log.add(_at(files, "d"))
+    log.add(_set(files, "d/a.txt", 0))
+    log.add(_at(files, "d/a.txt"))
+    // a copy gets the time of what it was copied from
+    files.set_modified("d/a.txt", 1_234_567_890_000)?
+    files.copy("d/a.txt", "b.txt")?
+    files.set_modified("b.txt", files.info("d/a.txt")?.modified)?
+    log.add(_at(files, "b.txt"))
+    // a folder keeps its time when it moves
+    files.move("d", "e")?
+    log.add(_at(files, "e/a.txt"))
+    log.add(_at(files, "e"))
+    log.add(_set(files, "none.txt", 1))
+    log.add(_set(files, "b.txt/", 1))
+    log.add(_set(files, "b.txt", -1))
+    log.add(_at(files, "b.txt"))
+    log.add(_set(files.within("e"), "../b.txt", 5))
+    log.add(_set(files.within("e"), "a.txt", 5000))
+    log.add(_at(files, "e/a.txt"))
+    files.remove("e/in")?
+    files.make_dir("e/in")?
+    Pass(log)
+end
+
+rule told(files fs.Files) Text
+    when story(files)
+        Pass(log) => log.join("|")
+        Fail(e) => f"stopped: {e}"
+    end
+end
+
+>> told(fs.fake({})) == "ok|1600000000123|ok|1500000000456|ok|1500000000789|ok|0|1234567890000|1234567890000|1500000000789|NotFound none.txt|NotFound b.txt/|Failed b.txt: the system does not take this time|1234567890000|Denied ../b.txt|ok|5000"
+
+// a fake: after a set time the next write goes on counting; a folder made again starts without a time
+rule _counts(files fs.Files) [Int] fails fs.Error
+    files.write("a", "1")?
+    files.set_modified("a", 77)?
+    set = files.info("a")?.modified
+    files.write("a", "2")?
+    next = files.info("a")?.modified
+    files.make_dir("d")?
+    files.set_modified("d", 88)?
+    files.remove("d")?
+    files.make_dir("d")?
+    Pass([set, next, files.info("d")?.modified])
+end
+
+>> _counts(fs.fake({})).or([]) == [77, 2, 0]
+
+rule main(sys) fails fs.Error
+    if sys.args.len == 0
+        return Pass(Nothing)
+    end
+    real = told(sys.files.within(sys.args[0]))
+    fake = told(fs.fake({}))
+    if real == fake
+        sys.print("story: same")
+    else
+        sys.print(f"story: real [{real}] fake [{fake}]")
+    end
+    // whole paths, no limit; then a time in the year 287168: refused with the old time still there, or (tmpfs on Linux) really kept
+    p = sys.args[0] + "/b.txt"
+    sys.files.set_modified(p, 1_700_000_000_000)?
+    sys.print(_at(sys.files, p))
+    said = _set(sys.files, p, 9_000_000_000_000_000)
+    now = _at(sys.files, p)
+    if said == "ok" and now == "9000000000000000" or said == f"Failed {p}: the system does not take this time" and now == "1700000000000"
+        sys.print("far time: right")
+    else
+        sys.print(f"far time: {said}, then {now}")
+    end
+    Pass(Nothing)
+end
