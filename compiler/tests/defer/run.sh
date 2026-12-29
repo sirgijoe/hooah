@@ -38,6 +38,12 @@ harness reader fs.Files 'h.open("f").or(0)' 'fs.fake({"f": "x"})' '    top = 0
         top = id % 1048576
     end
     top' 30
+harness writer fs.Files 'h.open_write("f").or(0)' 'fs.fake({})' '    top = 0
+    each i from 0..30
+        id = h.open_write("f").or(0)
+        top = id % 1048576
+    end
+    top' 30
 harness socket net.Net 'h.listen("127.0.0.1:0").or(0)' 'net.fake()' "$(loop 30 'h.listen("127.0.0.1:0").or(0)')" 30
 harness program proc.Runner 'h.start("x", [], "")' 'proc.fake({"x": "y"})' "$(loop 16 'h.start("x", [], "")')" 16
 harness job jobs.Runner 'h.copy("a", "b")' 'jobs.fake({"a": ["x"]})' "$(loop 24 'h.copy("a", "b")')" 24

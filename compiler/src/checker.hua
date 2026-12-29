@@ -2809,6 +2809,12 @@ rule _fs_sig(name Text) Text
         "read_chunk" => return "I,I"
         "read_line" => return "I"
         "close" => return "I"
+        "open_write" => return "T"
+        "open_update" => return "T"
+        "write_chunk" => return "I,TY"
+        "seek" => return "I,I"
+        "seek_end" => return "I"
+        "pos" => return "I"
         _ => return ""
     end
     ""
@@ -4203,7 +4209,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return false
     end
     if cty == "fs.Files"
-        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable"]
+        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "open_write", "open_update", "write_chunk", "seek", "seek_end"]
     end
     if cty == "time.Clock"
         return m == "sleep"
@@ -6763,6 +6769,14 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text?!fs.Error"
                     else if bt in ["fs.Files", "fs.Read"] and mname == "close"
                         ty = "Nothing"
+                    else if bt == "fs.Files" and mname in ["open_write", "open_update"]
+                        ty = "Int!fs.Error"
+                    else if bt == "fs.Files" and mname == "write_chunk"
+                        ty = "Nothing!fs.Error"
+                    else if bt in ["fs.Files", "fs.Read"] and mname == "seek"
+                        ty = "Nothing!fs.Error"
+                    else if bt in ["fs.Files", "fs.Read"] and mname in ["seek_end", "pos"]
+                        ty = "Int!fs.Error"
                     else if bt == "StdMod:dialogs" and mname == "fake"
                         ty = "dialogs.Picker"
                     else if bt == "dialogs.Picker" and mname in ["open_file", "pick_folder"] and (args.len == 2 or (mname == "pick_folder" and args.len == 1))
@@ -12437,6 +12451,12 @@ rule builtin_signatures() [Text]
         "`files.read_chunk(id, max)` -> `Bytes? fails fs.Error`",
         "`files.read_line(id)` -> `Text? fails fs.Error`",
         "`files.close(id)` -> `Nothing`",
+        "`files.open_write(p)` -> `Int fails fs.Error`",
+        "`files.open_update(p)` -> `Int fails fs.Error`",
+        "`files.write_chunk(id, data)` -> `Nothing fails fs.Error`",
+        "`files.seek(id, pos)` -> `Nothing fails fs.Error`",
+        "`files.seek_end(id)` -> `Int fails fs.Error`",
+        "`files.pos(id)` -> `Int fails fs.Error`",
         "`path.join(a, b)` -> `Text`",
         "`path.name(p)` -> `Text`",
         "`path.stem(p)` -> `Text`",

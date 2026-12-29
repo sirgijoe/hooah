@@ -1,0 +1,390 @@
+// 1.1: files that are written through an id: open_write, open_update, write_chunk, seek, seek_end, pos. The same story runs on a fake
+// (the examples) and, from run.sh and run.ps1, in a real folder: `write_handle <empty folder>` compares the two.
+use fs
+use hash
+use hex
+
+rule _why(e fs.Error) Text
+    when e
+        fs.NotFound(p) => f"NotFound {p}"
+        fs.Denied(p) => f"Denied {p}"
+        fs.BadPath(p) => f"BadPath {p}"
+        fs.Failed(p, why) => f"Failed {p}: {why}"
+    end
+end
+
+rule _pos(files fs.Read, id Int) Text
+    when files.pos(id)
+        Pass(n) => f"{n}"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _end(files fs.Read, id Int) Text
+    when files.seek_end(id)
+        Pass(n) => f"{n}"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _new(files fs.Files, p Text) Text
+    when files.open_write(p)
+        Pass(n) =>
+            defer files.close(n)
+            f"{n}"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _up(files fs.Files, p Text) Text
+    when files.open_update(p)
+        Pass(n) =>
+            defer files.close(n)
+            f"{n}"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _put(files fs.Files, id Int) Text
+    when files.write_chunk(id, "x")
+        Pass(_) => "ok"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _to(files fs.Read, id Int) Text
+    when files.seek(id, 0)
+        Pass(_) => "ok"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _chunk(files fs.Read, id Int, max Int) Text
+    when files.read_chunk(id, max)
+        Pass(b) =>
+            when b
+                Hold(x) => hex.encode(x)
+                Absent => "end"
+            end
+        Fail(e) => _why(e)
+    end
+end
+
+rule _line(files fs.Read, id Int) Text
+    when files.read_line(id)
+        Pass(t) => t.or("end")
+        Fail(e) => _why(e)
+    end
+end
+
+rule _hex(files fs.Read, p Text) Text
+    when files.read_bytes(p)
+        Pass(b) => hex.encode(b)
+        Fail(e) => _why(e)
+    end
+end
+
+rule _size(files fs.Read, p Text) Text
+    when files.info(p)
+        Pass(i) => f"{i.size}"
+        Fail(e) => _why(e)
+    end
+end
+
+// a body first, then the header in front of it; every step is seen by another reader at once
+rule header(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    files.write("h.bin", "old text that goes away")?
+    id = files.open_write("h.bin")?
+    defer files.close(id)
+    log.add(_size(files, "h.bin"))
+    log.add(_pos(files, id))
+    files.write_chunk(id, "????")?
+    files.write_chunk(id, Bytes("body"))?
+    log.add(_pos(files, id))
+    log.add(_hex(files, "h.bin"))
+    files.seek(id, 0)?
+    files.write_chunk(id, "HEAD")?
+    log.add(_pos(files, id))
+    log.add(files.read("h.bin")?)
+    log.add(_end(files, id))
+    files.write_chunk(id, "+")?
+    files.write_chunk(id, "")?
+    log.add(files.read("h.bin")?)
+    files.sync("h.bin")?
+    Pass(log)
+end
+
+// a seek past the end: nothing until something is written, then zeros in the gap
+rule gap(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    id = files.open_update("g.bin")?
+    defer files.close(id)
+    log.add(_size(files, "g.bin"))
+    files.write_chunk(id, "ab")?
+    files.seek(id, 6)?
+    log.add(_size(files, "g.bin"))
+    log.add(_chunk(files, id, 10))
+    log.add(_pos(files, id))
+    files.write_chunk(id, "c")?
+    log.add(_hex(files, "g.bin"))
+    files.seek(id, 1)?
+    log.add(_chunk(files, id, 3))
+    log.add(_pos(files, id))
+    files.write_chunk(id, "Z")?
+    log.add(_chunk(files, id, 100))
+    log.add(_chunk(files, id, 100))
+    log.add(_hex(files, "g.bin"))
+    // an update empties nothing
+    again = files.open_update("g.bin")?
+    defer files.close(again)
+    log.add(_end(files, again))
+    Pass(log)
+end
+
+// seek, seek_end and pos on a reader: lines and chunks go on from the new place
+rule reader(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    files.write_bytes("r.txt", bytes_of([0xef, 0xbb, 0xbf]).concat(Bytes("one\ntwo\r\nthree")))?
+    id = files.open("r.txt")?
+    defer files.close(id)
+    log.add(_line(files, id))
+    log.add(_pos(files, id))
+    log.add(_line(files, id))
+    log.add(_pos(files, id))
+    files.seek(id, 0)?
+    log.add(_line(files, id))
+    files.seek(id, 8)?
+    log.add(_chunk(files, id, 2))
+    log.add(_pos(files, id))
+    log.add(_end(files, id))
+    log.add(_line(files, id))
+    files.seek(id, 100)?
+    log.add(_pos(files, id))
+    log.add(_chunk(files, id, 5))
+    files.seek(id, 12)?
+    log.add(_line(files, id))
+    Pass(log)
+end
+
+rule bytes_of(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+// what each kind of id refuses, and the paths that cannot be opened
+rule refused(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    files.write("k.txt", "text")?
+    files.make_dir("sub")?
+    r = files.open("k.txt")?
+    log.add(_put(files, r))
+    files.close(r)
+    w = files.open_write("w.txt")?
+    log.add(_chunk(files, w, 1))
+    log.add(_line(files, w))
+    files.close(w)
+    u = files.open_update("k.txt")?
+    log.add(_line(files, u))
+    files.close(u)
+    log.add(_put(files, u))
+    log.add(_to(files, u))
+    log.add(_end(files, u))
+    log.add(_pos(files, 0))
+    log.add(_new(files, "sub"))
+    log.add(_up(files, "sub"))
+    log.add(_new(files, "sub/"))
+    log.add(_new(files, "none/a.txt"))
+    log.add(_up(files, "none/a.txt"))
+    log.add(_new(files, "k.txt/a.txt"))
+    log.add(_new(files, "new.txt/"))
+    log.add(files.read("k.txt")?)
+    Pass(log)
+end
+
+// a name that goes away or changes while the file is open: the id stays on the file it opened
+rule moved(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    id = files.open_update("m1.txt")?
+    defer files.close(id)
+    files.write_chunk(id, "one")?
+    files.move("m1.txt", "m2.txt")?
+    files.write_chunk(id, "two")?
+    log.add(files.read("m2.txt")?)
+    files.write("m3.txt", "new")?
+    files.replace("m3.txt", "m2.txt")?
+    files.write_chunk(id, "three")?
+    log.add(files.read("m2.txt")?)
+    files.seek(id, 0)?
+    log.add(_chunk(files, id, 100))
+    files.remove("m2.txt")?
+    files.write_chunk(id, "four")?
+    log.add(_size(files, "m2.txt"))
+    Pass(log)
+end
+
+// limited to a folder: inside works, outside is refused
+rule inside(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    files.make_dir("box/in")?
+    files.write("out.txt", "keep")?
+    box = files.within("box")
+    id = box.open_write("in/a.txt")?
+    defer box.close(id)
+    box.write_chunk(id, "abc")?
+    box.seek(id, 1)?
+    box.write_chunk(id, "X")?
+    log.add(files.read("box/in/a.txt")?)
+    up = box.open_update("in/a.txt")?
+    defer box.close(up)
+    log.add(_chunk(box, up, 9))
+    log.add(_new(box, "../out.txt"))
+    log.add(_up(box, "../new.txt"))
+    log.add(_new(box, "in"))
+    log.add(_new(box, "none/a.txt"))
+    log.add(files.read("out.txt")?)
+    Pass(log)
+end
+
+rule told(name Text, files fs.Files, d Text) Text
+    when _story(name, files, d)
+        Pass(log) => log.join("|")
+        Fail(e) => "stopped: " + _why(e)
+    end
+end
+
+rule _story(name Text, files fs.Files, d Text) [Text] fails fs.Error
+    when name
+        "header" => return header(files)
+        "gap" => return gap(files)
+        "reader" => return reader(files)
+        "refused" => return refused(files)
+        "moved" => return moved(files)
+        "inside" => return inside(files)
+        _ => return _whole(files, d)
+    end
+end
+
+>> told("header", fs.fake({}), "") == "0|0|8|3f3f3f3f626f6479|4|HEADbody|8|HEADbody+"
+>> told("gap", fs.fake({}), "") == "0|2|end|6|61620000000063|620000|4|0063|end|616200005a0063|7"
+>> told("reader", fs.fake({}), "") == "one|7|two|12|one|776f|10|17|end|100|end|three"
+>> told("refused", fs.fake({}), "") == ["Failed k.txt: this file was opened for reading only", "Failed w.txt: this file was opened for writing only", "Failed w.txt: this file was opened for writing only", "Failed k.txt: read_line needs a file opened with files.open", "Failed : no such open file", "Failed : no such open file", "Failed : no such open file", "Failed : no such open file", "Failed sub: it is a folder", "Failed sub: it is a folder", "Failed sub/: it is a folder", "NotFound none/a.txt", "NotFound none/a.txt", "NotFound k.txt/a.txt", "Failed new.txt/: cannot write file", "text"].join("|")
+>> told("moved", fs.fake({}), "") == "onetwo|new|6f6e6574776f7468726565|NotFound m2.txt"
+>> told("inside", fs.fake({}), "") == "aXc|615863|Denied ../out.txt|Denied ../new.txt|Failed in: it is a folder|NotFound none/a.txt|keep"
+
+// a fake: a reader opened earlier keeps what it saw; `modified` rises once for every write_chunk
+rule _marks(files fs.Files) [Int] fails fs.Error
+    id = files.open_write("a")?
+    defer files.close(id)
+    m0 = files.info("a")?.modified
+    files.write_chunk(id, "x")?
+    old = files.open("a")?
+    defer files.close(old)
+    m1 = files.info("a")?.modified
+    files.write_chunk(id, "y")?
+    m2 = files.info("a")?.modified
+    seen = files.read_chunk(old, 10)?.or(Bytes("")).len
+    Pass([m1 - m0, m2 - m1, seen])
+end
+
+>> _marks(fs.fake({})).or([]) == [1, 1, 1]
+
+rule _pieces(files fs.Files, p Text, count Int, size Int) Bool fails fs.Error
+    piece = Bytes("0123456789abcdef".repeat(size div 16))
+    want = hash.start("sha256")
+    id = files.open_write(p)?
+    defer files.close(id)
+    each i from 0..count
+        head = Bytes(f"piece {i}")
+        files.write_chunk(id, head)?
+        files.write_chunk(id, piece)?
+        want = hash.add(hash.add(want, head), piece)
+    end
+    got = hash.start("sha256")
+    back = files.open(p)?
+    defer files.close(back)
+    more = true
+    while more
+        when files.read_chunk(back, 1_000_000)?
+            Hold(b) => got = hash.add(got, b)
+            Absent => more = false
+        end
+    end
+    Pass(hash.done(got) == hash.done(want))
+end
+
+>> _pieces(fs.fake({}), "p", 3, 4096).or(false)
+
+rule main(sys) fails fs.Error
+    if sys.args.len == 0
+        return Pass(Nothing)
+    end
+    d = sys.args[0]
+    if sys.args.len > 1
+        sys.print(_links(sys.files, d).join("|"))
+        return Pass(Nothing)
+    end
+    real = sys.files.within(d)
+    each name from ["header", "gap", "reader", "refused", "moved", "inside"]
+        sys.print(_same(name, told(name, real, ""), told(name, fs.fake({}), "")))
+    end
+    // the same with an unlimited capability, by whole paths
+    sys.print(_same("whole paths", told("whole", sys.files, d), told("whole", fs.fake({f"{d}/keep": ""}), d)))
+    sys.print(f"64 MB in pieces: {_pieces(sys.files, d + "/big.bin", 16, 4_194_304)?}")
+    sys.files.remove(d + "/big.bin")?
+    Pass(Nothing)
+end
+
+rule _whole(files fs.Files, d Text) [Text] fails fs.Error
+    log = [Text]()
+    files.make_dir(d + "/w/sub")?
+    id = files.open_write(d + "/w/a.txt")?
+    defer files.close(id)
+    files.write_chunk(id, "abc")?
+    files.seek(id, 1)?
+    files.write_chunk(id, "X")?
+    up = files.open_update(d + "/w/a.txt")?
+    defer files.close(up)
+    log.add(_end(files, up))
+    files.write_chunk(up, "!")?
+    log.add(files.read(d + "/w/a.txt")?)
+    log.add(_new(files, d + "/w/sub"))
+    log.add(_up(files, d + "/w/sub"))
+    log.add(_new(files, d + "/w/none/a"))
+    log.add(_up(files, d + "/w/none/a"))
+    log.add(_new(files, d + "/w/b.txt/"))
+    files.move(d + "/w/a.txt", d + "/w/c.txt")?
+    files.write_chunk(up, "?")?
+    log.add(files.read(d + "/w/c.txt")?)
+    files.remove(d + "/w/c.txt")?
+    files.write_chunk(up, "?")?
+    log.add(_size(files, d + "/w/c.txt"))
+    Pass(log)
+end
+
+// run.sh made `dangling` (to a file that is not there, outside d) and `link` (to d/k.txt)
+rule _links(files fs.Files, d Text) [Text]
+    box = files.within(d)
+    out = [_short(_new(files, d + "/dangling")), _short(_up(files, d + "/dangling")), _short(_new(box, "dangling")), _short(_up(box, "dangling"))]
+    when files.open_write(d + "/link")
+        Pass(id) =>
+            defer files.close(id)
+            _ = files.write_chunk(id, "LINK")
+        Fail(e) => out.add(_why(e))
+    end
+    out.add(files.read(d + "/k.txt").or("?"))
+    out
+end
+
+rule _short(t Text) Text
+    if t.starts_with("Denied")
+        return "denied"
+    end
+    t.after(": ")
+end
+
+rule _same(name Text, got Text, want Text) Text
+    if got == want
+        return f"{name}: same"
+    end
+    f"{name}: real [{got}] fake [{want}]"
+end

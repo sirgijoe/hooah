@@ -1,0 +1,20 @@
+// 1.1: an id of open_write or open_update that is never closed is warned about, like a reader; with `defer` the check is silent
+rule boom() Int fails Text
+    Fail("boom")
+end
+
+rule a(files fs.Files) Int fails Text
+    id = files.open_write("f").or_err("refused")?
+    v = boom()?
+    Pass(id + v)
+end
+
+rule b(files fs.Files) Int fails Text
+    id = files.open_update("f").or_err("refused")?
+    defer files.close(id)
+    v = boom()?
+    Pass(id + v)
+end
+
+>> a(fs.fake({})).is_fail
+>> b(fs.fake({})).is_fail

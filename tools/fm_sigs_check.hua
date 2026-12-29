@@ -67,7 +67,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "core_notes:i" or key == "lists:i" or key == "bytes:i" or key == "time:ms" or key == "ui:ms" or key == "ui:x" or key == "ui:y" or key == "ui:n" or key == "ui:scale" or key == "ui:color" or key == "ui:fg" or key == "ui:bg" or key == "ui:radius" or key in ["ui:x1", "ui:y1", "ui:x2", "ui:y2", "ui:thickness"]
         return "0"
     end
-    if key == "core_notes:x" or key == "lists:x" or key == "lists:other" or key == "round:y" or key == "rand:lo" or key == "json:v" or key == "fsstream:id" or key == "proc:id" or key == "proc:timeout_ms" or key == "net:conn" or key == "http:ms" or key == "net:sock" or key == "net:listener" or key == "net:id" or key == "ui:id" or key == "http:id" or key == "math:x" or key == "math:y" or key == "math:a" or key == "math:b" or key == "math:lo" or key == "math:hi" or key == "bits:a" or key == "bits:b" or key == "bits:n"
+    if key == "core_notes:x" or key == "lists:x" or key == "lists:other" or key == "round:y" or key == "rand:lo" or key == "json:v" or key == "fsstream:id" or key == "fsstream:pos" or key == "proc:id" or key == "proc:timeout_ms" or key == "net:conn" or key == "http:ms" or key == "net:sock" or key == "net:listener" or key == "net:id" or key == "ui:id" or key == "http:id" or key == "math:x" or key == "math:y" or key == "math:a" or key == "math:b" or key == "math:lo" or key == "math:hi" or key == "bits:a" or key == "bits:b" or key == "bits:n"
         if key == "lists:other"
             return "[2]"
         end
@@ -154,7 +154,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "fs:p" or key == "fs:src" or key == "fsstream:p" or key == "proc:src" or key == "path:a" or key == "path:b"
         return "\"a.txt\""
     end
-    if key == "fs:txt" or key == "fs:data" or key == "ui:txt" or key == "proc:data" or key == "proc:token" or key == "ai:prompt" or key == "hash:x" or key == "hash:key" or key == "hash:msg" or key == "hash:password" or key == "hash:salt" or key == "hash:a" or key == "hash:b"
+    if key == "fs:txt" or key == "fs:data" or key == "fsstream:data" or key == "ui:txt" or key == "proc:data" or key == "proc:token" or key == "ai:prompt" or key == "hash:x" or key == "hash:key" or key == "hash:msg" or key == "hash:password" or key == "hash:salt" or key == "hash:a" or key == "hash:b"
         return "\"hi\""
     end
     if key == "fs:dir" or key == "proc:cwd"

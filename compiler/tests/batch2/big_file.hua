@@ -1,0 +1,37 @@
+// 1.1: a 5 GB file through write_chunk in 4 MB pieces, its header rewritten at the end and a place past 4 GB read back.
+// Needs 5 GB of disk, so run.sh and run.ps1 run it only with HUA_BIG=1: `big_file <new file>`.
+rule main(sys) fails fs.Error
+    if sys.args.len == 0
+        return Pass(Nothing)
+    end
+    p = sys.args[0]
+    files = sys.files
+    piece = Bytes("0123456789abcdef".repeat(262_144))
+    id = files.open_write(p)?
+    defer files.close(id)
+    each i from 0..1280
+        files.write_chunk(id, piece)?
+    end
+    files.seek(id, 0)?
+    files.write_chunk(id, "HEADER")?
+    files.seek(id, 5_000_000_000)?
+    files.write_chunk(id, "far")?
+    r = files.open(p)?
+    defer files.close(r)
+    head = files.read_chunk(r, 8)?.or(Bytes("")).as_text.or("?")
+    files.seek(r, 5_000_000_000)?
+    far = files.read_chunk(r, 5)?.or(Bytes("")).as_text.or("?")
+    size = files.info(p)?.size
+    end_at = files.seek_end(r)?
+    sys.print(f"{size} {head} {far} {end_at}")
+    when files.read("/proc/self/status")
+        Pass(t) =>
+            each ln from t.lines
+                if ln.starts_with("VmHWM")
+                    sys.print(ln)
+                end
+            end
+        Fail(_) => _ = 0
+    end
+    Pass(Nothing)
+end

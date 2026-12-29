@@ -8,8 +8,16 @@ rule go(name Text, files fs.Files, zero Int) Int fails fs.Error
         "float_inf" => return Pass(Text(bits.to_float(0x7ff0000000000000 + zero)).len)
         "float_nan" => return Pass(Text(bits.to_float(0x7ff8000000000000 + zero)).len)
         "float_minus_inf" => return Pass(Text(bits.to_float(0xfff0000000000000 + zero)).len)
+        "seek" => return _seek(files, zero - 1)
         _ => return Pass(-1)
     end
+end
+
+rule _seek(files fs.Files, to Int) Int fails fs.Error
+    id = files.open_write("seek.txt")?
+    defer files.close(id)
+    files.seek(id, to)?
+    Pass(0)
 end
 
 rule main(sys) fails fs.Error

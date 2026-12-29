@@ -301,6 +301,7 @@ static void case_free(size_t mark) {
 }
 
 static void copy_stats(void);
+static void fr_cleanup(void);
 void hua_rt_check_leaks(void) {
     hua_rt_jobs_shutdown();
     copy_stats();
@@ -312,6 +313,7 @@ void hua_rt_check_leaks(void) {
         g_temp_cap = 0;
     }
 #ifdef HUA_LEAK_CHECK
+    fr_cleanup();   /* a file still open on a fake holds that fake */
     int64_t leaked = g_live_allocs - g_immortal_allocs;
     if (leaked != 0) {
         fprintf(stderr, "LEAK CHECK FAILED: live_allocs=%lld immortal=%lld leaked=%lld\n",
@@ -4383,6 +4385,9 @@ static HuaVal ffs_make_dir(HuaVal* mpp, const char* full, HuaVal orig) {
     return ok ? hua_pass(hua_nothing()) : ffs_failed(orig, "cannot create folder");
 }
 
+/* ids of open_write and open_update stay on their file: `from` gets the name `to`, or (NULL) is about to lose its name (in the streaming part) */
+static void fw_renamed(HuaVal* mpp, const char* from, const char* to);
+
 static HuaVal ffs_remove(HuaVal* mpp, const char* full, HuaVal orig) {
     FfsPath c = ffs_canon(*mpp, full, true);
     HuaVal r;
@@ -4391,7 +4396,7 @@ static HuaVal ffs_remove(HuaVal* mpp, const char* full, HuaVal orig) {
     else if (ffs_root(c.p)) r = ffs_failed(orig, why);
     else if (ffs_file(*mpp, c.p)) {
         if (c.slash) r = ffs_fail_path("fs.NotFound", orig);
-        else { hua_map_remove(mpp, hua_text(c.p)); ffs_set_stamp(mpp, c.p, 0); r = hua_pass(hua_nothing()); }
+        else { fw_renamed(mpp, c.p, NULL); hua_map_remove(mpp, hua_text(c.p)); ffs_set_stamp(mpp, c.p, 0); r = hua_pass(hua_nothing()); }
     } else if (ffs_dir(*mpp, c.p)) {
         if (ffs_has_children(*mpp, c.p)) r = ffs_failed(orig, why);
         else {
@@ -4408,6 +4413,7 @@ static HuaVal ffs_remove(HuaVal* mpp, const char* full, HuaVal orig) {
 /* move a file, or a folder with everything in it, from s to d (both canonical, checks already made) */
 static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
     if (!is_dir) {
+        if (strcmp(s, d) != 0) { fw_renamed(mpp, d, NULL); fw_renamed(mpp, s, d); }
         HuaVal val = *hua_map_get(*mpp, hua_text(s)).as.opt.inner;
         int64_t st = ffs_mtime(*mpp, s);
         hua_map_remove(mpp, hua_text(s));
@@ -4430,6 +4436,7 @@ static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
         int64_t st = ffs_mtime(*mpp, k);
         hua_map_remove(mpp, hua_text(k));
         char* nk = ffs_cat3(d, "/", k + sl);
+        fw_renamed(mpp, k, nk);
         hua_map_set(mpp, hua_text(nk), val);
         ffs_set_stamp(mpp, k, 0);
         ffs_set_stamp(mpp, nk, st);
@@ -13700,6 +13707,7 @@ HuaVal hua_signal_trigger(HuaVal cap, HuaVal name) {
 #define FR_BUF 65536
 #define FR_ID_BITS 20   /* the slot part of an id: room for a million open readers, more than any system allows */
 #define FR_LINE_CAP ((size_t)64 * 1024 * 1024)
+#define FW_PIECE ((size_t)64 * 1024 * 1024)   /* the most handed to the system in one call */
 typedef struct {
     bool used, at_start;
     int64_t gen;
@@ -13707,7 +13715,11 @@ typedef struct {
     unsigned char* fdata; size_t flen, fpos;   /* a fake's snapshot, and the read position in it */
     unsigned char* buf; size_t bpos, blen;     /* read-ahead */
     char* path;
+    int kind;                       /* FR_READ (files.open), FW_WRITE (open_write), FW_UPDATE (open_update) */
+    Dh h; bool has_h; int64_t pos;  /* the last two: the open file, with no buffer in between, and the position */
+    HuaVal* fbox; char* fkey;       /* or the fake disk and the file's name in it */
 } FrSlot;
+enum { FR_READ, FW_WRITE, FW_UPDATE };
 static FrSlot* g_fr = NULL;   /* grows as readers are opened; the system's own limit is the only one */
 static int g_fr_cap = 0;
 static int64_t g_fr_gen = 0;
@@ -13724,6 +13736,9 @@ static FrSlot* fr_get(HuaVal id) {
 static void fr_release(FrSlot* s) {
     if (!s->used) return;
     if (s->f) fclose(s->f);
+    if (s->has_h) dh_close(s->h);
+    drop_cap_box(s->fbox);
+    free(s->fkey);
     free(s->fdata); free(s->buf); free(s->path);
     memset(s, 0, sizeof(*s));
 }
@@ -13762,13 +13777,325 @@ static int64_t fr_fill(FrSlot* s) {
         if (got == 0 && ferror(s->f)) return -1;
         s->blen = got;
     } else {
-        size_t left = s->flen - s->fpos;
+        size_t left = s->fpos < s->flen ? s->flen - s->fpos : 0;   /* seek may have gone past the end */
         size_t got = left < FR_BUF ? left : FR_BUF;
         if (got) memcpy(s->buf, s->fdata + s->fpos, got);
         s->fpos += got;
         s->blen = got;
     }
     return (int64_t)s->blen;
+}
+
+/* ---- files that are written through an id (open_write, open_update). Everything goes straight to the system, so a failure shows on the call
+   that caused it and close has nothing left to write. */
+#define FW_WRITE_ONLY "this file was opened for writing only"
+#define FW_READ_ONLY "this file was opened for reading only"
+#define FW_FULL_WHY "the disk is full"
+static Dh cf_open_rw(const CfAt* a, bool update);
+static void cf_data(HuaVal v, const void** p, size_t* n);
+
+static bool fw_is_folder(const char* p) {
+#ifdef _WIN32
+    wchar_t* w = path_wide(p);
+    DWORD a = GetFileAttributesW(w);
+    xfree(w);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+#else
+    struct stat st;
+    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+#endif
+}
+
+/* an ordinary path, links and all, with the same care for a link that leads nowhere as rt_fopen_put; DH_NONE with errno set on failure */
+static Dh fw_open_path(const char* path, bool update, bool* dangling) {
+    *dangling = false;
+#ifdef _WIN32
+    wchar_t* w = path_wide(path);
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, a = GetFileAttributesW(w);
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        HANDLE t = CreateFileW(w, 0, share, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (t != INVALID_HANDLE_VALUE) CloseHandle(t);
+        else if (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND) *dangling = true;
+    }
+    if (*dangling) { xfree(w); errno = ENOENT; return DH_NONE; }
+    HANDLE h = CreateFileW(w, update ? GENERIC_READ | GENERIC_WRITE : GENERIC_WRITE, share, NULL, update ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    DWORD e = h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    xfree(w);
+    if (h == INVALID_HANDLE_VALUE) {
+        errno = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ENOENT : e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? ENOSPC
+              : e == ERROR_TOO_MANY_OPEN_FILES ? EMFILE : EACCES;
+        return DH_NONE;
+    }
+    return h;
+#else
+    int how = O_CLOEXEC | (update ? O_RDWR : O_WRONLY | O_TRUNC);
+    int fd = open(path, how);
+    if (fd < 0 && errno == ENOENT) {
+        fd = open(path, how | O_CREAT | O_EXCL, 0666);   /* O_EXCL never goes through a link */
+        if (fd < 0 && errno == EEXIST) {
+            struct stat st;
+            fd = open(path, how);   /* made by someone else in between */
+            if (fd < 0 && errno == ENOENT) { *dangling = lstat(path, &st) == 0 && S_ISLNK(st.st_mode); errno = ENOENT; }
+        }
+    }
+    return fd;
+#endif
+}
+
+/* up to n bytes from the position on, less only at the end; -1: a read error */
+static int64_t fw_get(FrSlot* s, unsigned char* out, size_t n) {
+    size_t o = 0;
+    if (s->fbox) {
+        HuaVal v = hua_map_get(*s->fbox, hua_text(s->fkey));
+        if (!v.as.opt.has) return 0;
+        const void* p; size_t len;
+        cf_data(*v.as.opt.inner, &p, &len);
+        if ((uint64_t)s->pos < len) { o = len - (size_t)s->pos < n ? len - (size_t)s->pos : n; memcpy(out, (const char*)p + s->pos, o); }
+    } else while (o < n) {
+        size_t want = n - o < FW_PIECE ? n - o : FW_PIECE;
+#ifdef _WIN32
+        DWORD got = 0;
+        if (!ReadFile(s->h, out + o, (DWORD)want, &got, NULL)) { if (GetLastError() == ERROR_HANDLE_EOF || GetLastError() == ERROR_BROKEN_PIPE) break; return -1; }
+#else
+        ssize_t got = read(s->h, out + o, want);
+        if (got < 0 && errno == EINTR) continue;
+        if (got < 0) return -1;
+#endif
+        if (got == 0) break;
+        o += (size_t)got;
+    }
+    s->pos += (int64_t)o;
+    return (int64_t)o;
+}
+
+/* the stored file changes in place when nothing else holds its bytes (a value read before keeps what it was) */
+static void fw_put_fake(FrSlot* s, const void* p, size_t n) {
+    HuaVal key = hua_text(s->fkey);
+    if (!hua_map_contains(*s->fbox, key)) hua_map_set(s->fbox, key, hua_bytes_n("", 0));
+    HuaVal* at = hua_index_ptr(s->fbox, key);
+    const void* old; size_t len;
+    cf_data(*at, &old, &len);
+    size_t from = (size_t)s->pos, need = from + n > len ? from + n : len;
+    HuaBytes* y;
+    if (at->tag == HUA_BYTES && at->as.y && at->as.y->rc == 1) {
+        y = at->as.y;
+        if (need > len) at->as.y = y = (HuaBytes*)xrealloc(y, sizeof(HuaBytes) + need + 1);
+    } else {
+        y = (HuaBytes*)xmalloc(sizeof(HuaBytes) + need + 1);
+        y->rc = 1;
+        memcpy(y->data, old, len);
+        HuaVal was = *at, v = {0};
+        v.tag = HUA_BYTES;
+        v.as.y = y;
+        *at = v;
+        hua_drop(was);
+    }
+    if (from > len) memset(y->data + len, 0, from - len);
+    memcpy(y->data + from, p, n);
+    y->len = (int64_t)need;
+    y->data[need] = 0;
+    ffs_stamp(s->fbox, s->fkey);
+}
+
+/* all n bytes at the position; NULL, or why it failed (a part may have been written) */
+static const char* fw_put(FrSlot* s, const void* p, size_t n) {
+    if (n == 0) return NULL;
+    if (n > (uint64_t)(INT64_MAX - s->pos)) return "the file would be too large";
+    if (s->fbox) { fw_put_fake(s, p, n); s->pos += (int64_t)n; return NULL; }
+    for (size_t o = 0; o < n;) {
+        size_t want = n - o < FW_PIECE ? n - o : FW_PIECE;
+#ifdef _WIN32
+        DWORD put = 0;
+        if (!WriteFile(s->h, (const char*)p + o, (DWORD)want, &put, NULL) || put == 0) {
+            DWORD e = GetLastError();
+            return e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? FW_FULL_WHY : e == ERROR_FILE_TOO_LARGE ? "the file would be too large" : "cannot write to the file";
+        }
+#else
+        ssize_t put = write(s->h, (const char*)p + o, want);
+        if (put < 0 && errno == EINTR) continue;
+        if (put <= 0) return put == 0 || errno == ENOSPC || errno == EDQUOT ? FW_FULL_WHY : errno == EFBIG ? "the file would be too large" : "cannot write to the file";
+#endif
+        o += (size_t)put;
+        s->pos += (int64_t)put;
+    }
+    return NULL;
+}
+
+static void fw_renamed(HuaVal* mpp, const char* from, const char* to) {
+    HuaVal* own = NULL;
+    for (int i = 0; i < g_fr_cap; i++) {
+        FrSlot* s = &g_fr[i];
+        if (!s->used || s->fbox != mpp || strcmp(s->fkey, from) != 0) continue;
+        if (to) {
+            char* k = (char*)malloc(strlen(to) + 1);
+            if (!k) hua_fault("R809", "out of memory");
+            strcpy(k, to);
+            free(s->fkey);
+            s->fkey = k;
+            continue;
+        }
+        if (!own) {   /* the file lives on for the ids that have it open, on a disk of its own */
+            HuaVal mp = hua_map_new(), v = hua_map_get(*mpp, hua_text(from));
+            if (v.as.opt.has) hua_map_set(&mp, hua_text(from), *v.as.opt.inner);
+            own = make_cap_box(mp);
+        } else keep_cap_box(own);
+        s->fbox = own;
+        drop_cap_box(mpp);
+    }
+}
+
+static HuaVal fw_open(HuaVal cap, HuaVal path, bool update) {
+    WIN_NAME(cap, path);
+    if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(path);
+    bool den = false, confined = cap_confined(cap);
+    HuaVal* fake = cap.tag == HUA_CAP ? cap.as.cap->fake_files : NULL;
+    HuaVal full = (cap.tag == HUA_CAP && !confined) ? cap_join(cap, path.as.t, &den) : path;
+    if (den) return fs_denied(path);
+    int slot = fr_slot();
+    if (slot < 0) return fr_failed(path.as.t, "too many open files");
+    FrSlot* s = &g_fr[slot];
+    memset(s, 0, sizeof(*s));
+    if (fake) {
+        FfsPath c = ffs_canon(*fake, full.as.t, true);
+        const char* why = !c.bad && ffs_dir(*fake, c.p) ? "it is a folder" : !c.bad && c.slash ? "cannot write file" : NULL;
+        bool lost = c.bad;
+        if (!lost && !why) {
+            char* par = ffs_parent(c.p);
+            lost = !ffs_dir(*fake, par);
+            xfree(par);
+        }
+        if (!lost && !why) {
+            if (!update || !ffs_file(*fake, c.p)) { hua_map_set(fake, hua_text(c.p), hua_bytes_n("", 0)); ffs_stamp(fake, c.p); }
+            s->fkey = (char*)malloc(strlen(c.p) + 1);
+            if (!s->fkey) hua_fault("R809", "out of memory");
+            strcpy(s->fkey, c.p);
+        }
+        xfree(c.p);
+        if (why) return fs_failed(path, why);
+        if (lost) return fs_notfound(path);
+    } else {
+        bool dangling = false, folder = false, slash = false, out = false;
+        int e = 0;
+        if (confined) {
+            CfAt at;
+            int rc = cf_find(cap, path.as.t, CF_FOLLOW, &at);
+            s->h = rc == 0 ? cf_open_rw(&at, update) : DH_NONE;
+            e = errno;
+            if (s->h == DH_NONE) {
+                out = rc == CF_OUT || (rc == 0 && e == ELOOP);
+                if (rc == 0) { CfSt st; cf_stat(&at, &st); folder = st.dir; slash = at.slash; dangling = at.via_link && e == ENOENT; }
+            }
+            cf_done(&at);
+        } else {
+            size_t n = strlen(full.as.t);
+            slash = n > 0 && CF_SEP(full.as.t[n - 1]);
+            s->h = slash ? DH_NONE : fw_open_path(full.as.t, update, &dangling);
+            e = errno;
+            if (s->h == DH_NONE) folder = fw_is_folder(full.as.t);
+        }
+        if (s->h == DH_NONE) {
+            if (out) return fs_denied(path);
+            if (dangling) return fs_failed(path, DANGLING_WHY);
+            if (folder) return fs_failed(path, "it is a folder");
+            if (!slash && (e == ENOENT || e == ENOTDIR)) return fs_notfound(path);
+            return fs_failed(path, slash ? "cannot write file" : e == ENOSPC ? FW_FULL_WHY : e == EMFILE || e == ENFILE ? "too many open files" : "cannot write file");
+        }
+        s->has_h = true;
+    }
+    s->path = (char*)malloc(strlen(path.as.t) + 1);
+    if (!s->path) hua_fault("R809", "out of memory");
+    strcpy(s->path, path.as.t);
+    s->fbox = keep_cap_box(fake);
+    s->kind = update ? FW_UPDATE : FW_WRITE;
+    s->used = true; s->gen = ++g_fr_gen;
+    if (!g_fr_atexit) { atexit(fr_cleanup); g_fr_atexit = true; }
+    return hua_pass(hua_int((s->gen << FR_ID_BITS) | (slot + 1)));
+}
+
+HuaVal hua_cap_open_write(HuaVal cap, HuaVal path) { return fw_open(cap, path, false); }
+HuaVal hua_cap_open_update(HuaVal cap, HuaVal path) { return fw_open(cap, path, true); }
+
+HuaVal hua_cap_write_chunk(HuaVal cap, HuaVal id, HuaVal data) {
+    (void)cap;
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed("", "no such open file");
+    if (s->kind == FR_READ) return fr_failed(s->path, FW_READ_ONLY);
+    const void* p; size_t n;
+    cf_data(data, &p, &n);
+    const char* why = fw_put(s, p, n);
+    return why ? fr_failed(s->path, why) : hua_pass(hua_nothing());
+}
+
+/* move to `to` bytes from the start, or (from_end) to the end; the new position, or -1 */
+static int64_t fr_move(FrSlot* s, int64_t to, bool from_end) {
+    if (s->fbox) {
+        if (from_end) {
+            HuaVal v = hua_map_get(*s->fbox, hua_text(s->fkey));
+            const void* p; size_t len = 0;
+            if (v.as.opt.has) cf_data(*v.as.opt.inner, &p, &len);
+            to = (int64_t)len;
+        }
+        return s->pos = to;
+    }
+    if (s->has_h) {
+#ifdef _WIN32
+        LARGE_INTEGER d, now;
+        d.QuadPart = from_end ? 0 : to;
+        if (!SetFilePointerEx(s->h, d, &now, from_end ? FILE_END : FILE_BEGIN)) return -1;
+        return s->pos = (int64_t)now.QuadPart;
+#else
+        off_t now = lseek(s->h, from_end ? 0 : (off_t)to, from_end ? SEEK_END : SEEK_SET);
+        return now < 0 ? -1 : (s->pos = (int64_t)now);
+#endif
+    }
+    if (s->f) {
+#ifdef _WIN32
+        if (_fseeki64(s->f, from_end ? 0 : (long long)to, from_end ? SEEK_END : SEEK_SET) != 0) return -1;
+        if (from_end) to = (int64_t)_ftelli64(s->f);
+#else
+        if (fseeko(s->f, from_end ? 0 : (off_t)to, from_end ? SEEK_END : SEEK_SET) != 0) return -1;
+        if (from_end) to = (int64_t)ftello(s->f);
+#endif
+    } else {
+        if (from_end) to = (int64_t)s->flen;
+        s->fpos = (size_t)to;
+    }
+    s->bpos = s->blen = 0;
+    s->at_start = to == 0;   /* a BOM is dropped there again */
+    return to;
+}
+
+HuaVal hua_cap_seek(HuaVal cap, HuaVal id, HuaVal pos) {
+    (void)cap;
+    if (pos.as.i < 0) hua_fault("R814", "seek: the position cannot be negative");
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed("", "no such open file");
+    return fr_move(s, pos.as.i, false) < 0 ? fr_failed(s->path, "cannot move to that position") : hua_pass(hua_nothing());
+}
+
+HuaVal hua_cap_seek_end(HuaVal cap, HuaVal id) {
+    (void)cap;
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed("", "no such open file");
+    int64_t at = fr_move(s, 0, true);
+    return at < 0 ? fr_failed(s->path, "cannot move to that position") : hua_pass(hua_int(at));
+}
+
+HuaVal hua_cap_pos(HuaVal cap, HuaVal id) {
+    (void)cap;
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed("", "no such open file");
+    int64_t at = s->pos;
+    if (s->kind == FR_READ) {
+#ifdef _WIN32
+        at = s->f ? (int64_t)_ftelli64(s->f) : (int64_t)s->fpos;
+#else
+        at = s->f ? (int64_t)ftello(s->f) : (int64_t)s->fpos;
+#endif
+        if (at < 0) return fr_failed(s->path, "this file has no position");
+        at -= (int64_t)(s->blen - s->bpos);
+    }
+    return hua_pass(hua_int(at));
 }
 
 HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
@@ -13858,11 +14185,16 @@ HuaVal hua_cap_read_chunk(HuaVal cap, HuaVal id, HuaVal max) {
     int64_t want = (max.tag == HUA_INT) ? max.as.i : 0;
     if (want < 1) return fr_failed(s->path, "the chunk size must be at least 1");
     if (want > (int64_t)8 * 1024 * 1024) want = (int64_t)8 * 1024 * 1024;
+    if (s->kind == FW_WRITE) return fr_failed(s->path, FW_WRITE_ONLY);
     s->at_start = false;
     unsigned char* out = (unsigned char*)malloc((size_t)want);
     if (!out) hua_fault("R809", "out of memory");
     size_t o = 0;
-    while (o < (size_t)want) {
+    if (s->kind == FW_UPDATE) {
+        int64_t got = fw_get(s, out, (size_t)want);
+        if (got < 0) { free(out); return fr_failed(s->path, "cannot read the file"); }
+        o = (size_t)got;
+    } else while (o < (size_t)want) {
         int64_t have = fr_fill(s);
         if (have < 0) { free(out); return fr_failed(s->path, "cannot read the file"); }
         if (have == 0) break;
@@ -13879,6 +14211,7 @@ HuaVal hua_cap_read_line(HuaVal cap, HuaVal id) {
     (void)cap;
     FrSlot* s = fr_get(id);
     if (!s) return fr_failed("", "no such open file");
+    if (s->kind != FR_READ) return fr_failed(s->path, s->kind == FW_WRITE ? FW_WRITE_ONLY : "read_line needs a file opened with files.open");
     SB sb = {0};
     bool got_any = false, ended_nl = false;
     for (;;) {
@@ -17603,6 +17936,13 @@ static FILE* cf_fopen(const CfAt* a, CfMode mode, int perm) {
     return cf_stream(h, mode);
 }
 
+/* open_write (update false: emptied) and open_update: made when missing, but not through a link */
+static Dh cf_open_rw(const CfAt* a, bool update) {
+    if (a->slash) { errno = ENOTDIR; return DH_NONE; }
+    ULONG disp = update ? (a->via_link ? 1u : 3u) : (a->via_link ? 4u : 5u);
+    return cf_nt(a->dir, a->name, update ? FILE_GENERIC_READ | FILE_GENERIC_WRITE : FILE_GENERIC_WRITE, disp, CF_NT_FILE, false, NULL);
+}
+
 static int cf_mkdir(const CfAt* a) {
     HANDLE h = cf_nt(a->dir, a->name, FILE_READ_ATTRIBUTES, 2, CF_NT_DIR, false, NULL);
     if (h == DH_NONE) return -1;
@@ -17849,6 +18189,13 @@ static FILE* cf_fopen(const CfAt* a, CfMode mode, int perm) {
     FILE* f = fdopen(fd, mode == CF_R ? "rb" : mode == CF_A ? "ab" : "wb");
     if (!f) close(fd);
     return f;
+}
+
+/* open_write (update false: emptied) and open_update: made when missing, but not through a link */
+static Dh cf_open_rw(const CfAt* a, bool update) {
+    if (a->slash) { errno = ENOTDIR; return DH_NONE; }
+    int how = O_NOFOLLOW | O_CLOEXEC | (update ? O_RDWR : O_WRONLY | O_TRUNC) | (a->via_link ? 0 : O_CREAT);
+    return openat(a->dir, a->name, how, (mode_t)0666);
 }
 
 static int cf_mkdir(const CfAt* a) { return mkdirat(a->dir, a->name, 0777); }

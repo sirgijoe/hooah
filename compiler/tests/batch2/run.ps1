@@ -39,5 +39,23 @@ foreach ($ty in "1", "0") {
     Pop-Location
 }
 
+# 1.1: the story of write_handle.hua in a real folder gives what the fake gives; one leak warning; 5 GB with HUA_BIG=1
+$n++; $o = Invoke-Hua "build `"$D\write_handle.hua`" -OutExe `"$T\wh.exe`""; if ($rc -ne 0) { Write-Bad "build write_handle.hua: $o" }
+New-Item -ItemType Directory -Force "$T\wh" | Out-Null
+$o = @(& "$T\wh.exe" "$T\wh"); if ($LASTEXITCODE -ne 0 -or @($o -match ": same$").Count -ne 7 -or $o -notcontains "64 MB in pieces: true") { Write-Bad "write_handle: $($o -join '|')" }
+$n++; $o = Invoke-Hua "check `"$D\write_leak.hua`""
+if (@([regex]::Matches($o, "is still open when")).Count -ne 1 -or -not $o.Contains('the file from `files.open_write`')) { Write-Bad "write_leak.hua: $o" }
+if ($env:HUA_BIG -eq "1") {
+    $n++; $o = Invoke-Hua "build `"$D\big_file.hua`" -OutExe `"$T\big.exe`""; if ($rc -ne 0) { Write-Bad "build big_file.hua: $o" }
+    $p = Start-Process -FilePath "$T\big.exe" -ArgumentList "`"$T\big.bin`"" -NoNewWindow -PassThru -RedirectStandardOutput "$T\big.txt"
+    $null = $p.Handle; $peak = 0
+    while (-not $p.HasExited) { $p.Refresh(); try { $peak = [Math]::Max($peak, $p.PeakWorkingSet64) } catch { }; Start-Sleep -Milliseconds 20 }
+    $o = (Get-Content -LiteralPath "$T\big.txt") -join "|"
+    Remove-Item -LiteralPath "$T\big.bin" -Force
+    if ($o -ne "5368709120 HEADER67 far34 5368709120") { Write-Bad "big_file: $o" }
+    Write-Host "batch2: 5 GB file, peak memory $([int]($peak / 1024)) KB"
+    if ($peak -eq 0 -or $peak -ge 64MB) { Write-Bad "big_file: peak memory $peak bytes, want under 64 MB" }
+}
+
 if ($script:fail -eq 0) { Write-Host "batch2 (Windows): ok ($n checks)" }
 exit $script:fail

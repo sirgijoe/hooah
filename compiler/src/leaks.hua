@@ -54,6 +54,7 @@ end
 
 // What the capability method `m` on type `bt` opens, or "".
 >> _opens("fs.Read", "open") == "reader"
+>> _opens("fs.Files", "open_update") == "file"
 >> _opens("ui.Ui", "open") == ""
 >> _opens("proc.Runner", "run") == ""
 >> _opens("proc.Runner", "adopt") == ""
@@ -61,6 +62,7 @@ rule _opens(bt Text, m Text) Text
     key = bt + "." + m
     when key
         "fs.Files.open", "fs.Read.open" => return "reader"
+        "fs.Files.open_write", "fs.Files.open_update" => return "file"
         "proc.Runner.start", "proc.Runner.start_rw" => return "program"
         "net.Net.connect", "net.Net.accept" => return "connection"
         "net.Net.listen" => return "listener"

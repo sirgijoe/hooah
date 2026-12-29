@@ -26,5 +26,21 @@ for ty in 1 0; do
   done <$D/faults.expected
 done
 
+# 1.1: the story of write_handle.hua in a real folder gives what the fake gives; one leak warning; 5 GB with HUA_BIG=1
+ok; sh "$HS" build $D/write_handle.hua -o "$T/wh" >"$T/o" 2>&1 || bad "build write_handle.hua: $(flat "$T/o")"
+mkdir "$T/wh.d"; "$T/wh" "$T/wh.d" >"$T/o" 2>&1 || bad "write_handle: $(flat "$T/o")"
+[ "$(grep -c ': same$' "$T/o")" = 7 ] && grep -q '^64 MB in pieces: true$' "$T/o" || bad "write_handle: $(tr '\n' '|' <"$T/o" | head -c 3000)"
+ok; ln -s "$T/nowhere" "$T/wh.d/dangling"; ln -s "$T/wh.d/k.txt" "$T/wh.d/link"; "$T/wh" "$T/wh.d" links >"$T/o" 2>&1
+[ "$(cat "$T/o")" = "it is a link to a file that does not exist|it is a link to a file that does not exist|denied|denied|LINK" ] || bad "write_handle links: $(flat "$T/o")"
+[ -e "$T/nowhere" ] && bad "a file was made through a dangling link"
+ok; sh "$HS" check $D/write_leak.hua >"$T/o" 2>&1; [ "$(grep -c 'is still open when' "$T/o")" = 1 ] && grep -q 'the file from `files.open_write`' "$T/o" || bad "write_leak.hua: $(flat "$T/o")"
+if [ "${HUA_BIG:-0}" = 1 ]; then
+  ok; sh "$HS" build $D/big_file.hua -o "$T/big" >"$T/o" 2>&1 || bad "build big_file.hua: $(flat "$T/o")"
+  if [ "$(uname)" = Darwin ]; then /usr/bin/time -l "$T/big" "$T/big.bin" >"$T/o" 2>&1; kb=$(awk '/maximum resident/ {print int($1/1024)}' "$T/o")
+  else "$T/big" "$T/big.bin" >"$T/o" 2>&1; kb=$(awk '/VmHWM/ {print $2}' "$T/o"); fi
+  rm -f "$T/big.bin"; grep -q '^5368709120 HEADER67 far34 5368709120$' "$T/o" || bad "big_file: $(flat "$T/o")"
+  echo "batch2: 5 GB file, peak memory $kb KB"; [ "${kb:-999999}" -lt 65536 ] || bad "big_file: peak memory $kb KB, want under 64 MB"
+fi
+
 [ $fail -eq 0 ] && echo "batch2: ok ($n checks)"
 exit $fail

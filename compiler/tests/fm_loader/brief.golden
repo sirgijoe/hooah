@@ -590,6 +590,7 @@
 
 ## FM Capabilities & Stdlib
 - `fs` streaming (a file larger than memory): `id = files.open(p)?` -> Int (`fs.NotFound` for a missing file or a folder, `fs.Denied` outside a limited capability; also on `fs.Read`), `files.read_chunk(id, max)` -> `Bytes? fails fs.Error` (exactly `max` bytes unless the end came first, at most 8 MB; `Absent` at the end), `files.read_line(id)` -> `Text? fails fs.Error` (no `\n` / `\r\n`; the last line even with no newline; a leading BOM dropped; a NUL byte or a line over 64 MB is `fs.Failed`), `files.close(id)`; chunks and lines mix on one reader; a bad or closed id is `fs.Failed`; the fake reads a snapshot of the stored file.
+- Written piece by piece: `id = files.open_write(p)?` (made or emptied) or `files.open_update(p)?` (read and write, nothing emptied), `files.write_chunk(id, data)?` (Text or Bytes), `files.seek(id, pos)?`, `files.seek_end(id)?` / `files.pos(id)?` -> Int, `files.close(id)`.
 #### topic path
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**

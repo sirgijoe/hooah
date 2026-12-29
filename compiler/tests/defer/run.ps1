@@ -34,6 +34,7 @@ function Harness($name, $ty, $open, $make, $body, $want) {
 }
 function Loop($k, $open) { "    good = 0`n    each i from 0..$k`n        id = $open`n        if id > 0`n            good += 1`n        end`n    end`n    good" }
 Harness "reader" "fs.Files" 'h.open("f").or(0)' 'fs.fake({"f": "x"})' "    top = 0`n    each i from 0..30`n        id = h.open(`"f`").or(0)`n        top = id % 1048576`n    end`n    top" 30
+Harness "writer" "fs.Files" 'h.open_write("f").or(0)' 'fs.fake({})' "    top = 0`n    each i from 0..30`n        id = h.open_write(`"f`").or(0)`n        top = id % 1048576`n    end`n    top" 30
 Harness "socket" "net.Net" 'h.listen("127.0.0.1:0").or(0)' 'net.fake()' (Loop 30 'h.listen("127.0.0.1:0").or(0)') 30
 Harness "program" "proc.Runner" 'h.start("x", [], "")' 'proc.fake({"x": "y"})' (Loop 16 'h.start("x", [], "")') 16
 Harness "job" "jobs.Runner" 'h.copy("a", "b")' 'jobs.fake({"a": ["x"]})' (Loop 24 'h.copy("a", "b")') 24

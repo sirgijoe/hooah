@@ -3,3 +3,4 @@ u_rem	fault[R802]
 float_inf	fault[R806]
 float_nan	fault[R806]
 float_minus_inf	fault[R806]
+seek	fault[R814]: seek: the position cannot be negative

@@ -4173,6 +4173,12 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if mname == "close" and args.len == 1
                             return f"hua_cap_close_file({be}, {_emit_expr(ctx, args[0])})"
                         end
+                        if mname in ["open_write", "open_update", "seek_end", "pos"] and args.len == 1
+                            return f"hua_cap_{mname}({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        if mname in ["write_chunk", "seek"] and args.len == 2
+                            return f"hua_cap_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                        end
                     end
                     if ctx.prog.exprs[base_id].ty == "jobs.Runner"
                         if mname == "copy" and args.len == 2

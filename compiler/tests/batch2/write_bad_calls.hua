@@ -1,0 +1,9 @@
+// must be rejected: an fs.Read cannot open for writing or write; write_chunk takes Text or Bytes
+rule f(r fs.Read, files fs.Files) Int
+    _ = r.open_write("a")
+    _ = r.open_update("a")
+    _ = r.write_chunk(1, "x")
+    _ = files.write_chunk(1, 5)
+    _ = files.seek("1", 0)
+    0
+end
