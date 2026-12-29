@@ -35,7 +35,7 @@
     },
     "httpd": {
       "version": "0.1.0",
-      "manifest": "sha256:12ea7b2f33ad7dd07c17de4aafb43b199bab3f4679ed9ca551833272bf69c1fb"
+      "manifest": "sha256:efd1b6fadb5bd6661b1c22290dfbb97fb79316c8386b1c27c567772638d7e7be"
     },
     "image": {
       "version": "0.1.0",
@@ -119,7 +119,7 @@
     },
     "stream": {
       "version": "0.1.0",
-      "manifest": "sha256:191292e860c90c8190cf1bc354d00d5edaf4515d9db773d3cf19f071c8294547"
+      "manifest": "sha256:22f3d1afcdef74efea13c83df6e90685a1b0a15c158e9f4745c50adb592b1682"
     },
     "sysinfo": {
       "version": "0.1.0",
@@ -135,7 +135,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:9e9dafef8ba262b3a88c6c54f00721d49c8908e7eaf00631ef79cb1d887e3594"
+      "manifest": "sha256:07e7967fddb4bb7ce33c6199d0b73614e8186ef2ae84035abd07ca6a95ae72cc"
     },
     "toml": {
       "version": "0.1.0",

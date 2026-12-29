@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "actok",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "action"
+  ],
+  "requires": [],
+  "modules": [
+    "actok"
+  ],
+  "fm": "FM-actok.md",
+  "fake": "",
+  "files": {
+    "actok.hua": "sha256:c1e9b9f27cfd5ac45e05128c279130a64945838996805723eab36e65835a0035",
+    "FM-actok.md": "sha256:ec918e75499f1768a3bce03136f4495eeffbee9423f13d0b9800cc9e6d5d250a"
+  }
+}

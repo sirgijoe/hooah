@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "plugins": {
+    "../plugins/actnat": {
+      "version": "1.0.0",
+      "manifest": "sha256:38d0e0eb890626e32a6ccd94c92472f597a68835318e0afe500a47a642890dbf"
+    }
+  }
+}

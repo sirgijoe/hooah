@@ -17,7 +17,7 @@ HUA_CC="$T/cc" sh "$HS" build $D/live.hua -o "$T/live" >"$T/o" 2>&1 || { echo "F
 export ASAN_OPTIONS="$OPTS"
 timeout 60 "$T/live" mixed live >"$T/o" 2>&1; oks "$T/o" 23 "a socket, a child and a timer in one wait"
 timeout 60 "$T/live" many live >"$T/o" 2>&1; oks "$T/o" 1 "40 connections and 12 children"
-timeout 90 "$T/live" idle live $((SECS * 1000)) >"$T/o" 2>&1; oks "$T/o" 1 "idle"
+timeout 90 "$T/live" idle live $((SECS * 1000)) >"$T/o" 2>&1; oks "$T/o" 4 "idle"
 w=$(sed '1,/^idle from here/d' "$T/o" | grep -c '^ev: wake'); n=$((n+1)); [ "$w" -eq 1 ] || bad "idle for $SECS s: the wait came back $w times, not once"
 for sig in INT TERM; do
   "$T/live" stop live >"$T/o" 2>&1 & P=$!
@@ -26,9 +26,16 @@ for sig in INT TERM; do
 done
 HUA_CC="$T/cc" sh "$HS" test $D/loop_fake.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '15 passed, 0 failed' "$T/o" && ! grep -q Sanitizer "$T/o" || bad "loop_fake.hua under the sanitizers: $(tail -5 "$T/o" | tr '\n' '|')"
 sh "$HS" build $D/faults.hua -o "$T/faults" >/dev/null 2>&1
-i=0; for want in "would wait for ever" "would wait for ever" "cannot watch a fake network" "cannot watch a real network" "1 millisecond to 366 days" "needs a fake clock" "fake_source is a test call" "fake_post is a test call" "fake_post_in is a test call" "at least 1 thing" "no fake_source of this loop gave this id" "must be 0 ms or more" "only the ids that its own fake_source gave"; do
+i=0; for want in "would wait for ever" "would wait for ever" "cannot watch a fake network" "cannot watch a real network" "1 millisecond to 366 days" "needs a fake clock" "fake_source is a test call" "fake_post is a test call" "fake_post_in is a test call" "at least 1 thing" "no fake_source of this loop gave this id" "must be 0 ms or more" "only the ids that its own fake_source gave" "0 milliseconds to 366 days" "no timer of this loop has this id" "no timer of this loop has this id" "would wait for ever"; do
   "$T/faults" $i >"$T/o" 2>&1; n=$((n+1)); grep -Fq "fault[R814]" "$T/o" && grep -Fq "$want" "$T/o" || bad "faults $i: $(cat "$T/o")"; i=$((i+1))
 done
+
+# a million timers that fire once leave nothing behind (without the sanitizers, which keep freed memory)
+sh "$HS" build $D/live.hua -o "$T/plain" >/dev/null 2>&1
+if [ "$(uname)" = Darwin ]; then /usr/bin/time -l "$T/plain" gone x >"$T/o" 2>&1; kb=$(awk '/maximum resident/ {print int($1/1024)}' "$T/o")
+else "$T/plain" gone x >"$T/o" 2>&1; kb=$(awk '/VmHWM/ {print $2}' "$T/o"); fi
+oks "$T/o" 1 "a million timers that fire once"; n=$((n+1)); [ "${kb:-99999}" -lt 20000 ] || bad "a million timers that fire once take $kb KB"
+HUA_CC="$T/cc" sh "$HS" test $D/cancel.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '9 passed, 0 failed' "$T/o" && ! grep -q Sanitizer "$T/o" || bad "cancel.hua under the sanitizers: $(tail -5 "$T/o" | tr '\n' '|')"
 
 # what the window thread of Windows shares with the program, under the thread sanitizer
 if [ "$(uname)" = Linux ] && printf 'int main(void){return 0;}' >"$T/t.c" && cc -fsanitize=thread "$T/t.c" -o "$T/t" 2>/dev/null && "$T/t" 2>/dev/null; then

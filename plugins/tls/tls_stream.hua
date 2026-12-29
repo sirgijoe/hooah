@@ -21,7 +21,7 @@ rule of_conn(n net.Net, id Int, sess tls_raw.Session, plain Bool) stream.Stream
         return base
     end
     at = Cell(_Late(Bytes(""), Bytes(""), false, true))
-    stream.Stream(id, (max, ms) => _read(n, id, sess, at, max, ms), (buf, ms) => _write(n, id, sess, at, buf, ms), () => _close(n, id, sess, at), base.watch)
+    stream.Stream(id, (max, ms) => _read(n, id, sess, at, max, ms), (buf, ms) => _write(n, id, sess, at, buf, ms), () => _close(n, id, sess, at), base.watch, base.unwatch)
 end
 
 rule _why(e net.Error) stream.Error
@@ -204,7 +204,7 @@ end
 rule of_listener(n net.Net, listener Int, cert Bytes, key Bytes) stream.Listener
     base = stream.listen_net(n, listener)
     open = Cell(true)
-    stream.Listener(listener, ms => _accept(n, listener, open, cert, key, ms), () => _stop(n, listener, open), base.watch)
+    stream.Listener(listener, ms => _accept(n, listener, open, cert, key, ms), () => _stop(n, listener, open), base.watch, base.unwatch)
 end
 
 rule _stop(n net.Net, listener Int, open Cell<Bool>)

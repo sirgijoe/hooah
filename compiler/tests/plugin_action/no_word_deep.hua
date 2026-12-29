@@ -1,0 +1,6 @@
+// a plugin that takes a record with an action far inside needs the word
+use actdeep
+
+rule main(sys)
+    sys.print(actdeep.size(2))
+end

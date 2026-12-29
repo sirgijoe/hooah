@@ -1193,6 +1193,7 @@ pass	plugins/httpd/tests/all.hua	223 examples: 223 passed
 pass	plugins/httpd/tests/server.hua	70 examples: 70 passed
 pass	plugins/httpd/tests/hostile.hua	39 examples: 39 passed
 pass	plugins/httpd/tests/use_httpd.hua	18 examples: 18 passed
+pass	plugins/httpd/tests/service.hua	33 examples: 33 passed
 # idle.hua needs real sockets and is run by compiler/tests/l4; here it is only checked
 probe	plugins/httpd/tests/idle.hua
 probe	plugins/httpd/tests/slow_reader.hua
@@ -1338,8 +1339,8 @@ pass	plugins/audio/tests/flac_overflow.hua	53 examples: 53 passed
 probe	plugins/audio/tests/real_disk.hua
 # tls plugin (G1): TLS 1.2 / 1.3 client and server over sys.net on vendored Mbed TLS 4.2.0; the real-socket (openssl s_server), fuzz, sanitizer, cache and cross-compile checks are compiler/tests/tls_plugin/run.sh
 pass	plugins/tls/tests/all.hua	119 examples: 119 passed
-pass	plugins/tls/tests/streams.hua	7 examples: 7 passed
-pass	plugins/stream/tests/all.hua	9 examples: 9 passed
+pass	plugins/tls/tests/streams.hua	8 examples: 8 passed
+pass	plugins/stream/tests/all.hua	13 examples: 13 passed
 # the stream plugin over sockets, TLS and a child: compiler/tests/stream_plugin/run.sh
 pass	plugins/stream/tests/page.hua	3 examples: 3 passed
 probe	plugins/tls/tests/real_net.hua
@@ -2608,7 +2609,7 @@ support	compiler/tests/big_tests/few.hua
 reject	compiler/tests/codex1/bad_local_absent.hua	is a value
 reject	compiler/tests/codex1/bad_param_variant.hua	is a value
 pass	compiler/tests/codex1/regex_split_empty.hua	5 examples: 5 passed
-reject	compiler/tests/codex1/plug/entry.hua	an `action` may hold any capability
+reject	compiler/tests/codex1/plug/entry.hua	which is or holds an `action`; an action may hold any capability
 pass	compiler/tests/codex1/short_circuit_sibling.hua	3 examples: 3 passed
 pass	compiler/tests/codex1/regex_deep.hua	3 examples: 3 passed
 support	compiler/tests/codex1/plug/plugins/deep/deep.hua
@@ -2768,6 +2769,7 @@ pass	compiler/tests/events/clock_us.hua	3 examples: 3 passed
 reject	compiler/tests/events/bad_clock_us_text.hua	`.mono_us` reads a clock, found `Text`
 pass	compiler/tests/events/loop_fake.hua	15 examples: 15 passed
 pass	compiler/tests/events/fake_post.hua	7 examples: 7 passed
+pass	compiler/tests/events/cancel.hua	9 examples: 9 passed
 probe	compiler/tests/events/live.hua
 probe	compiler/tests/events/faults.hua
 probe	compiler/tests/events/live_ui.hua
@@ -2793,6 +2795,32 @@ probe	compiler/tests/local_socks/leak.hua	the connection from `l.connect` on lin
 reject	compiler/tests/local_socks/reject_kind.hua	argument `l` of `open` expects local.Local, found net.Net
 reject	compiler/tests/local_socks/reject_watch.hua	argument 1 of `event.Loop.watch_net` must be net.Net, found local.Local
 reject	compiler/tests/local_socks/reject_udp.hua	`local.Local` has no method `.udp_bind(..)`
+# the `needs` word `action`; also compiler/tests/plugin_action/run.sh
+support	compiler/tests/plugin_action/plugins/actbare/actbare.hua
+reject	compiler/tests/plugin_action/no_word_bare.hua	plugin `actbare`: rule `go` takes `action()`, which is or holds an `action`; an action may hold any capability: add "action" to needs, or take a `rule` value
+support	compiler/tests/plugin_action/plugins/actlist/actlist.hua
+reject	compiler/tests/plugin_action/no_word_list.hua	plugin `actlist`: rule `go` takes `[action(Int)]`, which is or holds an `action`; an action may hold any capability: add "action" to needs, or take a `rule` value
+support	compiler/tests/plugin_action/plugins/actdeep/actdeep.hua
+reject	compiler/tests/plugin_action/no_word_deep.hua	plugin `actdeep`: rule `go` takes `Window`, which is or holds an `action`; an action may hold any capability: add "action" to needs, or take a `rule` value
+support	plugins/stream/tests/no_word/plugins/actstream/actstream.hua
+reject	plugins/stream/tests/no_word/entry.hua	plugin `actstream`: rule `go` takes `stream.Stream`, which is or holds an `action`; an action may hold any capability: add "action" to needs, or take a `rule` value
+support	compiler/tests/plugin_action/plugins/actok/actok.hua
+pass	compiler/tests/plugin_action/with_word.hua	2 examples: 2 passed
+support	compiler/tests/plugin_action/plugins/actunused/actunused.hua
+reject	compiler/tests/plugin_action/word_unused.hua	plugin `actunused` lists "action" in needs but no rule takes it
+support	compiler/tests/plugin_action/plugins/actword/actword.hua
+reject	compiler/tests/plugin_action/word_unknown.hua	needs lists `actions`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, local, audio, mic, midi, ui, action
+support	compiler/tests/plugin_action/plugins/actsys/actsys.hua
+reject	compiler/tests/plugin_action/still_system.hua	rule `all` takes `System`; a plugin gets authority only through the capabilities in `needs`
+support	compiler/tests/plugin_action/plugins/actout/actout.hua
+reject	compiler/tests/plugin_action/still_out.hua	rule `all` takes `io.Out`; a plugin gets authority only through the capabilities in `needs`
+support	compiler/tests/plugin_action/plugins/actpick/actpick.hua
+reject	compiler/tests/plugin_action/still_picker.hua	rule `all` takes `dialogs.Picker`; a plugin cannot open dialogs
+support	compiler/tests/plugin_action/plugins/actfiles/actfiles.hua
+reject	compiler/tests/plugin_action/still_files.hua	plugin `actfiles` takes `fs.Files` in rule `all` but plugin.json needs only ["action"]; add "fs" to needs or remove the parameter
+support	compiler/tests/plugin_action/native/plugins/actnat/actnat.hua
+support	compiler/tests/plugin_action/native/plugins/actnat/actnat_raw.hua
+reject	compiler/tests/plugin_action/native/entry.hua	native rule `bad`: parameter `f action()` cannot cross to C
 # sys.audio, sys.mic, sys.midi (module sound); also compiler/tests/sound_caps/run.sh
 pass	compiler/tests/sound_caps/entry.hua	3 examples: 3 passed
 support	compiler/tests/sound_caps/plugins/snddemo/snddemo.hua

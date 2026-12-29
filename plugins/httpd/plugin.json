@@ -6,10 +6,13 @@
   "hua": "3.0",
   "needs": [
     "net",
-    "signal"
+    "signal",
+    "event",
+    "action"
   ],
   "requires": [
-    "url 0.1.0"
+    "url 0.1.0",
+    "stream 0.1.0"
   ],
   "modules": [
     "httpd"
@@ -17,7 +20,7 @@
   "fm": "FM-httpd.md",
   "fake": "",
   "files": {
-    "httpd.hua": "sha256:ff0518a166161e45a54129f7e773f7b848297259010deb813e438f2a6b555d28",
-    "FM-httpd.md": "sha256:ac1fe276a4b0feb9d38466fb757ce2ee03184f1400d9139e1c33f867b6120a4e"
+    "httpd.hua": "sha256:24fe4c2b8914632dede7c3ffd3b32fa0811517c569114f5b3ce6462e70f8a16e",
+    "FM-httpd.md": "sha256:296c068caf7b2a0a39d872f9f4118a5ed01353edad40b991eefe13e4e0e3dcc2"
   }
 }

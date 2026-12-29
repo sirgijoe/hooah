@@ -1,0 +1,10 @@
+// actlist: takes a list of actions, and its needs do not say so.
+rule go(fs [action(Int)])
+    each f from fs
+        f(1)
+    end
+end
+
+rule size(n Int) Int
+    n * 2
+end

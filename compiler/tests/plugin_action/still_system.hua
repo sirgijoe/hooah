@@ -1,0 +1,6 @@
+// `action` is not a wildcard: System
+use actsys
+
+rule main(sys)
+    sys.print(actsys.size(2))
+end

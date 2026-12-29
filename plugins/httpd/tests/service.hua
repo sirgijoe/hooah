@@ -1,0 +1,269 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/httpd/tests/service.hua
+// The server over streams and one event loop, on net.fake() and event.fake(): nothing sleeps. Real sockets, TLS and local sockets:
+// plugins/stream/tests/page.hua, run by compiler/tests/stream_plugin.
+use event
+use httpd
+use net
+use signal
+use stream
+use time
+
+rule handle(req httpd.Request) httpd.Response
+    when req.path
+        "/hello" => httpd.text_response(200, "hello")
+        "/echo" => httpd.bytes_response(200, "application/octet-stream", req.body)
+        "/long" => httpd.text_response(200, "0123456789".repeat(5000))
+        _ => httpd.not_found()
+    end
+end
+
+data World
+    n net.Net
+    ev event.Loop
+    clock time.Clock
+    svc httpd.Service
+    srv Int
+end
+
+rule world(lim httpd.Limits) World
+    n = net.fake()
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    id = n.listen("srv.test:80").or(0)
+    lis = stream.listen_net(n, id)
+    svc = httpd.serve(ev, lis, lim)
+    World(n, ev, clock, svc, id)
+end
+
+// one event and the turn it gives
+rule heard(w World, svc httpd.Service) httpd.Turned
+    e = w.ev.next(httpd.wait_ms(svc, 5))
+    httpd.turn(svc, e)
+end
+
+rule client(w World) Int
+    w.n.connect("srv.test:80", 0).or(0)
+end
+
+rule send(w World, c Int, raw Text)
+    _ = w.n.write(c, raw)
+end
+
+rule got(n net.Net, c Int) Text
+    out = Bytes("")
+    while true
+        b = n.read(c, 65536, 0).or(Bytes(""))
+        if b.is_empty
+            break
+        end
+        out = out.concat(b)
+    end
+    out.as_text.or("<binary>").replace("\r\n", "|")
+end
+
+rule closed(n net.Net, c Int) Bool
+    when n.read(c, 10, 0)
+        Pass(b) => b.is_empty
+        Fail(_) => false
+    end
+end
+
+// turns until nothing more can happen (or `most` turns), each job answered
+rule run(w World, most Int) httpd.Service
+    svc = w.svc
+    each i from 0..most
+        e = w.ev.next(httpd.wait_ms(svc, 5))
+        t = httpd.turn(svc, e)
+        svc = t.service
+        each job from t.jobs
+            svc = httpd.reply(svc, job, handle(job.req))
+        end
+        if t.done or (e == event.Idle and httpd.wait_ms(svc, 5) == 5)
+            break
+        end
+    end
+    svc
+end
+
+rule finish(w World, svc httpd.Service, cs [Int]) Bool
+    each c from cs
+        w.n.close(c)
+    end
+    t = httpd.turn(httpd.stop(svc), event.Stop)
+    t.done and w.n.local_port(w.srv) == 0
+end
+
+GET = "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n"
+HELLO = "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 5|server: hooah-httpd||hello"
+
+// ---- the same bytes as `step` and `respond` give
+
+rule by_turn(raw Text, lim httpd.Limits) Text
+    w = world(lim)
+    c = client(w)
+    send(w, c, raw)
+    svc = run(w, 100)
+    back = got(w.n, c)
+    shut = closed(w.n, c)
+    good = finish(w, svc, [c])
+    f"{back} closed={shut} {good}"
+end
+
+rule by_step(raw Text, lim httpd.Limits) Text
+    n = net.fake()
+    id = n.listen("srv.test:80").or(0)
+    srv = httpd.new_server(id, lim)
+    stop = signal.fake()
+    c = n.connect("srv.test:80", 0).or(0)
+    _ = n.write(c, raw)
+    each i from 0..100
+        st = httpd.step(n, srv, stop, 0)
+        srv = st.server
+        each job from st.jobs
+            srv = httpd.respond(n, srv, job, handle(job.req))
+        end
+    end
+    back = got(n, c)
+    shut = closed(n, c)
+    n.close(c)
+    n.close(id)
+    each k from srv.conns
+        n.close(k.id)
+    end
+    f"{back} closed={shut} true"
+end
+
+rule same(raw Text) Bool
+    small = httpd.Limits(200, 400, 8, 20, 3, 5, 16)
+    a = by_turn(raw, httpd.default_limits())
+    b = by_turn(raw, small)
+    a.starts_with("HTTP/1.1 ") and a == by_step(raw, httpd.default_limits()) and b == by_step(raw, small)
+end
+
+>> by_turn(GET, httpd.default_limits()) == HELLO + " closed=false true"
+>> same(GET)
+>> same(GET + GET)
+>> same(GET + GET + GET + GET + GET)
+>> same("HEAD /hello HTTP/1.1\r\nHost: h\r\n\r\n" + GET)
+>> same("GARBAGE\r\n\r\n")
+>> same(GET + "GET /hello HTTP/9.9\r\nHost: h\r\n\r\n" + GET)
+>> same("POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 21\r\n\r\n123456789012345678901")
+>> same("POST /echo HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nhello" + GET)
+>> same("POST /echo HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n" + GET)
+>> same("GET /hello HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n" + GET)
+>> same("GET /hello HTTP/1.0\r\n\r\n")
+>> same("GET /long HTTP/1.1\r\nHost: h\r\n\r\n" + GET)
+>> same("GET /nope HTTP/1.1\r\nHost: h\r\n\r\n")
+
+// ---- events that are not the server's
+
+>> strangers() == [0, 0, 0, 1]
+rule strangers() [Int]
+    w = world(httpd.default_limits())
+    c = client(w)
+    svc = heard(w, w.svc).service
+    send(w, c, GET)
+    out = [Int]()
+    each e from [event.Timer(1), event.Net(9999), event.Idle]
+        t = httpd.turn(svc, e)
+        svc = t.service
+        out.add(t.jobs.len)
+    end
+    // nothing was read: the connection is still reported, and then the request is there
+    t = heard(w, svc)
+    out.add(t.jobs.len)
+    _ = finish(w, httpd.reply(t.service, t.jobs[0], httpd.not_found()), [c])
+    out
+end
+
+// ---- a job that is answered later: what else the client sends wakes nobody until then
+
+>> later() == ["1 job", "idle", "true", "1 job", "idle", "true"]
+rule later() [Text]
+    w = world(httpd.default_limits())
+    c = client(w)
+    send(w, c, GET)
+    out = [Text]()
+    svc = heard(w, w.svc).service
+    each i from 0..2
+        t = heard(w, svc)
+        out.add(f"{t.jobs.len} job")
+        send(w, c, GET)
+        e = w.ev.next(-1)
+        if e == event.Idle
+            out.add("idle")
+        end
+        svc = httpd.reply(t.service, t.jobs[0], handle(t.jobs[0].req))
+        out.add(Text(got(w.n, c) == HELLO))
+    end
+    w.n.close(c)
+    _ = httpd.turn(httpd.stop(svc), event.Stop)
+    out
+end
+
+// ---- stop
+
+// an answer owed at the stop still goes out, and says close; the listener and the idle client are closed at once
+>> stopping() == [true, true, false, true, true, true, true]
+rule stopping() [Bool]
+    w = world(httpd.default_limits())
+    idle = client(w)
+    c = client(w)
+    svc = heard(w, w.svc).service
+    send(w, c, GET)
+    t = heard(w, svc)
+    svc = httpd.stop(httpd.stop(t.service))
+    out = [closed(w.n, idle)]
+    out.add(w.n.connect("srv.test:80", 0).is_fail)
+    t2 = httpd.turn(svc, event.Stop)
+    out.add(t2.done)
+    svc = httpd.reply(t2.service, t.jobs[0], handle(t.jobs[0].req))
+    out.add(httpd.wait_ms(svc, -1) == 0)
+    out.add(httpd.turn(svc, event.Idle).done)
+    out.add(got(w.n, c).contains("|connection: close|"))
+    out.add(closed(w.n, c))
+    w.n.close(idle)
+    w.n.close(c)
+    out
+end
+
+// ---- limits of connections, and a client that goes away
+
+>> crowd() == [false, false, true, true]
+rule crowd() [Bool]
+    w = world(httpd.Limits(200, 400, 8, 20, 3, 2, 16))
+    a = client(w)
+    b = client(w)
+    c = client(w)
+    cs = [a, b, c]
+    svc = run(w, 10)
+    out = [closed(w.n, a)]
+    out.add(closed(w.n, b))
+    out.add(closed(w.n, c))
+    w.n.close(cs[0])
+    w.svc = svc
+    svc = run(w, 10)
+    d = client(w)
+    send(w, d, GET)
+    w.svc = svc
+    svc = run(w, 10)
+    out.add(got(w.n, d) == HELLO)
+    cs.add(d)
+    _ = finish(w, svc, cs)
+    out
+end
+
+// the answer to a client that has gone is dropped quietly
+>> gone()
+rule gone() Bool
+    w = world(httpd.default_limits())
+    c = client(w)
+    send(w, c, GET)
+    svc = heard(w, w.svc).service
+    t = heard(w, svc)
+    w.n.close(c)
+    svc = httpd.reply(t.service, t.jobs[0], handle(t.jobs[0].req))
+    svc = httpd.reply(svc, t.jobs[0], handle(t.jobs[0].req))
+    w.svc = svc
+    finish(w, run(w, 10), [Int]())
+end

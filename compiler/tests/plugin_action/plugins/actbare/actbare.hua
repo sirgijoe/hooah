@@ -1,0 +1,8 @@
+// actbare: takes an action, and its needs do not say so.
+rule go(f action())
+    f()
+end
+
+rule size(n Int) Int
+    n * 2
+end

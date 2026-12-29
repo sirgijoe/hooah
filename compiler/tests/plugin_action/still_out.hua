@@ -1,0 +1,6 @@
+// `action` is not a wildcard: io.Out
+use actout
+
+rule main(sys)
+    sys.print(actout.size(2))
+end

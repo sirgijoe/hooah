@@ -338,9 +338,17 @@ rule idle(out io.Out, ev event.Loop, l local.Local, clock time.Clock, name Text,
     ev.watch_local(l, t.lis)
     ev.watch_local(l, t.a)
     ev.watch_local(l, t.b)
+    // unread bytes on a connection that is not watched for now wake nobody, and are there afterwards
+    l.write(t.a, "unread")?
+    before = ev.next(5000)
+    ev.unwatch_local(l, t.b)
     t0 = clock.mono_ms()
     e = ev.next(ms)
-    say(out, e == event.Idle and clock.mono_ms() - t0 >= ms - 5, f"idle for {ms} ms: {e}")
+    took = clock.mono_ms() - t0
+    ev.watch_local(l, t.b)
+    after = ev.next(5000)
+    good = before == event.Net(t.b) and after == event.Net(t.b) and l.read(t.b, 10, 0)?.len == 6
+    say(out, good and e == event.Idle and took >= ms - 5, f"idle for {ms} ms: {before}, {e}, {after}")
     l.close(t.a)
     l.close(t.b)
     l.close(t.lis)

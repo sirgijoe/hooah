@@ -1,0 +1,14 @@
+// actok: lists `action`, so it may be handed one, or a record that holds one.
+data Button
+    label Text
+    on_press action(Text) Int
+end
+
+rule press(b Button) Int
+    b.on_press(b.label)
+end
+
+rule twice(f action())
+    f()
+    f()
+end

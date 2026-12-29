@@ -1,0 +1,29 @@
+// A plugin that lists `action` in its needs is handed actions, and they run with the capability the program put in them.
+use actok
+use fs
+
+rule save(files fs.Files, name Text) Int
+    files.write(name, "pressed").or(Nothing)
+    files.list("").or([Text]()).len
+end
+
+rule pressed() [Text]
+    files = fs.fake({"a.txt": "one"})
+    n = actok.press(actok.Button("b.txt", name => save(files, name)))
+    [Text(n), files.read("b.txt").or("nothing")]
+end
+
+>> pressed() == ["2", "pressed"]
+
+rule counted() Int
+    hits = Cell(0)
+    actok.twice(() => hits.set(hits.get + 1))
+    hits.get
+end
+
+>> counted() == 2
+
+rule main(sys)
+    out = sys.out
+    actok.twice(() => out.print("said by the plugin"))
+end

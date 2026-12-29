@@ -1,0 +1,6 @@
+// a native rule never takes an action, whatever needs says
+use actnat
+
+rule main(sys)
+    sys.print(actnat.size(2))
+end

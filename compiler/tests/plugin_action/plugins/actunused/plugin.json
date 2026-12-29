@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "actunused",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "action"
+  ],
+  "requires": [],
+  "modules": [
+    "actunused"
+  ],
+  "fm": "FM-actunused.md",
+  "fake": "",
+  "files": {
+    "actunused.hua": "sha256:d5b4db1d48e290015f9000c40007d2694458c25f6156bf2c74277cae785445fb",
+    "FM-actunused.md": "sha256:b45d7fa282d19c8b373d9e45f64c96696eb6d725ccc7060751a188694528b7f9"
+  }
+}

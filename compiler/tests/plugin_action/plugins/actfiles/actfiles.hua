@@ -1,0 +1,14 @@
+// actfiles: a capability still needs its own word.
+use fs
+
+rule go(f action())
+    f()
+end
+
+rule all(files fs.Files) Bool
+    files.exists("a")
+end
+
+rule size(n Int) Int
+    n * 2
+end

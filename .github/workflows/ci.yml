@@ -64,6 +64,7 @@ jobs:
           sh ./compiler/tests/events/run.sh
           sh ./compiler/tests/plugin_threads/run.sh
           sh ./compiler/tests/sound_caps/run.sh
+          sh ./compiler/tests/plugin_action/run.sh
           sh ./compiler/tests/local_socks/run.sh
           sh ./compiler/tests/stream_plugin/run.sh
           sh ./compiler/tests/plugin_window/run.sh

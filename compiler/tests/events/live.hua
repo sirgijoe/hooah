@@ -3,6 +3,7 @@
 //   idle    everything watched and nothing happens for as many ms as the second argument says
 //   stop    waits for a stop request; prints `ready` first (`clean` also writes the file it is given: what signal_win's helper waits for)
 //   child   what the parts start: says a line, waits for one, says another without its newline and ends
+//   gone    a million timers that fire once; prints the peak memory where the system has /proc
 //   many    40 connections and 12 children at once
 use event
 use net
@@ -121,6 +122,27 @@ rule many(out io.Out, ev event.Loop, n net.Net, r proc.Runner, me Text) fails ne
     Pass(Nothing)
 end
 
+rule event_name(e event.Event, conn Int, kid Int) Text
+    if e == event.Net(conn)
+        return "bytes"
+    end
+    if e == event.Proc(kid)
+        return "line"
+    end
+    Text(e)
+end
+
+rule gone(out io.Out, ev event.Loop)
+    beat = ev.timer(1000000)
+    good = true
+    each i from 0..1000000
+        id = ev.timer_once(0)
+        good = ev.next(-1) == event.Timer(id) and good
+    end
+    ev.cancel(beat)
+    say(out, good, "a million timers, each once")
+end
+
 rule main(sys) fails net.Error
     me = path.join(sys.app_dir(), sys.args[1])
     ev = sys.events
@@ -131,21 +153,57 @@ rule main(sys) fails net.Error
             sys.out.write_bytes(Bytes("bye"))
         "mixed" => mixed(sys.out, ev, sys.net, sys.proc, sys.clock, me)?
         "many" => many(sys.out, ev, sys.net, sys.proc, me)?
+        "gone" =>
+            gone(sys.out, ev)
+            when sys.files.read("/proc/self/status")
+                Pass(t) =>
+                    each ln from t.lines
+                        if ln.starts_with("VmHWM")
+                            sys.print(ln)
+                        end
+                    end
+                Fail(_) => Nothing
+            end
         "idle" =>
             n = sys.net
             srv = n.listen("127.0.0.1:0")?
+            defer n.close(srv)
             ev.watch_net(n, srv)
             ev.watch_signal(sys.signals)
             r = sys.proc
             kid = r.start_rw(me, ["child", sys.args[1]], "")
+            defer r.close(kid)
             ev.watch_proc(r, kid)
             first = ev.next(20000)
             _ = r.poll(kid)
+            // unread bytes, a child's unread line and cancelled timers wake nobody either
+            late = r.start_rw(me, ["child", sys.args[1]], "")
+            defer r.close(late)
+            ev.watch_proc(r, late)
+            a = n.connect(f"127.0.0.1:{n.local_port(srv)}", 5000)?
+            defer n.close(a)
+            b = n.accept(srv, 5000)?
+            defer n.close(b)
+            ev.watch_net(n, b)
+            n.write(a, "unread")?
+            e1 = event_name(ev.next(20000), b, late)
+            while e1 == "line"
+                e1 = event_name(ev.next(20000), b, late)
+            end
+            ev.unwatch_net(n, b)
+            e2 = event_name(ev.next(20000), b, late)
+            ev.unwatch_proc(r, late)
+            n.write(a, " more")?
+            ev.cancel(ev.timer(50))
+            ev.cancel(ev.timer_once(50))
+            say(sys.out, e1 == "bytes" and e2 == "line" and ev.next(100) == event.Idle, f"unwatched: {e1}, {e2}")
             sys.warn("idle from here")
             ms = Int(sys.args[2]).or(1000)
             say(sys.out, first == event.Proc(kid) and ev.next(ms) == event.Idle, "idle")
-            r.close(kid)
-            n.close(srv)
+            ev.watch_net(n, b)
+            say(sys.out, ev.next(20000) == event.Net(b) and n.read(b, 100, 0)?.len == 11, "watched again: all the bytes are there")
+            ev.watch_proc(r, late)
+            say(sys.out, ev.next(20000) == event.Proc(late) and r.poll(late) == "up\n", "and the line")
         _ =>
             w = sys.signals
             ev.watch_signal(w)

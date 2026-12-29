@@ -1,0 +1,22 @@
+// actdeep: takes a record that holds an action two levels down, and its needs do not say so.
+data Button
+    label Text
+    on_press action()
+end
+
+data Bar
+    buttons [Button]
+end
+
+data Window
+    title Text
+    bar Bar
+end
+
+rule go(w Window) Int
+    w.bar.buttons.len
+end
+
+rule size(n Int) Int
+    n * 2
+end

@@ -39,6 +39,7 @@ step "plugins with threads"      sh compiler/tests/plugin_threads/run.sh
 step "local sockets"             sh compiler/tests/local_socks/run.sh
 step "stream plugin"             sh compiler/tests/stream_plugin/run.sh
 step "sound, microphone, MIDI"   sh compiler/tests/sound_caps/run.sh
+step "plugins that take actions" sh compiler/tests/plugin_action/run.sh
 step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
 step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh
 step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh

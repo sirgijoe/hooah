@@ -1,0 +1,6 @@
+// the word must be used
+use actunused
+
+rule main(sys)
+    sys.print(actunused.size(2))
+end

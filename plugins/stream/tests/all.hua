@@ -104,6 +104,59 @@ rule watched() [Bool]
     out
 end
 
+// not watched for a while: the loop is quiet, and what came is there afterwards
+rule _paused(s stream.Stream, ev event.Loop, mine event.Event) [Bool]
+    s.watch(ev)
+    out = [ev.next(5) == mine]
+    s.unwatch(ev)
+    s.unwatch(ev)
+    out.add(ev.next(5) == event.Idle)
+    s.watch(ev)
+    out.add(ev.next(5) == mine)
+    out.add(s.read(10, 0).or(Bytes("")).len > 0)
+    out
+end
+
+>> paused("net") == [true, true, true, true]
+>> paused("local") == [true, true, true, true]
+>> paused("child") == [true, true, true, true]
+rule paused(kind Text) [Bool]
+    ev = event.fake(time.fake_clock(0))
+    if kind == "child"
+        r = proc.fake({"tool": "one\n"})
+        id = r.start("tool", [Text](), "")
+        s = stream.of_proc(r, id)
+        got = _paused(s, ev, event.Proc(s.id))
+        s.close()
+        return got
+    end
+    p = stream.fake()
+    if kind == "local"
+        p = over_local()
+    end
+    _ = p.a.write_some(_b("x"), 0)
+    _paused(p.b, ev, event.Net(p.b.id))
+end
+
+// a listener too
+>> paused_listener() == [true, true, true]
+rule paused_listener() [Bool]
+    n = net.fake()
+    ev = event.fake(time.fake_clock(0))
+    id = n.listen("a:1").or(0)
+    lis = stream.listen_net(n, id)
+    a = n.connect("a:1", 0).or(0)
+    lis.watch(ev)
+    out = [ev.next(5) == event.Net(lis.id)]
+    lis.unwatch(ev)
+    out.add(ev.next(5) == event.Idle)
+    lis.watch(ev)
+    out.add(ev.next(5) == event.Net(lis.id))
+    n.close(a)
+    lis.close()
+    out
+end
+
 // a child: its output, its end, and after close
 >> child() == ["read one\ntwo\n", "read ", "closed", "closed"]
 rule child() [Text]

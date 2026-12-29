@@ -1,0 +1,21 @@
+// actstream: takes a stream of the stream plugin, and its needs do not say that it holds actions.
+use stream
+use net
+use local
+use proc
+use event
+
+rule go(s stream.Stream) Int
+    s.id
+end
+
+rule all(n net.Net, l local.Local, r proc.Runner, ev event.Loop) Int
+    ev.watch_net(n, 1)
+    ev.watch_local(l, 1)
+    ev.watch_proc(r, 1)
+    0
+end
+
+rule size(n Int) Int
+    n * 2
+end

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "actfiles",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "action"
+  ],
+  "requires": [],
+  "modules": [
+    "actfiles"
+  ],
+  "fm": "FM-actfiles.md",
+  "fake": "",
+  "files": {
+    "actfiles.hua": "sha256:53edb951afe4fb81e071efcbe747b2036c0d8a71b9dd560e5395e2efd5778c73",
+    "FM-actfiles.md": "sha256:03bb8ec1c5022364f163ae33d4836258a9070ee5bec38be9ee7a995c837cebfd"
+  }
+}

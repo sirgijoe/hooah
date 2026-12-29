@@ -17,8 +17,10 @@ timeout 100 "$P" memory >"$T/o" 2>&1; oks "$T/o" 1 memory
 timeout 60 "$P" child "$P" >"$T/o" 2>&1; oks "$T/o" 6 child
 timeout 100 "$P" slow >"$T/o" 2>&1; oks "$T/o" 5 slow
 sed -n 's/^CA_CERT = "\(.*\)"$/\1/p' plugins/stream/tests/certs.hua | { base64 -d 2>/dev/null || base64 -D; } >"$T/ca.pem"
-for k in net tls local; do
-  "$P" serve $k "$T/web" >"$T/srv" 2>&1 & PID=$!
+# every kind twice: the server written by hand in page.hua, and httpd.serve
+for sk in serve/net serve/tls serve/local httpd/net httpd/tls httpd/local; do
+  srv=${sk%/*}; k=${sk#*/}
+  "$P" $srv $k "$T/web" >"$T/srv" 2>&1 & PID=$!
   i=0; while ! grep -q '^at ' "$T/srv" && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; at=$(sed -n 's/^at //p' "$T/srv")
   timeout 60 "$P" get $k "$at" small >"$T/o" 2>&1; same "$k, a small page" "$SMALL"
   timeout 100 "$P" get $k "$at" big >"$T/o" 2>&1; same "$k, 3 MB" "$BIG"
@@ -29,8 +31,13 @@ for k in net tls local; do
     SSL_CERT_FILE="$T/ca.pem" timeout 60 "$P" http "https://localhost:$at/big" >"$T/o" 2>&1; same "sys.http over TLS, 3 MB" "$BIG"; pages=5
     timeout 60 "$P" http "https://localhost:$at/small" >"$T/o" 2>&1; n=$((n+1)); grep -q '^http' "$T/o" || bad "sys.http takes a certificate nobody trusts: $(cat "$T/o")"
   fi
-  timeout 60 "$P" get $k "$at" quit >"$T/o" 2>&1; wait $PID; rc=$?; PID=""
-  n=$((n+1)); [ $rc -eq 0 ] && grep -qx "served $pages" "$T/srv" && ! grep -Eq 'Sanitizer|runtime error' "$T/srv" || bad "the server over $k (status $rc): $(head -c 700 "$T/srv")"
+  if [ $srv = httpd ]; then
+    timeout 100 "$P" put $k "$at" >"$T/o" 2>&1; same "$sk, 3 MB posted" "$BIG"
+    timeout 60 "$P" late $k "$at" >"$T/o" 2>&1; oks "$T/o" 1 "$sk, an answer after 2 s"; pages=$((pages+3))
+    if [ $k != local ]; then timeout 100 "$P" stall $k "$at" >"$T/o" 2>&1; oks "$T/o" 2 "$sk, a client that does not read"; pages=$((pages+2)); fi
+  fi
+  timeout 60 "$P" get $k "$at" quit >"$T/o" 2>&1; wait $PID; rc=$?; PID=""; [ $srv = serve ] || oks "$T/srv" 1 "$sk, waiting with a job in hand"
+  n=$((n+1)); [ $rc -eq 0 ] && grep -qx "served $pages" "$T/srv" && ! grep -Eq 'Sanitizer|runtime error' "$T/srv" || bad "the server $sk (status $rc): $(head -c 700 "$T/srv")"
 done
 [ $fail -eq 0 ] && echo "PASS stream_plugin ($n checks)"
 exit $fail

@@ -1,0 +1,10 @@
+// actnat: a native plugin whose needs list `action`: its Hooah rules may take one, its native rules may not.
+use actnat_raw
+
+rule go(f action())
+    f()
+end
+
+rule size(n Int) Int
+    actnat_raw.twice(n)
+end
