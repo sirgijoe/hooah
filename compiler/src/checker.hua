@@ -2637,6 +2637,9 @@ rule _builtin_sig(kind Text, name Text) Text
         "event.next" => return "I"
         "event.timer" => return "I"
         "event.watch" => return "I"
+        "event.fake_source" => return "-"
+        "event.fake_post" => return "I,I"
+        "event.fake_post_in" => return "I,I,I"
         "event.watch_net" => return "NN,I"
         "event.watch_proc" => return "PR,I"
         "event.watch_signal" => return "SW"
@@ -6791,9 +6794,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "event.Event"
                     else if bt == "event.Loop" and mname == "next"
                         ty = "event.Event"
-                    else if bt == "event.Loop" and mname == "timer"
+                    else if bt == "event.Loop" and mname in ["timer", "fake_source"]
                         ty = "Int"
-                    else if bt == "event.Loop" and mname in ["watch", "watch_net", "watch_proc", "watch_signal", "watch_ui"]
+                    else if bt == "event.Loop" and mname in ["watch", "watch_net", "watch_proc", "watch_signal", "watch_ui", "fake_post", "fake_post_in"]
                         ty = "Nothing"
                     else if bt == "StdMod:env" and mname == "fake"
                         ty = "env.Env"
@@ -12663,6 +12666,9 @@ rule builtin_signatures() [Text]
         "`ev.watch_signal(w)` -> `Nothing`",
         "`ev.watch_ui(u)` -> `Nothing`",
         "`ev.watch(id)` -> `Nothing`",
+        "`ev.fake_source()` -> `Int`",
+        "`ev.fake_post(id, count)` -> `Nothing`",
+        "`ev.fake_post_in(id, count, ms)` -> `Nothing`",
         "`w.requested()` -> `Bool`",
         "`w.wait(ms)` -> `Bool`",
         "`w.reason()` -> `Text`",

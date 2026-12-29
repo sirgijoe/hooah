@@ -15532,10 +15532,16 @@ typedef struct {
     bool unknown;           /* the id was not open when it was given: reported once, so the program's next call says why */
     bool told;              /* a program's end, or a stop request, was reported: it is reported once */
     bool ready;             /* EV_NET, real: what the last look at the sockets said */
+    bool turn;              /* a fake's timer or post: ready in the turn that is being given */
     int64_t every, due;     /* EV_TIMER, in microseconds */
     HuaVal* from;           /* a fake source: its capability, which must stay alive */
 } EvSrc;
-typedef struct { EvSrc* src; int n, room, at; int64_t timers; HuaVal* clock; } EvLoop;   /* clock: a fake's; NULL for the real loop */
+typedef struct { int64_t id, n, due; } EvPost;   /* fake_post, fake_post_in: n things for a fake source, due at a time of the fake clock */
+typedef struct {
+    EvSrc* src; int n, room, at; int64_t timers;
+    HuaVal* clock;                                   /* a fake's; NULL for the real loop */
+    EvPost* post; int posts, post_room; int64_t fakes;   /* a fake's: what was posted and not taken yet, and how many sources fake_source gave */
+} EvLoop;
 static EvLoop g_ev;
 
 HuaVal hua_sys_events(void) { return make_cap(CAP_EVENTS); }
@@ -15559,6 +15565,7 @@ static void ev_loop_gone(HuaCap* c) {
     c->ptr = NULL;
     for (int i = 0; i < lp->n; i++) drop_cap_box(lp->src[i].from);
     drop_cap_box(lp->clock);
+    xfree(lp->post);
     xfree(lp->src);
     xfree(lp);
 }
@@ -15643,14 +15650,64 @@ HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch) {
 /* A plugin's source (hp_source_new), by the id its plugin gives. It leaves the loop when the handle that owns it is closed. */
 HuaVal hua_event_watch(HuaVal cap, HuaVal id) {
     EvLoop* lp = ev_loop(cap);
-    ev_same_kind(lp, false, "plugin source");
+    if (lp->clock && (id.as.i < 1 || id.as.i > lp->fakes)) hua_fault("R814", "ev.watch: event.fake takes only the ids that its own fake_source gave (a real plugin source needs sys.events)");
     if (ev_find(lp, EV_PLUGIN, id.as.i)) return hua_nothing();
-    if (!hp_source_of(id.as.i)) hua_fault("R814", "ev.watch: no open plugin handle has an event source with this id");
+    if (!lp->clock && !hp_source_of(id.as.i)) hua_fault("R814", "ev.watch: no open plugin handle has an event source with this id");
     ev_add(lp, EV_PLUGIN, id.as.i);
     return hua_nothing();
 }
 
 static int64_t ev_now(EvLoop* lp) { return lp->clock ? hua_clock_mono_us(*lp->clock) : rt_mono_us(); }
+
+/* The test calls of event.fake: a source that stands for a device, and what happens on it, now or once the fake clock has moved on. */
+static EvLoop* ev_fake_loop(HuaVal cap, const char* what) {
+    EvLoop* lp = ev_loop(cap);
+    char why[120];
+    if (lp->clock) return lp;
+    snprintf(why, sizeof why, "%s is a test call: it needs event.fake(clock), not sys.events", what);
+    hua_fault("R814", why);
+    return NULL;
+}
+
+HuaVal hua_event_fake_source(HuaVal cap) { return hua_int(++ev_fake_loop(cap, "fake_source")->fakes); }
+
+static HuaVal ev_post(EvLoop* lp, int64_t id, int64_t n, int64_t ms) {
+    if (id < 1 || id > lp->fakes) hua_fault("R814", "fake_post: no fake_source of this loop gave this id");
+    if (n < 1) hua_fault("R814", "fake_post: at least 1 thing must have happened");
+    if (ms < 0) hua_fault("R814", "fake_post_in: the time must be 0 ms or more");
+    if (lp->posts == lp->post_room) {
+        int room = lp->post_room ? lp->post_room * 2 : 16;
+        EvPost* more = (EvPost*)xmalloc((size_t)room * sizeof *more);
+        if (lp->posts) memcpy(more, lp->post, (size_t)lp->posts * sizeof *more);
+        xfree(lp->post);
+        lp->post = more;
+        lp->post_room = room;
+    }
+    EvPost* p = &lp->post[lp->posts++];
+    p->id = id;
+    p->n = n;
+    p->due = ev_now(lp) + (ms > 1000000000000LL ? 1000000000000LL : ms) * 1000;
+    return hua_nothing();
+}
+HuaVal hua_event_fake_post(HuaVal cap, HuaVal id, HuaVal n) { return ev_post(ev_fake_loop(cap, "fake_post"), id.as.i, n.as.i, 0); }
+HuaVal hua_event_fake_post_in(HuaVal cap, HuaVal id, HuaVal n, HuaVal ms) { return ev_post(ev_fake_loop(cap, "fake_post_in"), id.as.i, n.as.i, ms.as.i); }
+
+/* What was posted to a fake source and is due; with `take` it is forgotten. *due (may be NULL): when its next post comes, -1 for none. */
+static int64_t ev_posted(EvLoop* lp, int64_t id, int64_t now, bool take, int64_t* due) {
+    int64_t sum = 0;
+    int keep = 0;
+    if (due) *due = -1;
+    for (int i = 0; i < lp->posts; i++) {
+        EvPost p = lp->post[i];
+        if (p.id == id && p.due <= now) {
+            sum = sum > INT64_MAX - p.n ? INT64_MAX : sum + p.n;
+            if (take) continue;
+        } else if (p.id == id && due && (*due < 0 || p.due < *due)) *due = p.due;
+        lp->post[keep++] = p;
+    }
+    lp->posts = keep;
+    return sum;
+}
 
 /* Every `ms` from now on, until the program ends. One that was missed is not made up for: the next is due at the next multiple. */
 HuaVal hua_event_timer(HuaVal cap, HuaVal ms) {
@@ -15683,7 +15740,7 @@ static void ev_look(EvLoop* lp) {
         else if (s->kind == EV_PROC && !s->unknown) {
             PsSlot* p = ps_get(hua_int(s->id));
             if (p) ps_pump(p); else gone = true;
-        } else if (s->kind == EV_PLUGIN) gone = !hp_source_of(s->id);
+        } else if (s->kind == EV_PLUGIN) gone = !lp->clock && !hp_source_of(s->id);
         else if (s->kind == EV_UI && !s->unknown && !lp->clock) {
             ui_pump();
             gone = !ui_is_open() && hua_px_event_count() == 0;
@@ -15717,11 +15774,26 @@ static bool ev_ready(EvLoop* lp, EvSrc* s, int64_t now) {
     if (s->unknown) return true;
     if (s->kind == EV_NET) return lp->clock ? ns_fake_ready(ns_get_raw(s->id, NULL)) : s->ready;
     if (s->kind == EV_TIMER) return now >= s->due;
+    if (s->kind == EV_PLUGIN && lp->clock) return ev_posted(lp, s->id, now, false, NULL) > 0;
     if (s->kind == EV_PLUGIN) return hp_source_count(hp_source_of(s->id), false) > 0;
     if (s->kind == EV_SIGNAL) return !s->told && (s->from ? sig_get(*s->from) : (int)g_sig_which) != 0;
     if (s->kind == EV_UI) return hua_px_event_count() > 0 || (!lp->clock && ui_due_us() == 0);
     PsSlot* p = ps_get(hua_int(s->id));
     return ev_proc_output(p) || (!s->told && ev_proc_ended(p));
+}
+
+/* On a fake, timers and posts that are ready together come one after the other: timers first, by id, then posts, by source id. When the turn
+   comes to one of them, all that are ready then share it. The next of a shared turn; -1 when none is under way. */
+static int ev_shared(EvLoop* lp, int64_t now) {
+    int best = -1;
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        if (!s->turn) continue;
+        if (!ev_ready(lp, s, now)) { s->turn = false; continue; }
+        EvSrc* b = best < 0 ? NULL : &lp->src[best];
+        if (!b || (s->kind == b->kind ? s->id < b->id : s->kind == EV_TIMER)) best = i;
+    }
+    return best;
 }
 
 /* The event of a source that is ready, and what giving it changes. */
@@ -15733,7 +15805,7 @@ static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
         s->due += ((now - s->due) / s->every + 1) * s->every;
         return hua_choice_named("event.Timer", 3, "id", 1, id);
     }
-    if (s->kind == EV_PLUGIN) return hua_choice_named("event.Plugin", 4, "id|count", 2, id, hua_int(hp_source_count(hp_source_of(s->id), true)));
+    if (s->kind == EV_PLUGIN) return hua_choice_named("event.Plugin", 4, "id|count", 2, id, hua_int(lp->clock ? ev_posted(lp, s->id, now, true, NULL) : hp_source_count(hp_source_of(s->id), true)));
     if (s->kind == EV_SIGNAL) { s->told = true; return hua_choice_of("event.Stop", 5, 0); }
     int kind = s->kind;
     char text[PX_EV_LEN] = "quit";      /* what u.step says of a window that is not open */
@@ -15865,11 +15937,24 @@ HuaVal hua_event_next(HuaVal cap, HuaVal ms) {
         ev_look(lp);
         now = ev_now(lp);
         if (lp->at >= lp->n) lp->at = 0;
-        int64_t first = until;
+        int64_t first = until, due;
+        int shared = lp->clock ? ev_shared(lp, now) : -1, at = lp->at;
         for (int k = 0; k < lp->n; k++) {
             int i = (lp->at + k) % lp->n;
-            if (ev_ready(lp, &lp->src[i], now)) return ev_give(lp, i, now);
+            if (shared < 0 && ev_ready(lp, &lp->src[i], now)) {
+                if (!lp->clock || (lp->src[i].kind != EV_TIMER && lp->src[i].kind != EV_PLUGIN)) return ev_give(lp, i, now);
+                for (int j = 0; j < lp->n; j++) lp->src[j].turn = (lp->src[j].kind == EV_TIMER || lp->src[j].kind == EV_PLUGIN) && ev_ready(lp, &lp->src[j], now);
+                shared = ev_shared(lp, now);
+                at = i + 1;
+            }
+            if (shared >= 0) {
+                lp->src[shared].turn = false;
+                HuaVal e = ev_give(lp, shared, now);
+                lp->at = at;
+                return e;
+            }
             if (lp->src[i].kind == EV_TIMER && (first < 0 || lp->src[i].due < first)) first = lp->src[i].due;
+            if (lp->src[i].kind == EV_PLUGIN && lp->clock && ev_posted(lp, lp->src[i].id, now, false, &due) == 0 && due >= 0 && (first < 0 || due < first)) first = due;
             if (lp->src[i].kind == EV_UI && !lp->clock) {
                 int64_t due = ui_due_us();
                 if (due >= 0 && (first < 0 || now + due < first)) first = now + due;

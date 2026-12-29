@@ -26,7 +26,7 @@ for sig in INT TERM; do
 done
 HUA_CC="$T/cc" sh "$HS" test $D/loop_fake.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '15 passed, 0 failed' "$T/o" && ! grep -q Sanitizer "$T/o" || bad "loop_fake.hua under the sanitizers: $(tail -5 "$T/o" | tr '\n' '|')"
 sh "$HS" build $D/faults.hua -o "$T/faults" >/dev/null 2>&1
-i=0; for want in "would wait for ever" "would wait for ever" "cannot watch a fake network" "cannot watch a real network" "1 millisecond to 366 days" "needs a fake clock"; do
+i=0; for want in "would wait for ever" "would wait for ever" "cannot watch a fake network" "cannot watch a real network" "1 millisecond to 366 days" "needs a fake clock" "fake_source is a test call" "fake_post is a test call" "fake_post_in is a test call" "at least 1 thing" "no fake_source of this loop gave this id" "must be 0 ms or more" "only the ids that its own fake_source gave"; do
   "$T/faults" $i >"$T/o" 2>&1; n=$((n+1)); grep -Fq "fault[R814]" "$T/o" && grep -Fq "$want" "$T/o" || bad "faults $i: $(cat "$T/o")"; i=$((i+1))
 done
 

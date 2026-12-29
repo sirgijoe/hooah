@@ -1,4 +1,5 @@
 // evdemo: a plugin whose handles own a thread (ABI 2), for compiler/tests/plugin_threads. Not for real use.
+use event
 use evdemo_raw
 
 data Worker
@@ -50,4 +51,38 @@ rule pushed(ring Int, b Bytes) Int
             push(w, b)
         Fail(_) => -1
     end
+end
+
+// The fake: a port that a test drives. Its C is never run; what is sent waits in `inbox`, and the loop hears of it by a post.
+data Port
+    ev event.Loop
+    id Int
+    inbox Cell<[Bytes]>
+end
+
+rule fake(ev event.Loop) Port
+    id = ev.fake_source()
+    Port(ev, id, Cell([Bytes]()))
+end
+
+rule port_source(p Port) Int
+    p.id
+end
+
+// for a test: `msg` arrives now, or `ms` later on the fake clock
+rule fake_send(p Port, msg Bytes, ms Int)
+    msgs = p.inbox.get
+    msgs.add(msg)
+    p.inbox.set(msgs)
+    p.ev.fake_post_in(p.id, 1, ms)
+end
+
+rule receive(p Port) Bytes?
+    msgs = p.inbox.get
+    if msgs.is_empty
+        return Absent
+    end
+    m = msgs.remove_at(0)
+    p.inbox.set(msgs)
+    Hold(m)
 end

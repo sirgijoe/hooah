@@ -866,7 +866,7 @@
 
 ## FM Capabilities & Stdlib
 - `event` (one wait for a window, sockets, programs, a stop request and timers): `ev = sys.events` (`event.Loop`) or `event.fake(clock)` -> `event.Loop` (watches fakes, moves the fake clock, never sleeps); `ev.watch_net(n, id)` -> `Nothing`, `ev.watch_proc(runner, id)` -> `Nothing`, `ev.watch_signal(w)` -> `Nothing`, `ev.watch_ui(u)` -> `Nothing`, `ev.watch(id)` -> `Nothing` (a native plugin's event source), `ev.timer(ms)` -> `Int` (repeats), `ev.next(ms)` -> `event.Event` (`-1` = no limit, `0` = do not wait).
-- Cases: `event.Net(id)`, `event.Proc(id)`, `event.Timer(id)`, `event.Stop`, `event.Idle` (time ran out), `event.Ui(text)`, `event.Plugin(id, count)`. Take what is there (`n.read`, `runner.poll`), or the same event comes again; a failure is the value of that call.
+- Cases: `event.Net(id)`, `event.Proc(id)`, `event.Timer(id)`, `event.Stop`, `event.Idle` (time ran out), `event.Ui(text)`, `event.Plugin(id, count)`. Take what is there (`n.read`, `runner.poll`), or the same event comes again; a failure is the value of that call. In a test a device is `id = ev.fake_source()` with `ev.fake_post(id, count)` / `ev.fake_post_in(id, count, ms)`.
 #### topic dialogs
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**

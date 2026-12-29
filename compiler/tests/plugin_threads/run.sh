@@ -43,7 +43,7 @@ if [ "$(uname)" = Linux ]; then   # a background job of sh ignores SIGINT, and w
 fi
 stop plain busy TERM 143 "open|$LATE (the handle of a native rule); the program ends without it|"
 want plain stuck 3 "open|$LATE (the handle of evdemo.worker); the program ends without it|"
-want plain owner 1 "fault[R821]: native rule evdemo.no_owner: made an event source or a queue, but gives no handle that could own it|  in no_owner (evdemo.hua line 37) <- main (line 135)|"
+want plain owner 1 "fault[R821]: native rule evdemo.no_owner: made an event source or a queue, but gives no handle that could own it|  in no_owner (evdemo.hua line 38) <- main (line 135)|"
 want plain gone 1 "ok a closed handle is out of the wait|closed 0|fault[R814]: ev.watch: no open plugin handle has an event source with this id|  in gone (line 115) <- main (line 132)|"
 # no data race, and no thread that nobody joined, however the program ends
 if can -fsanitize=thread; then

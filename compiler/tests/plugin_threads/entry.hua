@@ -1,8 +1,41 @@
 // The parts of a threaded native plugin that an example can show; live.hua is the rest.
 use evdemo
+use event
+use time
 
 >> evdemo.pushed(3, Bytes("abcdef")) == 3
 >> evdemo.open(0, 5, 0).is_fail
+
+// the plugin's fake, driven by a test on a fake clock: no thread and no sleep
+rule heard() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    port = evdemo.fake(ev)
+    ev.watch(evdemo.port_source(port))
+    evdemo.fake_send(port, Bytes("on"), 0)
+    evdemo.fake_send(port, Bytes("off"), 40)
+    start = clock.now_ms()
+    out = [Text]()
+    while out.len < 3
+        when ev.next(100)
+            event.Plugin(_, n) => out = out.concat(taken(port, n, clock.now_ms() - start))
+            event.Idle => out.add(f"idle at {clock.now_ms() - start}")
+            _ => Nothing
+        end
+    end
+    out
+end
+
+rule taken(port evdemo.Port, n Int, at Int) [Text]
+    out = [Text]()
+    each i from 0..n
+        msg = evdemo.receive(port).or(Bytes("?"))
+        out.add(f"{msg.as_text.or("")} at {at}")
+    end
+    out
+end
+
+>> heard() == ["on at 0", "off at 40", "idle at 140"]
 
 rule main(sys)
     sys.print("ok")

@@ -1,0 +1,132 @@
+// A fake device: what a test posts to a source of event.fake comes as event.Plugin, at times of the fake clock.
+use event
+use net
+use time
+
+rule name(e event.Event) Text
+    when e
+        event.Timer(id) => f"timer {id}"
+        event.Plugin(id, n) => f"plugin {id} {n}"
+        event.Net(_) => "net"
+        event.Idle => "idle"
+        _ => "?"
+    end
+end
+
+// the next `n` events, each with the time on the clock
+rule told(ev event.Loop, clock time.Clock, n Int) [Text]
+    start = clock.now_ms()
+    out = [Text]()
+    each i from 0..n
+        e = ev.next(-1)
+        out.add(f"{name(e)} at {clock.now_ms() - start}")
+    end
+    out
+end
+
+// two posts before the wait are one event with their sum; then nothing can happen any more
+rule sum() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    id = ev.fake_source()
+    ev.watch(id)
+    ev.watch(id)
+    ev.fake_post(id, 1)
+    ev.fake_post(id, 1)
+    told(ev, clock, 2)
+end
+
+>> sum() == ["plugin 1 2 at 0", "idle at 0"]
+
+rule beside_a_timer() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    id = ev.fake_source()
+    ev.watch(id)
+    ev.timer(20)
+    ev.fake_post_in(id, 1, 30)
+    told(ev, clock, 3)
+end
+
+>> beside_a_timer() == ["timer 1 at 20", "plugin 1 1 at 30", "timer 1 at 40"]
+
+// nobody watches yet: it is kept, counted, and there at once when somebody does
+rule kept() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    id = ev.fake_source()
+    ev.fake_post(id, 3)
+    ev.fake_post_in(id, 4, 10)
+    ev.fake_post_in(id, 5, 90)
+    ev.timer(50)
+    out = told(ev, clock, 1)
+    ev.watch(id)
+    out.concat(told(ev, clock, 2))
+end
+
+>> kept() == ["timer 1 at 50", "plugin 1 7 at 0", "plugin 1 5 at 40"]
+
+// at one instant: timers by id, then posts by source id, whatever was watched or posted first
+rule one_instant() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    a = ev.fake_source()
+    b = ev.fake_source()
+    ev.watch(b)
+    ev.watch(a)
+    ev.fake_post_in(b, 1, 60)
+    ev.fake_post_in(a, 1, 60)
+    ev.timer(60)
+    ev.timer(30)
+    told(ev, clock, 5)
+end
+
+>> one_instant() == ["timer 2 at 30", "timer 1 at 60", "timer 2 at 60", "plugin 1 1 at 60", "plugin 2 1 at 60"]
+
+// a device that posts again each time it is heard does not starve a socket, nor the other way round
+rule turns() [Text] fails net.Error
+    n = net.fake()
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    id = ev.fake_source()
+    ev.watch(id)
+    srv = n.listen("127.0.0.1:80")?
+    defer n.close(srv)
+    a = n.connect("127.0.0.1:80", 0)?
+    defer n.close(a)
+    ev.watch_net(n, srv)
+    out = [Text]()
+    each i from 0..4
+        ev.fake_post(id, 1)
+        out.add(name(ev.next(0)))
+    end
+    Pass(out)
+end
+
+>> turns() == Pass(["plugin 1 1", "net", "plugin 1 2", "net"])
+
+// the time runs out before the post comes; 0 ms is now
+rule idle_first() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    id = ev.fake_source()
+    ev.watch(id)
+    ev.fake_post_in(id, 1, 30)
+    out = [name(ev.next(20)), name(ev.next(20))]
+    ev.fake_post_in(id, 2, 0)
+    out.add(name(ev.next(0)))
+    out
+end
+
+>> idle_first() == ["idle", "plugin 1 1", "plugin 1 2"]
+
+rule big() Text
+    ev = event.fake(time.fake_clock(0))
+    id = ev.fake_source()
+    ev.watch(id)
+    ev.fake_post(id, 9223372036854775807)
+    ev.fake_post(id, 9)
+    name(ev.next(0))
+end
+
+>> big() == "plugin 1 9223372036854775807"

@@ -1,5 +1,5 @@
 evdemo symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
-needs: 
+needs: event 
 sources: native/evdemo.c
 allowed beyond needs (native/AUDIT-EXTRA.txt):
   fputs: the close of a handle says so on stderr, for the test

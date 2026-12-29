@@ -6,6 +6,7 @@ use time
 rule main(sys)
     ev = sys.events
     fake = event.fake(time.fake_clock(0))
+    src = fake.fake_source()
     when sys.args[0]
         "0" => sys.print(ev.next(-1))
         "1" => sys.print(fake.next(-1))
@@ -13,6 +14,13 @@ rule main(sys)
         "3" => fake.watch_net(sys.net, 1)
         "4" => sys.print(ev.timer(0))
         "5" => sys.print(event.fake(sys.clock).next(0))
+        "6" => sys.print(ev.fake_source())
+        "7" => ev.fake_post(src, 1)
+        "8" => ev.fake_post_in(src, 1, 5)
+        "9" => fake.fake_post(src, 0)
+        "10" => fake.fake_post(src + 1, 1)
+        "11" => fake.fake_post_in(src, 1, -1)
+        "12" => fake.watch(src + 1)
         _ => sys.print(ev.next(0))
     end
 end

@@ -38,7 +38,7 @@ else { Write-Host "SKIP events: Ctrl-Break (run the signal_win suite first)" }
 
 Run $Hua "build `"$D\faults.hua`" -o `"$T\faults.exe`""
 $i = 0
-foreach ($want in "would wait for ever", "would wait for ever", "cannot watch a fake network", "cannot watch a real network", "1 millisecond to 366 days", "needs a fake clock") {
+foreach ($want in "would wait for ever", "would wait for ever", "cannot watch a fake network", "cannot watch a real network", "1 millisecond to 366 days", "needs a fake clock", "fake_source is a test call", "fake_post is a test call", "fake_post_in is a test call", "at least 1 thing", "no fake_source of this loop gave this id", "must be 0 ms or more", "only the ids that its own fake_source gave") {
     Run "$T\faults.exe" "$i"; Ok (($out -join "`n").Contains("fault[R814]") -and ($out -join "`n").Contains($want)) "faults $i"; $i++
 }
 # with a real window

@@ -37,7 +37,7 @@ try {
     Want "`"$Live`" fault" 1 "open|fault[R802]: division by zero|  in main (line 157)|closed 2|closed 1"
     Want "`"$Live`" stuck" 3 "open|$late (the handle of evdemo.worker); the program ends without it"
     Want "`"$Live`" gone" 1 "ok a closed handle is out of the wait|closed 0|fault[R814]: ev.watch: no open plugin handle has an event source with this id|  in gone (line 115) <- main (line 132)"
-    Want "`"$Live`" owner" 1 "fault[R821]: native rule evdemo.no_owner: made an event source or a queue, but gives no handle that could own it|  in no_owner (evdemo.hua line 37) <- main (line 135)"
+    Want "`"$Live`" owner" 1 "fault[R821]: native rule evdemo.no_owner: made an event source or a queue, but gives no handle that could own it|  in no_owner (evdemo.hua line 38) <- main (line 135)"
     # Ctrl-Break in a program that does not ask about stop requests
     Want "`"$Stop`" `"$Live`" sleep" 0 "open|closed 2|closed 1|ended C000013A soon"
     Want "`"$Stop`" `"$Live`" next" 0 "open|closed 2|closed 1|ended C000013A soon"

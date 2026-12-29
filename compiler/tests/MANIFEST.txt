@@ -2732,6 +2732,7 @@ reject	compiler/tests/each_in/one_error.hua	1 error(s)
 pass	compiler/tests/events/clock_us.hua	3 examples: 3 passed
 reject	compiler/tests/events/bad_clock_us_text.hua	`.mono_us` reads a clock, found `Text`
 pass	compiler/tests/events/loop_fake.hua	15 examples: 15 passed
+pass	compiler/tests/events/fake_post.hua	7 examples: 7 passed
 probe	compiler/tests/events/live.hua
 probe	compiler/tests/events/faults.hua
 probe	compiler/tests/events/live_ui.hua
@@ -2742,7 +2743,7 @@ support	compiler/tests/plugin_window/plugins/nowin/nowin.hua
 support	compiler/tests/plugin_window/plugins/nowin/nowin_raw.hua
 support	compiler/tests/plugin_window/plugins/windemo/windemo.hua
 support	compiler/tests/plugin_window/plugins/windemo/windemo_raw.hua
-pass	compiler/tests/plugin_threads/entry.hua	2 examples: 2 passed
+pass	compiler/tests/plugin_threads/entry.hua	3 examples: 3 passed
 probe	compiler/tests/plugin_threads/live.hua
 support	compiler/tests/plugin_threads/plugins/evdemo/evdemo.hua
 support	compiler/tests/plugin_threads/plugins/evdemo/evdemo_raw.hua
