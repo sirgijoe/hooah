@@ -28,6 +28,17 @@ done
 [ -n "$N" ] || { echo "SKIP ui_real: Xvfb would not start"; exit 0; }
 "$ROOT/hua.sh" build "$D/app.hua" -o "$T/app" >"$T/build.out" 2>&1 || { fail "app.hua did not build: $(cat "$T/build.out")"; exit 1; }
 "$T/app" dump >"$T/expect.txt" 2>"$T/dump.err" || fail "the fake-window dump failed"
+# every pixel of a real window is the fake window's
+if "$CC" -O1 "$D/pixels.c" -o "$T/pixels_c" -lX11 >"$T/cc.out" 2>&1 && "$ROOT/hua.sh" build "$D/pixels.hua" -o "$T/pixels" >"$T/build.out" 2>&1; then
+  "$T/pixels" dump >"$T/picture.txt" 2>&1
+  DISPLAY=":$N" timeout 60 "$T/pixels" show >"$T/show.txt" 2>&1 & APID=$!
+  DISPLAY=":$N" timeout 50 "$T/pixels_c" "$T/picture.txt" >"$T/pix.txt" 2>&1 || fail "$(cat "$T/pix.txt")"
+  wait $APID || fail "pixels.hua did not end by itself"
+  DISPLAY=":$N" timeout 60 "$T/pixels" second >"$T/second.txt" 2>&1 & APID=$!
+  DISPLAY=":$N" timeout 50 "$T/pixels_c" "$T/picture.txt" >"$T/pix.txt" 2>&1 || fail "a second window: $(cat "$T/pix.txt")"
+  wait $APID || fail "pixels.hua second did not end by itself: $(cat "$T/second.txt")"
+  grep -q "^sizes 2" "$T/show.txt" || fail "pixels.hua: $(cat "$T/show.txt")"
+else fail "pixels does not build: $(cat "$T/cc.out" "$T/build.out")"; fi
 # the real window, driven from outside
 DISPLAY=":$N" timeout 120 "$T/app" >"$T/out.txt" 2>"$T/err.txt" &
 APID=$!

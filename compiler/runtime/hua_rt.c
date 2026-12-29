@@ -8585,9 +8585,6 @@ static int64_t g_px_resets = 0;         /* how often every window was reset (ui.
 #ifndef HUA_NO_FONT
 static uint32_t* g_px_fbs[PX_MAXWIN + 1];   /* fake pixel buffers parked while their window is not the target (0 = main) */
 #endif
-#ifdef _WIN32
-static void px_real_select(int from, int to);
-#endif
 static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h);
 static void px_real_win_close(int slot);
 
@@ -8603,9 +8600,6 @@ static bool px_target_select(int id) {
 #ifndef HUA_NO_FONT
     int oi = g_px_tgt ? px_wslot(g_px_tgt) + 1 : 0, ni = id ? px_wslot(id) + 1 : 0;
     if (g_px_tgt == 0 || oi > 0) { g_px_fbs[oi] = g_px_fb; g_px_fb = g_px_fbs[ni]; g_px_fbs[ni] = NULL; }
-#endif
-#ifdef _WIN32
-    if (!g_px_fake) px_real_select(g_px_tgt, id);
 #endif
     g_px_tgt = id;
     return true;
@@ -8759,13 +8753,84 @@ HuaVal hua_ui_fit(int64_t x, int64_t y, int64_t w, int64_t h) {
     return px_int_list(r, 4);
 }
 
+/* ---- the picture of a window: a software surface (0x00RRGGBB, one uint32 per pixel) the paint calls draw into and
+   be_present copies to the window, so it is the same on every system */
+typedef struct {
+    bool open;
+    uint32_t* px;                 /* cw * ch pixels, the window uses the top-left w * h */
+    int w, h, cw, ch;
+    uint32_t bg;                  /* the last ui.clear colour: fills what a resize exposes */
+    PxMove mv;
+    PxClick dc;
+    unsigned long xwin;           /* X11: the window */
+    void* xgc;                    /* X11: its graphics context */
+    void* nat;                    /* Cocoa: the NSWindow */
+} SwWin;
+static SwWin g_sw[PX_MAXWIN + 1];     /* 0 = the main window, slot + 1 = a second window */
+static void be_present(int idx);
+
+static void sw_fill(SwWin* s, int x0, int y0, int x1, int y1, uint32_t c) {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > s->w) x1 = s->w;
+    if (y1 > s->h) y1 = s->h;
+    if (g_clip_n) {
+        const int64_t* k = g_clip[g_clip_n - 1];
+        if (x0 < k[0]) x0 = (int)k[0];
+        if (y0 < k[1]) y0 = (int)k[1];
+        if (x1 > k[2]) x1 = (int)k[2];
+        if (y1 > k[3]) y1 = (int)k[3];
+    }
+    for (int y = y0; y < y1; y++) {
+        uint32_t* row = s->px + (size_t)y * s->cw;
+        for (int x = x0; x < x1; x++) row[x] = c;
+    }
+}
+
+static bool sw_surface(SwWin* s, int w, int h) {
+    s->px = (uint32_t*)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
+    if (!s->px) return false;
+    s->w = s->cw = w; s->h = s->ch = h;
+    sw_fill(s, 0, 0, w, h, s->bg);
+    return true;
+}
+
+/* the surface follows the window size like on Windows: the picture is kept, the buffer only grows (with slack), and
+   what a resize exposes is painted in the last clear colour */
+static void sw_set_size(SwWin* s, int nw, int nh) {
+    int ow = s->w, oh = s->h;
+    if (nw > s->cw || nh > s->ch) {
+        int cw = nw > s->cw ? nw + 128 : s->cw, ch = nh > s->ch ? nh + 128 : s->ch;
+        uint32_t* np = (uint32_t*)malloc((size_t)cw * (size_t)ch * sizeof(uint32_t));
+        if (!np) return;
+        for (size_t i = 0; i < (size_t)cw * (size_t)ch; i++) np[i] = s->bg;
+        int cwid = ow < cw ? ow : cw, chgt = oh < ch ? oh : ch;
+        for (int y = 0; y < chgt; y++) memcpy(np + (size_t)y * cw, s->px + (size_t)y * s->cw, (size_t)cwid * sizeof(uint32_t));
+        free(s->px);
+        s->px = np; s->cw = cw; s->ch = ch;
+        s->w = nw; s->h = nh;
+        return;
+    }
+    s->w = nw; s->h = nh;
+    if (nw > ow) sw_fill(s, ow, 0, nw, nh, s->bg);
+    if (nh > oh) sw_fill(s, 0, oh, nw, nh, s->bg);
+}
+
+static void sw_free_win(int idx) {
+    SwWin* s = &g_sw[idx];
+    free(s->px);
+    memset(s, 0, sizeof(*s));
+}
+
+/* the window the paint calls draw into, NULL when it is gone */
+static SwWin* sw_cur(void) {
+    int idx = 0;
+    if (g_px_tgt) { idx = px_wslot(g_px_tgt) + 1; if (idx <= 0) return NULL; }
+    return g_sw[idx].open ? &g_sw[idx] : NULL;
+}
+
 #ifdef _WIN32
 static HWND g_ui_hwnd = NULL;
-static HDC g_ui_memdc = NULL;
-static HBITMAP g_ui_bmp = NULL;
-static int g_ui_w = 0, g_ui_h = 0;
-static int g_ui_cw = 0, g_ui_ch = 0;          /* the size the back buffer really has (>= g_ui_w, g_ui_h; it only grows) */
-static COLORREF g_ui_bg_ref = RGB(32, 32, 32); /* the last colour ui.clear used: fills what a resize exposes, never black */
 static int g_rs_hit = 0;                        /* sizing edge being dragged by us (10..17) or 0 */
 static RECT g_rs_rect;
 static POINT g_rs_pt;
@@ -8798,13 +8863,6 @@ static void px_win_note(HWND h) {
     g_px_max = false;
 }
 
-static COLORREF ui_colorref(int64_t hex) {
-    int r = (int)((hex >> 16) & 0xFF);
-    int g = (int)((hex >> 8) & 0xFF);
-    int b = (int)(hex & 0xFF);
-    return RGB(r, g, b);
-}
-
 static wchar_t* ui_utf8_to_wide(const char* s) {
     if (!s) s = "";
     int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
@@ -8812,13 +8870,6 @@ static wchar_t* ui_utf8_to_wide(const char* s) {
     wchar_t* w = (wchar_t*)xmalloc((size_t)n * sizeof(wchar_t));
     MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
     return w;
-}
-
-static int ui_hexval(char ch) {
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-    return -1;
 }
 
 /* Clipboard text goes out as one or more "paste:<utf8>" events of at most 200 bytes each,
@@ -8969,6 +9020,38 @@ static int ui_dpi_percent(HWND hwnd) {
     return (int)((dpi * 100) / 96);
 }
 
+/* copies a window's picture to the screen */
+static void win_blit(HDC hdc, int idx) {
+    SwWin* s = &g_sw[idx];
+    BITMAPINFO bi;
+    if (!s->open || s->w < 1 || s->h < 1) return;
+    memset(&bi, 0, sizeof(bi));
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = s->cw;
+    bi.bmiHeader.biHeight = -s->h;           /* top-down */
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    SetDIBitsToDevice(hdc, 0, 0, (DWORD)s->w, (DWORD)s->h, 0, 0, 0, (UINT)s->h, s->px, &bi, DIB_RGB_COLORS);
+}
+static HWND win_of(int idx);
+static void be_present(int idx) {
+    HWND h = win_of(idx);
+    if (!h) return;
+    HDC hdc = GetDC(h);
+    win_blit(hdc, idx);
+    ReleaseDC(h, hdc);
+}
+/* the surface follows the window; the kept picture is shown at once, so the window is never a black box while the program catches up */
+static bool win_resized(int idx, int nw, int nh) {
+    SwWin* s = &g_sw[idx];
+    if (nw <= 0 || nh <= 0 || (nw == s->w && nh == s->h)) return false;
+    sw_set_size(s, nw, nh);
+    if (s->w != nw || s->h != nh) return false;
+    be_present(idx);
+    return true;
+}
+
 static void ui_close_all_wins(void);
 static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -9079,51 +9162,12 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         }
         case WM_SIZE: {
             px_win_note(hwnd);
-            if (!g_ui_memdc || wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
+            if (!g_sw[0].open || wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
-            if (nw > 0 && nh > 0 && (nw != g_ui_w || nh != g_ui_h)) {
-                int ow = g_ui_w, oh = g_ui_h;
-                bool ok = true;
-                if (nw > g_ui_cw || nh > g_ui_ch) {
-                    /* grow the back buffer with some slack, keep the old picture, paint the rest in the theme colour */
-                    int cw = nw > g_ui_cw ? nw + 128 : g_ui_cw, ch = nh > g_ui_ch ? nh + 128 : g_ui_ch;
-                    HDC scr = GetDC(hwnd);
-                    HBITMAP nb = CreateCompatibleBitmap(scr, cw, ch);
-                    ReleaseDC(hwnd, scr);
-                    if (nb) {
-                        HBITMAP old = (HBITMAP)SelectObject(g_ui_memdc, nb);
-                        HDC src = CreateCompatibleDC(NULL);
-                        HBRUSH br = CreateSolidBrush(g_ui_bg_ref);
-                        RECT all = {0, 0, cw, ch};
-                        FillRect(g_ui_memdc, &all, br);
-                        DeleteObject(br);
-                        if (src) {
-                            SelectObject(src, old);
-                            BitBlt(g_ui_memdc, 0, 0, ow < cw ? ow : cw, oh < ch ? oh : ch, src, 0, 0, SRCCOPY);
-                            DeleteDC(src);
-                        }
-                        if (g_ui_bmp) DeleteObject(g_ui_bmp);
-                        g_ui_bmp = nb;
-                        g_ui_cw = cw; g_ui_ch = ch;
-                    } else ok = false;
-                } else {
-                    /* the buffer is big enough: only the newly exposed strips need the theme colour */
-                    HBRUSH br = CreateSolidBrush(g_ui_bg_ref);
-                    if (nw > ow) { RECT r = {ow, 0, nw, nh}; FillRect(g_ui_memdc, &r, br); }
-                    if (nh > oh) { RECT r = {0, oh, nw, nh}; FillRect(g_ui_memdc, &r, br); }
-                    DeleteObject(br);
-                }
-                if (ok) {
-                    g_ui_w = nw;
-                    g_ui_h = nh;
-                    /* show the kept picture at once, so the window is never a black box while the app catches up */
-                    HDC hdc = GetDC(hwnd);
-                    BitBlt(hdc, 0, 0, g_ui_w, g_ui_h, g_ui_memdc, 0, 0, SRCCOPY);
-                    ReleaseDC(hwnd, hdc);
-                    char buf[48];
-                    snprintf(buf, sizeof(buf), "resize:%d,%d", nw, nh);
-                    hua_px_event_put_latest("resize:", buf, ui_mods_live());   /* only the newest size is worth a redraw */
-                }
+            if (win_resized(0, nw, nh)) {
+                char buf[48];
+                snprintf(buf, sizeof(buf), "resize:%d,%d", nw, nh);
+                hua_px_event_put_latest("resize:", buf, ui_mods_live());   /* only the newest size is worth a redraw */
             }
             return 0;
         }
@@ -9157,7 +9201,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
-            if (g_ui_memdc) BitBlt(hdc, 0, 0, g_ui_w, g_ui_h, g_ui_memdc, 0, 0, SRCCOPY);
+            win_blit(hdc, 0);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -9173,6 +9217,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             ui_push_event("quit");
             g_ui_hwnd = NULL;
             ui_close_all_wins();   /* closing the main window closes every second window with it */
+            sw_free_win(0);
             return 0;
         default:
             return DefWindowProcW(hwnd, msg, wp, lp);
@@ -9180,65 +9225,17 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 }
 
 
-/* ---- second windows (Windows part). The paint calls draw into the globals g_ui_memdc/g_ui_w/g_ui_h; choosing another
-   target parks the main window's values in g_surf0 and loads the other window's. Both window procedures first move the
-   target back to the main window (so the saved values are the true ones and the main code sees its own buffer) and put
-   the target back afterwards. */
-typedef struct { HDC memdc; HBITMAP bmp; int w, h, cw, ch; COLORREF bg; } UiSurf;
-static UiSurf g_surf0;
-static UiSurf g_wsurf[PX_MAXWIN];
+/* ---- second windows (Windows part) */
 static HWND g_whwnd[PX_MAXWIN];
 static PxMove g_wmv[PX_MAXWIN];
 static PxClick g_wdc[PX_MAXWIN];
 static bool g_wtrack[PX_MAXWIN];
 static bool g_w2_registered = false;
 
-static UiSurf* px_surf(int id) { return id == 0 ? &g_surf0 : &g_wsurf[px_wslot(id)]; }
-
-static void px_real_select(int from, int to) {
-    UiSurf* a = px_surf(from);
-    a->memdc = g_ui_memdc; a->bmp = g_ui_bmp; a->w = g_ui_w; a->h = g_ui_h; a->cw = g_ui_cw; a->ch = g_ui_ch; a->bg = g_ui_bg_ref;
-    UiSurf* b = px_surf(to);
-    g_ui_memdc = b->memdc; g_ui_bmp = b->bmp; g_ui_w = b->w; g_ui_h = b->h; g_ui_cw = b->cw; g_ui_ch = b->ch; g_ui_bg_ref = b->bg;
-}
-
-/* the buffer of a second window follows its size like the main one: keep the picture, only grow (with slack), paint
-   what is exposed in the window's background colour */
-static bool ui_surf_resize(UiSurf* sf, HWND hwnd, int nw, int nh) {
-    if (nw <= 0 || nh <= 0 || (nw == sf->w && nh == sf->h)) return false;
-    int ow = sf->w, oh = sf->h;
-    if (nw > sf->cw || nh > sf->ch) {
-        int cw = nw > sf->cw ? nw + 128 : sf->cw, ch = nh > sf->ch ? nh + 128 : sf->ch;
-        HDC scr = GetDC(hwnd);
-        HBITMAP nb = CreateCompatibleBitmap(scr, cw, ch);
-        HDC nd = CreateCompatibleDC(scr);
-        ReleaseDC(hwnd, scr);
-        if (!nb || !nd) { if (nb) DeleteObject(nb); if (nd) DeleteDC(nd); return false; }
-        HBITMAP o2 = (HBITMAP)SelectObject(nd, nb);
-        HBRUSH br = CreateSolidBrush(sf->bg);
-        RECT all = {0, 0, cw, ch};
-        FillRect(nd, &all, br);
-        DeleteObject(br);
-        BitBlt(nd, 0, 0, ow < cw ? ow : cw, oh < ch ? oh : ch, sf->memdc, 0, 0, SRCCOPY);
-        (void)o2;
-        DeleteDC(sf->memdc);
-        DeleteObject(sf->bmp);
-        sf->memdc = nd; sf->bmp = nb; sf->cw = cw; sf->ch = ch;
-    } else {
-        HBRUSH br = CreateSolidBrush(sf->bg);
-        if (nw > ow) { RECT r = {ow, 0, nw, nh}; FillRect(sf->memdc, &r, br); }
-        if (nh > oh) { RECT r = {0, oh, nw, nh}; FillRect(sf->memdc, &r, br); }
-        DeleteObject(br);
-    }
-    sf->w = nw; sf->h = nh;
-    return true;
-}
+static HWND win_of(int idx) { return idx == 0 ? g_ui_hwnd : g_whwnd[idx - 1]; }
 
 static void ui_win_free(int slot) {
-    UiSurf* sf = &g_wsurf[slot];
-    if (sf->memdc) DeleteDC(sf->memdc);
-    if (sf->bmp) DeleteObject(sf->bmp);
-    memset(sf, 0, sizeof(*sf));
+    sw_free_win(slot + 1);
     g_whwnd[slot] = NULL;
     memset(&g_wmv[slot], 0, sizeof(PxMove));
     memset(&g_wdc[slot], 0, sizeof(PxClick));
@@ -9261,7 +9258,6 @@ static void ui_close_all_wins(void) {
 }
 
 static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    UiSurf* sf = &g_wsurf[slot];
     char buf[64];
     switch (msg) {
         case WM_MOUSEMOVE: {
@@ -9313,10 +9309,7 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
         case WM_SIZE: {
             if (wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
-            if (ui_surf_resize(sf, hwnd, nw, nh)) {
-                HDC hdc = GetDC(hwnd);
-                BitBlt(hdc, 0, 0, sf->w, sf->h, sf->memdc, 0, 0, SRCCOPY);
-                ReleaseDC(hwnd, hdc);
+            if (g_sw[slot + 1].open && win_resized(slot + 1, nw, nh)) {
                 char pre[24], ev[64];
                 snprintf(pre, sizeof(pre), "w%d:resize:", id);
                 snprintf(ev, sizeof(ev), "w%d:resize:%d,%d", id, nw, nh);
@@ -9327,7 +9320,7 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
-            if (sf->memdc) BitBlt(hdc, 0, 0, sf->w, sf->h, sf->memdc, 0, 0, SRCCOPY);
+            win_blit(hdc, slot + 1);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -9386,25 +9379,15 @@ static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t 
         CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
     xfree(wt);
     if (!hw) { g_px_wslot[slot] = 0; return false; }
-    memset(&g_wsurf[slot], 0, sizeof(UiSurf));
-    HDC scr = GetDC(hw);
-    HDC md = CreateCompatibleDC(scr);
-    HBITMAP bm = CreateCompatibleBitmap(scr, (int)w, (int)h);
-    ReleaseDC(hw, scr);
-    if (!md || !bm) {
-        if (md) DeleteDC(md);
-        if (bm) DeleteObject(bm);
+    SwWin* sf = &g_sw[slot + 1];
+    memset(sf, 0, sizeof(*sf));
+    sf->bg = 0x202020;
+    if (!sw_surface(sf, (int)w, (int)h)) {
         DestroyWindow(hw);
         g_px_wslot[slot] = 0;
         return false;
     }
-    SelectObject(md, bm);
-    UiSurf* sf = &g_wsurf[slot];
-    sf->memdc = md; sf->bmp = bm; sf->w = sf->cw = (int)w; sf->h = sf->ch = (int)h; sf->bg = RGB(32, 32, 32);
-    HBRUSH br = CreateSolidBrush(sf->bg);
-    RECT all = {0, 0, (LONG)w, (LONG)h};
-    FillRect(md, &all, br);
-    DeleteObject(br);
+    sf->open = true;
     memset(&g_wmv[slot], 0, sizeof(PxMove));
     memset(&g_wdc[slot], 0, sizeof(PxClick));
     g_wtrack[slot] = false;
@@ -9438,8 +9421,7 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     if (g_ui_resizable) style = WS_OVERLAPPEDWINDOW;
     AdjustWindowRect(&rc, style, FALSE);
     wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
-    g_ui_w = (int)w;
-    g_ui_h = (int)h;
+    sw_free_win(0);
     g_px_head = g_px_tail = 0;
     hua_px_move_reset(&g_px_mv);
     hua_px_dclick_reset(&g_px_dc);
@@ -9454,19 +9436,14 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     xfree(wt);
     if (!g_ui_hwnd) return hua_bool(false);
 
-    HDC scr = GetDC(g_ui_hwnd);
-    g_ui_memdc = CreateCompatibleDC(scr);
-    g_ui_bmp = CreateCompatibleBitmap(scr, g_ui_w, g_ui_h);
-    SelectObject(g_ui_memdc, g_ui_bmp);
-    g_ui_cw = g_ui_w; g_ui_ch = g_ui_h;
-    g_rs_hit = 0;
-    {
-        HBRUSH br0 = CreateSolidBrush(g_ui_bg_ref);
-        RECT r0 = {0, 0, g_ui_w, g_ui_h};
-        FillRect(g_ui_memdc, &r0, br0);
-        DeleteObject(br0);
+    g_sw[0].bg = 0x202020;
+    if (!sw_surface(&g_sw[0], (int)w, (int)h)) {
+        DestroyWindow(g_ui_hwnd);
+        g_ui_hwnd = NULL;
+        return hua_bool(false);
     }
-    ReleaseDC(g_ui_hwnd, scr);
+    g_sw[0].open = true;
+    g_rs_hit = 0;
     px_win_note(g_ui_hwnd);
     DragAcceptFiles(g_ui_hwnd, TRUE);
     ShowWindow(g_ui_hwnd, SW_SHOW);
@@ -9540,161 +9517,6 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
         ui_wait(due >= 0 && due < left ? due : left);
     }
 }
-
-void hua_ui_clear(int64_t hex) {
-    px_clip_reset();
-    if (g_px_fake) { px_fake_fill(0, 0, PX_FAKE_W, PX_FAKE_H, (uint32_t)(hex & 0xFFFFFF)); return; }
-    if (!g_ui_memdc) return;
-    g_ui_bg_ref = ui_colorref(hex);
-    HBRUSH br = CreateSolidBrush(ui_colorref(hex));
-    RECT r = {0, 0, g_ui_w, g_ui_h};
-    FillRect(g_ui_memdc, &r, br);
-    DeleteObject(br);
-}
-
-void hua_ui_rect(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
-    if (g_px_fake) { if (w > 0 && h > 0) px_fake_fill(x, y, x + w, y + h, (uint32_t)(hex & 0xFFFFFF)); return; }
-    if (!g_ui_memdc) return;
-    HBRUSH br = CreateSolidBrush(ui_colorref(hex));
-    RECT r = {(LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h)};
-    FillRect(g_ui_memdc, &r, br);
-    DeleteObject(br);
-}
-
-static void win_fill(int64_t x0, int64_t y0, int64_t x1, int64_t y1, uint32_t rgb) {
-    if (x1 <= x0 || y1 <= y0) return;
-    HBRUSH br = CreateSolidBrush(ui_colorref((int64_t)rgb));
-    RECT rc = {(LONG)x0, (LONG)y0, (LONG)x1, (LONG)y1};
-    FillRect(g_ui_memdc, &rc, br);
-    DeleteObject(br);
-}
-
-/* GDI has no smooth edges: copy the part of the picture out, mix the colour into it, copy it back (which obeys the clip) */
-static void win_shape(int64_t x0, int64_t y0, int64_t x1, int64_t y1, const PxShape* sh, uint32_t rgb) {
-    static HDC dc = NULL;
-    static HBITMAP bm = NULL;
-    static uint32_t* px = NULL;
-    static int cw = 0, ch = 0;
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > g_ui_w) x1 = g_ui_w;
-    if (y1 > g_ui_h) y1 = g_ui_h;
-    px_clip_cut(&x0, &y0, &x1, &y1);
-    if (x0 >= x1 || y0 >= y1) return;
-    int w = (int)(x1 - x0), h = (int)(y1 - y0);
-    if (!dc) dc = CreateCompatibleDC(NULL);
-    if (!dc) return;
-    if (w > cw || h > ch) {
-        int nw = w > cw ? w : cw, nh = h > ch ? h : ch;
-        BITMAPINFO bi;
-        memset(&bi, 0, sizeof(bi));
-        bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        bi.bmiHeader.biWidth = nw;
-        bi.bmiHeader.biHeight = -nh;           /* top-down */
-        bi.bmiHeader.biPlanes = 1;
-        bi.bmiHeader.biBitCount = 32;
-        bi.bmiHeader.biCompression = BI_RGB;
-        void* bits = NULL;
-        HBITMAP nb = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0);
-        if (!nb) return;
-        SelectObject(dc, nb);
-        if (bm) DeleteObject(bm);
-        bm = nb; px = (uint32_t*)bits; cw = nw; ch = nh;
-    }
-    BitBlt(dc, 0, 0, w, h, g_ui_memdc, (int)x0, (int)y0, SRCCOPY);
-    GdiFlush();
-    for (int row = 0; row < h; row++)
-        for (int col = 0; col < w; col++) {
-            double v = px_cover(sh, x0 + col, y0 + row);
-            if (v > 0) px[(size_t)row * cw + col] = px_mix_cover(px[(size_t)row * cw + col] & 0xFFFFFFu, rgb, v);
-        }
-    BitBlt(g_ui_memdc, (int)x0, (int)y0, w, h, dc, 0, 0, SRCCOPY);
-}
-
-static void px_clip_apply(void) {
-    if (!g_ui_memdc) return;
-    if (!g_clip_n) { SelectClipRgn(g_ui_memdc, NULL); return; }
-    const int64_t* c = g_clip[g_clip_n - 1];
-    HRGN rg = CreateRectRgn((int)c[0], (int)c[1], (int)c[2], (int)c[3]);
-    SelectClipRgn(g_ui_memdc, rg);
-    DeleteObject(rg);
-}
-
-void hua_ui_line(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t t, int64_t hex) {
-    uint32_t c = (uint32_t)(hex & 0xFFFFFF);
-    if (g_px_fake) { px_line_parts(x1, y1, x2, y2, t, c, px_fake_shape); return; }
-    if (g_ui_memdc) px_line_parts(x1, y1, x2, y2, t, c, win_shape);
-}
-
-void hua_ui_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t r, int64_t hex) {
-    if (g_px_fake) { px_fake_box(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF)); return; }
-    if (g_ui_memdc) px_box_parts(x, y, w, h, r, (uint32_t)(hex & 0xFFFFFF), win_fill, win_shape);
-}
-
-void hua_ui_text(int64_t x, int64_t y, int64_t w, int64_t size, int64_t hex, HuaVal txt) {
-    if (!g_ui_memdc) return;
-    const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
-    wchar_t* ws = ui_utf8_to_wide(s);
-    HFONT fnt = CreateFontW(-(int)size, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-        DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-    HGDIOBJ of = SelectObject(g_ui_memdc, fnt);
-    SetBkMode(g_ui_memdc, TRANSPARENT);
-    SetTextColor(g_ui_memdc, ui_colorref(hex));
-    RECT r = {(LONG)x, (LONG)y, (LONG)(x + (w > 0 ? w : g_ui_w)), (LONG)g_ui_h};
-    DrawTextW(g_ui_memdc, ws, -1, &r, DT_LEFT | DT_TOP | (w > 0 ? DT_WORDBREAK : DT_SINGLELINE) | DT_NOPREFIX);
-    SelectObject(g_ui_memdc, of);
-    DeleteObject(fnt);
-    xfree(ws);
-}
-
-/* One 8x16 bitmap glyph: rows is 32 hex digits (16 rows, leftmost pixel = high bit). Each
-   horizontal run of set pixels is one fill, scaled by a whole number, with a single brush. */
-void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows) {
-    if (g_px_fake) { px_fake_glyph(x, y, scale, (uint32_t)(hex & 0xFFFFFF), rows); return; }
-    if (!g_ui_memdc || scale < 1 || scale > 16) return;
-    const char* s = (rows.tag == HUA_TEXT && rows.as.t) ? rows.as.t : "";
-    if (strlen(s) < 32) return;
-    HBRUSH br = CreateSolidBrush(ui_colorref(hex));
-    for (int row = 0; row < 16; row++) {
-        int hi = ui_hexval(s[row * 2]), lo = ui_hexval(s[row * 2 + 1]);
-        if (hi < 0 || lo < 0) continue;
-        int bits = hi * 16 + lo;
-        int col = 0;
-        while (col < 8) {
-            if (!(bits & (0x80 >> col))) { col++; continue; }
-            int start = col;
-            while (col < 8 && (bits & (0x80 >> col))) col++;
-            RECT r = {(LONG)(x + start * scale), (LONG)(y + row * scale), (LONG)(x + col * scale), (LONG)(y + (row + 1) * scale)};
-            FillRect(g_ui_memdc, &r, br);
-        }
-    }
-    DeleteObject(br);
-}
-
-void hua_ui_present(void) {
-    HWND hw = g_ui_hwnd;
-    if (g_px_tgt) { int sl = px_wslot(g_px_tgt); hw = sl >= 0 ? g_whwnd[sl] : NULL; }   /* the target window */
-    if (!hw || !g_ui_memdc) return;
-    HDC hdc = GetDC(hw);
-    BitBlt(hdc, 0, 0, g_ui_w, g_ui_h, g_ui_memdc, 0, 0, SRCCOPY);
-    ReleaseDC(hw, hdc);
-}
-
-#ifndef HUA_NO_FONT
-static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) {
-    if (!g_ui_memdc) return;
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof(bi));
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;           /* top-down */
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-    SetDIBitsToDevice(g_ui_memdc, (int)x, (int)y, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h, rgb, &bi, DIB_RGB_COLORS);
-}
-#endif
 
 HuaVal hua_ui_copy(HuaVal txt) {
     if (g_px_fake) {
@@ -9811,83 +9633,13 @@ HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) 
     return hua_bool(true);
 }
 
-/* ui.draw_image(x, y, w, h, pixels): w * h pixels of 4 bytes (red, green, blue, alpha), rows from the top, alpha 0 = clear.
-   A buffer shorter than w * h * 4 draws nothing. On the fake window the picture lands in the buffer ui.fake_pixel reads.
-   A pixel that is not opaque is mixed with what the window shows there (read back with GetPixel). */
-void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels) {
-    if (pixels.tag != HUA_BYTES || w <= 0 || h <= 0 || w > 16384 || h > 16384) return;
-    if ((int64_t)w * h * 4 > pixels.as.y->len) return;
-    const unsigned char* d = pixels.as.y->data;
-    if (g_px_fake) {
-#ifndef HUA_NO_FONT
-        if (!g_px_fb) g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t));
-        if (!g_px_fb) return;
-        for (int64_t row = 0; row < h; row++) {
-            int64_t yy = y + row;
-            if (yy < 0 || yy >= PX_FAKE_H) continue;
-            for (int64_t col = 0; col < w; col++) {
-                int64_t xx = x + col;
-                if (xx < 0 || xx >= PX_FAKE_W || px_clipped(xx, yy)) continue;
-                const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
-                if (q[3] == 0) continue;
-                uint32_t cur = g_px_fb[yy * PX_FAKE_W + xx];
-                uint32_t v = ((uint32_t)q[0] << 16) | ((uint32_t)q[1] << 8) | q[2];
-                if (q[3] < 255 && (cur & 0x1000000u)) {
-                    int dr = (cur >> 16) & 255, dg = (cur >> 8) & 255, db = cur & 255, a = q[3];
-                    v = ((uint32_t)((q[0] * a + dr * (255 - a) + 127) / 255) << 16) | ((uint32_t)((q[1] * a + dg * (255 - a) + 127) / 255) << 8) | (uint32_t)((q[2] * a + db * (255 - a) + 127) / 255);
-                }
-                g_px_fb[yy * PX_FAKE_W + xx] = v | 0x1000000u;
-            }
-        }
-#endif
-        return;
-    }
-    if (!g_ui_memdc) return;
-    uint32_t* buf = (uint32_t*)xmalloc((size_t)w * (size_t)h * sizeof(uint32_t));
-    for (int64_t row = 0; row < h; row++) {
-        for (int64_t col = 0; col < w; col++) {
-            const unsigned char* q = d + ((size_t)row * (size_t)w + (size_t)col) * 4;
-            uint32_t v = ((uint32_t)q[0] << 16) | ((uint32_t)q[1] << 8) | q[2];
-            if (q[3] < 255) {
-                COLORREF cur = GetPixel(g_ui_memdc, (int)(x + col), (int)(y + row));
-                if (cur == CLR_INVALID) cur = 0;
-                int dr = GetRValue(cur), dg = GetGValue(cur), db = GetBValue(cur), a = q[3];
-                v = ((uint32_t)((q[0] * a + dr * (255 - a) + 127) / 255) << 16) | ((uint32_t)((q[1] * a + dg * (255 - a) + 127) / 255) << 8) | (uint32_t)((q[2] * a + db * (255 - a) + 127) / 255);
-            }
-            buf[(size_t)row * (size_t)w + (size_t)col] = v;
-        }
-    }
-    BITMAPINFO bi;
-    memset(&bi, 0, sizeof(bi));
-    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = (LONG)w;
-    bi.bmiHeader.biHeight = -(LONG)h;           /* top-down */
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    bi.bmiHeader.biCompression = BI_RGB;
-    SetDIBitsToDevice(g_ui_memdc, (int)x, (int)y, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h, buf, &bi, DIB_RGB_COLORS);
-    xfree(buf);
-}
 #else
 /* ---------------------------------------------------------------- real windows on Linux (X11) and macOS (Cocoa)
-   Windows draws with GDI; here every window has a software surface (0x00RRGGBB, one uint32 per pixel) that the paint
-   calls draw into and ui.present pushes to the window, so the picture is the same on every system. The events, the
+   The events, the
    throttled pointer moves, double-clicks, the paste chunks and the key names are shared with Windows (the same
    hua_px_* helpers); only the backend differs: X11 through libX11 loaded with dlopen at run time (a machine without it
    gets ui.open == false and a reason on stderr, never a link failure; Wayland desktops work through XWayland), Cocoa
    through the Objective-C runtime, AppKit and CoreGraphics, also loaded at run time (no -framework flags). */
-typedef struct {
-    bool open;
-    uint32_t* px;                 /* cw * ch pixels, the window uses the top-left w * h */
-    int w, h, cw, ch;
-    uint32_t bg;                  /* the last ui.clear colour: fills what a resize exposes */
-    PxMove mv;
-    PxClick dc;
-    unsigned long xwin;           /* X11: the window */
-    void* xgc;                    /* X11: its graphics context */
-    void* nat;                    /* Cocoa: the NSWindow */
-} SwWin;
-static SwWin g_sw[PX_MAXWIN + 1];     /* 0 = the main window, slot + 1 = a second window */
 static int g_sw_resizable = 0;
 static int g_sw_mods = 0;             /* modifier keys of the native event handled last */
 static char g_sw_err[300];
@@ -9914,60 +9666,6 @@ static int64_t be_screens(int64_t* out, int64_t cap);
 static bool be_geometry(int64_t out[5]);      /* the outer rectangle in screen pixels and maximized (0 or 1) of the main window */
 static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
 static int be_scale(void);                    /* percent: 100 = 96 dpi */
-
-static void sw_fill(SwWin* s, int x0, int y0, int x1, int y1, uint32_t c) {
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > s->w) x1 = s->w;
-    if (y1 > s->h) y1 = s->h;
-    if (g_clip_n) {
-        const int64_t* k = g_clip[g_clip_n - 1];
-        if (x0 < k[0]) x0 = (int)k[0];
-        if (y0 < k[1]) y0 = (int)k[1];
-        if (x1 > k[2]) x1 = (int)k[2];
-        if (y1 > k[3]) y1 = (int)k[3];
-    }
-    for (int y = y0; y < y1; y++) {
-        uint32_t* row = s->px + (size_t)y * s->cw;
-        for (int x = x0; x < x1; x++) row[x] = c;
-    }
-}
-
-static bool sw_surface(SwWin* s, int w, int h) {
-    s->px = (uint32_t*)calloc((size_t)w * (size_t)h, sizeof(uint32_t));
-    if (!s->px) return false;
-    s->w = s->cw = w; s->h = s->ch = h;
-    sw_fill(s, 0, 0, w, h, s->bg);
-    return true;
-}
-
-/* the surface follows the window size like on Windows: the picture is kept, the buffer only grows (with slack), and
-   what a resize exposes is painted in the last clear colour */
-static void sw_set_size(SwWin* s, int nw, int nh) {
-    int ow = s->w, oh = s->h;
-    if (nw > s->cw || nh > s->ch) {
-        int cw = nw > s->cw ? nw + 128 : s->cw, ch = nh > s->ch ? nh + 128 : s->ch;
-        uint32_t* np = (uint32_t*)malloc((size_t)cw * (size_t)ch * sizeof(uint32_t));
-        if (!np) return;
-        for (size_t i = 0; i < (size_t)cw * (size_t)ch; i++) np[i] = s->bg;
-        int cwid = ow < cw ? ow : cw, chgt = oh < ch ? oh : ch;
-        for (int y = 0; y < chgt; y++) memcpy(np + (size_t)y * cw, s->px + (size_t)y * s->cw, (size_t)cwid * sizeof(uint32_t));
-        free(s->px);
-        s->px = np; s->cw = cw; s->ch = ch;
-        s->w = nw; s->h = nh;
-        return;
-    }
-    s->w = nw; s->h = nh;
-    if (nw > ow) sw_fill(s, ow, 0, nw, nh, s->bg);
-    if (nh > oh) sw_fill(s, 0, oh, nw, nh, s->bg);
-}
-
-/* the window the paint calls draw into, NULL when it is gone */
-static SwWin* sw_cur(void) {
-    int idx = 0;
-    if (g_px_tgt) { idx = px_wslot(g_px_tgt) + 1; if (idx <= 0) return NULL; }
-    return g_sw[idx].open ? &g_sw[idx] : NULL;
-}
 
 /* ---- events from the backends (the same texts as the Windows window procedures send) */
 static int sw_id(int idx) { return idx <= 0 ? 0 : g_px_wslot[idx - 1]; }
@@ -10074,12 +9772,6 @@ static void sw_note_geometry(const int64_t g[5]) {
     for (int i = 0; i < 4; i++) g_sw_norm[i] = g[i];
     g_sw_have = true;
     g_sw_max = false;
-}
-
-static void sw_free_win(int idx) {
-    SwWin* s = &g_sw[idx];
-    free(s->px);
-    memset(s, 0, sizeof(*s));
 }
 
 /* closing the main window closes every second window with it; the geometry stays known */
@@ -10205,6 +9897,9 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
     }
 }
 
+#endif
+
+/* ---- the paint calls, the same on every system */
 void hua_ui_clear(int64_t hex) {
     px_clip_reset();
     if (g_px_fake) { px_fake_fill(0, 0, PX_FAKE_W, PX_FAKE_H, (uint32_t)(hex & 0xFFFFFF)); return; }
@@ -10500,6 +10195,7 @@ static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) {
 }
 #endif
 
+#ifndef _WIN32
 HuaVal hua_ui_copy(HuaVal txt) {
     const char* t = txt.tag == HUA_TEXT && txt.as.t ? txt.as.t : "";
     if (g_px_fake) {
