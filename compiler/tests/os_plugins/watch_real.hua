@@ -116,6 +116,11 @@ rule main(sys) fails Text
     f.write("w/last.txt", "z").or_err("cannot write")?
     _step(sys.out, w, "one watcher")
     _step(sys.out, plain, "the other")
+    // both ways round, and what is there already is given without a wait
+    f.write("w/more.txt", "z").or_err("cannot write")?
+    _step(sys.out, plain, "the other first")
+    now = watch.wait(w, 0).or([watch.Event]())
+    sys.print(f"then without a wait: {now.map(_show).join(" ")}")
     sys.print("missing: " + _try(f, "nothere"))
     sys.print("a file: " + _try(f, "w/last.txt"))
     sys.print("outside the limit: " + _try(f, ".."))

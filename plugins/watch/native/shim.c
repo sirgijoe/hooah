@@ -517,14 +517,15 @@ static int root_gone(const Watch* w) {
     struct stat a, b;
     return fstat(w->fd, &a) != 0 || lstat(w->path, &b) != 0 || a.st_ino != b.st_ino || a.st_dev != b.st_dev;
 }
+/* All watchers of a thread share the mode, so this can take in the events of another one: that one's `news` stays set until it waits
+   itself. One run handles one source; at the end of the time what is ready is still taken, or another watcher's events would hide ours. */
 static int sys_wait(Watch* w, int64_t ms) {
     int64_t end = now_ms() + ms;
     for (;;) {
-        int64_t left = ms < 0 ? 3600000 : end - now_ms();
-        w->news = 0;
-        CFRunLoopRunInMode(MODE, left > 0 ? (double)left / 1000.0 : 0.0, true);
-        if (w->news) { if (root_gone(w)) { w->gone = 1; w->all_dirty = 1; } return 1; }
-        if (ms >= 0 && now_ms() >= end) return 0;
+        int64_t left = w->news ? 0 : ms < 0 ? 3600000 : end - now_ms();
+        SInt32 r = CFRunLoopRunInMode(MODE, left > 0 ? (double)left / 1000.0 : 0.0, true);
+        if (w->news) { w->news = 0; if (root_gone(w)) { w->gone = 1; w->all_dirty = 1; } return 1; }
+        if (ms >= 0 && now_ms() >= end && r != kCFRunLoopRunHandledSource) return 0;
     }
 }
 #else
@@ -755,7 +756,7 @@ static int look(HpCall* c, Watch* w, int quiet) {
     for (i = 0; i < w->changed.n; i++) w->changed.a[i]->changed = 0;
     for (i = 0; i < w->added.n; i++) { n = w->added.a[i]; n->from = NULL; n->was = NULL; n->changed = n->told = 0; free(n->old_path); n->old_path = NULL; }
     for (i = 0; i < w->removed.n; i++) free_tree(w, w->removed.a[i]);
-    w->marked.n = w->added.n = w->removed.n = w->changed.n = 0;
+    w->marked.n = w->added.n = w->removed.n = w->changed.n = w->news = 0;
     memset(w->bucket, 0, sizeof w->bucket);
     return sent;
 }

@@ -19,6 +19,8 @@ quiet: 0 true
 no wait: 0
 one watcher: +last.txt
 the other: +last.txt
+the other first: +more.txt
+then without a wait: +more.txt
 missing: there is no such folder
 a file: it is not a folder
 outside the limit: access denied: the path is outside the folder this capability is limited to

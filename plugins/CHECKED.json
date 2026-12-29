@@ -155,7 +155,7 @@
     },
     "watch": {
       "version": "0.1.0",
-      "manifest": "sha256:da6fd06544a6ec649f8b7ac340efaa9463c0e1b8d56fe9a236fe3c1c0526373c"
+      "manifest": "sha256:9ff105de0813b1ac9493449334adf5eb5f4d16fb43bd3099be57cf75f33b50e3"
     },
     "websocket": {
       "version": "0.1.0",
