@@ -1,0 +1,195 @@
+// L6: a pattern inside a pattern, at any depth.
+use json
+
+choice Mood
+    Happy
+    Sad
+end
+
+choice Shape
+    Dot
+    Box(w Int)
+    Pair(a Mood, b Mood)
+end
+
+data Item
+    name Text
+    left Int
+end
+
+rule find(n Int) Item? fails fs.Error
+    if n == 0
+        return Pass(Hold(Item("tea", 0)))
+    end
+    if n == 1
+        return Pass(Hold(Item("milk", 4)))
+    end
+    if n == 2
+        return Pass(Absent)
+    end
+    if n == 3
+        return Fail(fs.NotFound("a"))
+    end
+    if n == 4
+        return Fail(fs.Denied("b"))
+    end
+    if n == 5
+        return Fail(fs.Failed("c", "the disk is full"))
+    end
+    Fail(fs.Failed("d", "other"))
+end
+
+// the example of the design
+rule label(n Int) Text
+    r = find(n)
+    when r
+        Pass(Hold(Item(name, 0))) => f"{name} is sold out"
+        Pass(Hold(it)) => it.name
+        Pass(Absent) => "none"
+        Fail(fs.NotFound(_)), Fail(fs.Denied(_)) => "cannot open"
+        Fail(e) => Text(e)
+    end
+end
+
+>> label(0) == "tea is sold out"
+>> label(1) == "milk"
+>> label(2) == "none"
+>> label(3) == "cannot open"
+>> label(4) == "cannot open"
+>> label(6).contains("other")
+
+// a module's case and a Text literal inside; the head is a call
+rule why(n Int) Text
+    when find(n)
+        Fail(fs.Failed(p, "the disk is full")) => "full: " + p
+        Fail(fs.Failed(_, w)) => w
+        Fail(_) => "no"
+        Pass(_) => "ok"
+    end
+end
+
+>> why(5) == "full: c" and why(6) == "other" and why(3) == "no" and why(2) == "ok"
+
+rule shape(n Int) Shape? fails Text
+    if n < 0
+        return Fail("neg")
+    end
+    if n == 0
+        return Pass(Absent)
+    end
+    if n == 1
+        return Pass(Hold(Dot))
+    end
+    if n == 2
+        return Pass(Hold(Pair(Happy, Sad)))
+    end
+    if n == 3
+        return Pass(Hold(Pair(Sad, Sad)))
+    end
+    Pass(Hold(Box(n)))
+end
+
+// three levels deep, complete with no `_`: every case spelled out
+rule deep(n Int) Text
+    when shape(n)
+        Pass(Hold(Box(w))) => f"box {w}"
+        Pass(Hold(Dot)) => "dot"
+        Pass(Hold(Pair(Happy, Happy))) => "two happy"
+        Pass(Hold(Pair(Happy, Sad))), Pass(Hold(Pair(Sad, Happy))) => "mixed"
+        Pass(Hold(Pair(Sad, Sad))) => "two sad"
+        Pass(Absent) => "none"
+        Fail("neg") => "below 0"
+        Fail(e) => e
+    end
+end
+
+>> deep(7) == "box 7" and deep(1) == "dot" and deep(2) == "mixed" and deep(3) == "two sad" and deep(0) == "none" and deep(-1) == "below 0"
+
+// all the cases at depth 2
+rule mood(n Int) Mood fails Text
+    if n == 0
+        return Pass(Happy)
+    end
+    if n == 1
+        return Pass(Sad)
+    end
+    Fail("x")
+end
+
+rule name(n Int) Text
+    when mood(n)
+        Pass(Happy) => "happy"
+        Pass(Sad) => "sad"
+        Fail(e) => e
+    end
+end
+
+>> name(0) == "happy" and name(1) == "sad" and name(2) == "x"
+
+// Bool and negative Int literals; a shared arm with `_`
+data Flag
+    on Bool
+    level Int
+end
+
+rule flag(f Flag?) Int
+    when f
+        Hold(Flag(true, -1)), Hold(Flag(false, _)) => 1
+        Hold(Flag(true, n)) => n
+        Absent => 0
+    end
+end
+
+>> flag(Hold(Flag(true, -1))) == 1 and flag(Hold(Flag(false, 9))) == 1 and flag(Hold(Flag(true, 9))) == 9 and flag(Absent) == 0
+
+// json values inside a map lookup
+rule kind(m {Text: json.Value}, k Text) Text
+    when m.get(k)
+        Hold(json.Int(7)) => "seven"
+        Hold(json.Int(n)) => f"int {n}"
+        Hold(json.Text(t)) => t
+        Hold(json.Null) => "null"
+        Hold(_) => "other"
+        Absent => "absent"
+    end
+end
+
+rule kinds(src Text) Text
+    when json.parse(src)
+        Pass(json.Map(m)) => ["a", "b", "c", "d", "e", "f"].map(k => kind(m, k)).join(",")
+        Pass(_) => "not a map"
+        Fail(_) => "bad"
+    end
+end
+
+>> kinds("{\"a\": 7, \"b\": 8, \"c\": \"x\", \"d\": null, \"e\": [1]}") == "seven,int 8,x,null,other,absent"
+>> kinds("[1]") == "not a map" and kinds("[") == "bad"
+
+// a bound list or record is a copy of its own
+data Bag
+    items [Text]
+end
+
+rule grow(b Bag?) [Text]
+    when b
+        Hold(Bag(xs)) =>
+            xs.add("z")
+            return xs
+        Absent => return ["none"]
+    end
+end
+
+rule grow_twice() Text
+    b = Hold(Bag(["a"]))
+    one = grow(b)
+    two = grow(b)
+    one.join("") + two.join("")
+end
+
+>> grow_twice() == "azaz"
+
+rule main(sys)
+    each i from 0..7
+        sys.print(label(i))
+    end
+end

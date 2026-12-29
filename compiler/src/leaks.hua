@@ -712,7 +712,19 @@ rule _when(ctx Ctx, st Walk, head Int, arms [ast.ArmNode], tail Bool) Walk
         good = arm.pat_mod == "" and arm.pat_name in ["Pass", "Hold"]
         none = (arm.pat_mod == "" and arm.pat_name in ["Fail", "Absent"]) or (arm.pat_mod == "INT" and Int(arm.pat_name).or(1) <= 0)
         bind = ""
-        if good and arm.pat_binds.len > 0 and arm.pat_binds[0] != "_"
+        if arm.pat_subs.len > 0
+            // a nested arm: the value inside `Pass(Hold(..))`, or none (`Pass(Absent)`, `Hold(Fail(e))`)
+            in_p = arm.pat_subs[0]
+            while in_p.mod == "" and in_p.name in ["Pass", "Hold"] and in_p.subs.len > 0
+                in_p = in_p.subs[0]
+            end
+            if good and in_p.bind
+                bind = in_p.name
+            else if good and in_p.mod == "" and in_p.name in ["Fail", "Absent"]
+                good = false
+                none = true
+            end
+        else if good and arm.pat_binds.len > 0 and arm.pat_binds[0] != "_"
             bind = arm.pat_binds[0]
         end
         if good

@@ -1,0 +1,23 @@
+choice Tone
+    Warm
+    Cold(n Int)
+end
+
+data Box
+    tone Tone
+    n Int
+end
+
+rule tone(n Int) Tone? fails Text
+    if n == 0
+        return Pass(Absent)
+    end
+    if n == 1
+        return Pass(Hold(Warm))
+    end
+    Pass(Hold(Cold(n)))
+end
+
+rule box(n Int) Box?
+    Hold(Box(Cold(n), n))
+end

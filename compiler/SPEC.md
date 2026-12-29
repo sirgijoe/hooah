@@ -66,6 +66,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
       Fail(e) => sys.warn(e)
   end
   ```
+  A place inside a pattern holds a name, `_` or a pattern again (`Pass(Hold(Item(name, 0)))`, no range); the tests run left to right, outside in. A `when` over a Result, an Option, a Bool or a choice must match every value: the error names one that is missed. An arm that can never run is an error.
 - **Inline examples (`>>`):** `>> expr` (boolean assertion, e.g. `>> add(2, 3) == 5` or `>> (2, 3) == 5` directly above `rule`).
 - **CLI:** `hua check <file>`, `hua test <file>`, `hua build <file> [-OutExe out.exe]`, `hua run <file>` (`-o out` and `-OutExe out` are the same on every launcher; an unknown flag or a second file is a usage error, exit 2; `hua run <file> [-v]` gives every later word to the program). The compiler binary itself is `hua <build|test> <in.hua> <out.c>`.
 - **Child programs:** `run_args` gives `.stdout` / `.stdout_bytes` and `.stderr` apart, and `Fail` with the reason when the program cannot be started (never an exit code of 127 made by the runtime). What `run_args`, `start` and `start_rw` started ends with your program, also when that is killed; `start_detached` gives a token that `adopt` takes up again, also from another program.

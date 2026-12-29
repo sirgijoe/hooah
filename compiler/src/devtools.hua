@@ -492,6 +492,13 @@ rule _collect_idents(prog ast.ProgramAst, stmts [Int], out [Text]) [Text]
                     else
                         out.add(arm.pat_name)
                     end
+                    each pn from ast.pat_nodes(arm.pat_subs)
+                        if pn.mod != ""
+                            out.add(f"{pn.mod}.{pn.name}")
+                        else if not pn.bind
+                            out.add(pn.name)
+                        end
+                    end
                     out = _collect_idents(prog, arm.body, out)
                 end
             _ => _ = 0

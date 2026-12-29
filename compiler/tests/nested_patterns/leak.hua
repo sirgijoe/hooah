@@ -1,0 +1,29 @@
+// L6 and the leak warning: an arm like `Fail(fs.NotFound(_))` holds no open file; `leaky` warns once, on its `Pass(id)` arm.
+rule closed(p Text, files fs.Files) Int
+    r = files.open(p)
+    when r
+        Fail(fs.NotFound(_)) => 0
+        Fail(fs.Failed(_, why)) => why.len
+        Fail(_) => -1
+        Pass(id) =>
+            _ = files.read_line(id)
+            files.close(id)
+            1
+    end
+end
+
+rule leaky(p Text, files fs.Files) Int
+    when files.open(p)
+        Fail(fs.NotFound(_)) => 0
+        Fail(_) => -1
+        Pass(id) =>
+            _ = files.read_line(id)
+            2
+    end
+end
+
+rule main(sys)
+    a = closed("a", sys.files)
+    b = leaky("a", sys.files)
+    sys.print(a + b)
+end

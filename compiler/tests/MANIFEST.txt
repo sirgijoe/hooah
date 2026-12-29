@@ -89,7 +89,7 @@ reject compiler/tests/miscompile-tests/inplace_on_call_result.hua
 reject compiler/tests/miscompile-tests/json_emit_result.hua
 reject compiler/tests/miscompile-tests/list_plus.hua
 reject compiler/tests/miscompile-tests/loop_widen_index.hua
-reject compiler/tests/miscompile-tests/nested_variant_pattern.hua
+pass compiler/tests/miscompile-tests/nested_variant_pattern.hua
 reject compiler/tests/miscompile-tests/run_args_two.hua
 reject compiler/tests/miscompile-tests/run_two_args.hua
 reject compiler/tests/miscompile-tests/shadow_loop_var.hua
@@ -967,6 +967,37 @@ pass	compiler/tests/miscompile-tests/when_and_variants/clash/main.hua	3 examples
 support	compiler/tests/miscompile-tests/when_and_variants/clash/colors.hua
 support	compiler/tests/miscompile-tests/when_and_variants/clash/shade.hua
 reject	compiler/tests/miscompile-tests/when_and_variants/arm_after_wildcard.hua	after `_`
+pass	compiler/tests/nested_patterns/ok.hua	0 failed
+pass	compiler/tests/nested_patterns/mods/app.hua	0 failed
+support	compiler/tests/nested_patterns/mods/lib.hua
+probe	compiler/tests/nested_patterns/leak.hua	the reader from `files.open` on line 16 is still open when the rule ends
+reject	compiler/tests/nested_patterns/miss_case.hua	line 37: this `when` has no arm for `Pass(Sad)`; add the arm or a `_` arm
+reject	compiler/tests/nested_patterns/miss_deep.hua	line 37: this `when` has no arm for `Pass(Hold(Line))`; add the arm or a `_` arm
+reject	compiler/tests/nested_patterns/miss_two.hua	line 37: this `when` has no arm for `Pass(Absent)`, `Fail(fs.Denied(_))`; add the arm or a `_` arm
+reject	compiler/tests/nested_patterns/miss_bare.hua	line 37: this `when` has no arm for `Pass(Sad)`, `Fail`; add the arm or a `_` arm
+reject	compiler/tests/nested_patterns/miss_literal.hua	line 37: this `when` has no arm for `Tagged(_)`, `Level(_)`, `Two(_, _)`; add the arm or a `_` arm
+reject	compiler/tests/nested_patterns/miss_flat.hua	line 37: this `when` has no arm for `Fail`; add the arm or a `_` arm
+reject	compiler/tests/nested_patterns/never_one.hua	line 39: the arm `Pass(Happy)` can never run; the arm `Pass(_)` on line 38 already matches all of it
+reject	compiler/tests/nested_patterns/never_two.hua	line 40: the arm `Pass(m)` can never run; the arms above it already match all of it
+reject	compiler/tests/nested_patterns/never_rest.hua	line 41: the arm `_` can never run; the arms above it already match every value
+reject	compiler/tests/nested_patterns/never_flat.hua	line 39: the arm `Pass` appears twice in this `when`; the second one can never run
+reject	compiler/tests/nested_patterns/misfit.hua	line 38: value 1 of `Tagged` is a Text, so `Sad` cannot match it; name the value (`Tagged(v)`) or write a Text literal
+reject	compiler/tests/nested_patterns/misfit_int.hua	line 38: value 1 of `Two` is an Int, so `"a"` cannot match it; name the value (`Two(v, _)`) or write an Int literal
+reject	compiler/tests/nested_patterns/misfit_opt.hua	line 38: value 1 of `Pass` is a Kind?, so `Dot` cannot match it; name the value (`Pass(v)`) or write `Hold(..)` or `Absent`
+reject	compiler/tests/nested_patterns/misfit_lit.hua	line 38: value 1 of `Pass` is a Mood, so `1` cannot match it; name the value (`Pass(v)`) or write `Happy` or `Sad`
+reject	compiler/tests/nested_patterns/other_choice.hua	line 38: `Sad` is a case of `Mood`, but value 1 of `Hold` is a `Kind` (its cases: `Dot`, `Line`)
+reject	compiler/tests/nested_patterns/range.hua	line 38: a range cannot sit inside `Level(..)`; write `Level(n)` and test `n` in the arm
+reject	compiler/tests/nested_patterns/float.hua	line 38: a Float cannot be matched by `when` (`1.5 =>` would never match); compare it with `if x == 1.5`
+reject	compiler/tests/nested_patterns/module_bare.hua	line 38: the cases of fs.Error are written with their module: `fs.NotFound`, not `NotFound`
+reject	compiler/tests/nested_patterns/module_name.hua	line 38: the cases of fs.Error are written with their module: `fs.Denied`, not `Denied`
+reject	compiler/tests/nested_patterns/misspelt.hua	line 38: `NotFund` is not a case of fs.Error (its cases: NotFound, Denied, BadPath, Failed); check the spelling, or use `_` for everything else
+reject	compiler/tests/nested_patterns/arity.hua	line 38: `NotFound` has 1 value(s), but the pattern names 2
+reject	compiler/tests/nested_patterns/empty.hua	line 38: `fs.Failed()` names none of the 2 value(s) of `fs.Failed`; write `fs.Failed` (no parentheses) to match it whatever it holds, or name its values: `fs.Failed(_, _)`
+reject	compiler/tests/nested_patterns/shared.hua	line 38: an arm with several patterns cannot bind names; give each pattern that binds its own arm
+reject	compiler/tests/nested_patterns/twice.hua	line 38: the pattern binds `a` twice; use another name for one of them
+reject	compiler/tests/nested_patterns/unknown.hua	line 9: cannot tell what `Hold(..)` holds here, so `Hold(Happy)` cannot be checked; write `Hold(v)` and then `when v`
+reject	compiler/tests/nested_patterns/miss_value.hua	line 37: rule `name` returns Text, but this `when` has no arm for `Pass(Sad)`; add the arm or a `_` arm
+reject	compiler/tests/nested_patterns/miss_many.hua	line 10: this `when` has no arm for `A(false)`, `B(false)`, `C(false)` and 2 more; add the arm or a `_` arm
 pass	compiler/tests/when_and_variants/wildcard_last_ok.hua	0 failed
 pass	compiler/tests/when_and_variants/clash_ok/main.hua	0 failed
 support	compiler/tests/when_and_variants/clash_ok/colors.hua

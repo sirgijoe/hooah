@@ -51,6 +51,17 @@ data TestCase
     label Text
 end
 
+// One place inside a nested pattern: a name that takes the value (`bind`), `_`, or a pattern with `mod`, `name` and `hi` as in ArmNode.
+data PatNode
+    mod Text
+    name Text
+    subs [PatNode]
+    hi Text
+    bind Bool
+end
+
+// A flat arm (`Box(w)`) has the names and `_` of its places in `pat_binds`, and no `pat_subs`. A nested arm (`Pass(Box(w))`) has its places
+// in `pat_subs`, and `pat_binds` holds every name bound at any depth, left to right, without `_`.
 data ArmNode
     pat_mod Text
     pat_name Text
@@ -58,6 +69,18 @@ data ArmNode
     body [Int]
     line Int
     pat_hi Text
+    pat_subs [PatNode]
+end
+
+// Every pattern in `pats` and inside them, left to right, outside in.
+>> pat_nodes([PatNode("", "Hold", [PatNode("", "x", [PatNode](), "", true)], "", false), PatNode("", "_", [PatNode](), "", false)]).map(n => n.name) == ["Hold", "x", "_"]
+rule pat_nodes(pats [PatNode]) [PatNode]
+    out = [PatNode]()
+    each p from pats
+        out.add(p)
+        out = out.concat(pat_nodes(p.subs))
+    end
+    out
 end
 
 choice ExprKind

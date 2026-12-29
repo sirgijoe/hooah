@@ -171,7 +171,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 <summary><b>Left out on purpose</b></summary>
 
 - **No shared captured variables, and no rules declared inside rules.** An inline rule (`xs.keep(x => x > lim)`) is one expression and gets copies of the variables it reads, so it cannot change a variable outside it; the compiler says so. A longer body is a named rule. A rule value that holds a capability has its own type, `action(..)`, so authority stays visible in the types.
-- **No nested patterns, default parameters or variadic functions.** A pattern is a variant name plus names to bind, so `Pass(Happy)` needs a second `when`. The grammar stays small and every construct has one form.
+- **No default parameters or variadic functions.** The grammar stays small and every construct has one form.
 - **No `with` or `finally` blocks.** `defer files.close(id)` closes a handle on every way out of its block, and `hua check` warns about an id that can leak. One statement covers handles and your own cleanup rules.
 - **No shared mutable object graphs and no raw pointers.** Values copy on write, which keeps programs memory safe and lets the compiler check that a pure rule has no side effects. The one shared place is a `Cell<T>`: it holds plain data only, never another Cell, and its type shows wherever it goes. A `Buffer` is the same for bytes: pixels or sound that change in place. Model a graph with ids in lists or maps.
 - **No third-party package registry.** Plugins are pinned by hash and their native symbols are audited, so a plugin cannot quietly gain a network or process capability.

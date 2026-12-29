@@ -20,7 +20,8 @@ Each file here once compiled but produced a wrong result. The `>>` examples stat
 | if_no_else_tail.hua, when_no_default.hua | a rule that can fall off its end with no value (`if` with no `else`, or a literal `when` with no `_`) must be rejected |
 | shadow_loop_var.hua | a loop variable named like a live variable must be rejected (`return` inside it freed the wrong value) |
 | todo_last_line.hua | a rule whose last line is `todo` must compile (it produced invalid C) |
-| while_true_break_tail.hua, loop_widen_index.hua, sys_param_non_main.hua, nested_variant_pattern.hua | a value-returning rule ending in `while true` that can `break`, a Float index created by `/=` later in a loop body, a parameter named `sys` outside `main`, and a variant name used as a pattern binder (`Pass(Happy)`) must all be rejected |
+| while_true_break_tail.hua, loop_widen_index.hua, sys_param_non_main.hua | a value-returning rule ending in `while true` that can `break`, a Float index created by `/=` later in a loop body, and a parameter named `sys` outside `main` must all be rejected |
+| nested_variant_pattern.hua | a variant name inside a pattern (`Pass(Happy)`) bound a variable and matched every value; it is now a nested pattern |
 | rv_empty_body.hua, rv_bare_return.hua, rv_ifarm_type.hua, rv_nested_arm_no_else.hua, rv_ends_in_assign.hua | a value rule with an empty body, a bare `return`, an `if` arm ending in the wrong type, an inner `if` with no `else` on a return path, or a path ending in an assignment must be rejected |
 | rv_when_option.hua, rv_when_result.hua, rv_when_bool.hua, rv_when_choice.hua | a last `when` over an Option, Result, Bool or choice that misses a case (and has no `_`) must be rejected |
 | rv_try_no_fails.hua, rv_try_err_type.hua, rv_try_option_in_fails.hua | `?` in a rule that cannot fail, with an error type unlike the rule's `fails` type, or on an Option inside a `fails` rule must be rejected |

@@ -1,0 +1,41 @@
+choice Mood
+    Happy
+    Sad
+end
+
+choice Kind
+    Dot
+    Line
+end
+
+choice Val
+    Tagged(t Text)
+    Level(n Int)
+    Two(a Int, b Kind)
+    Real(x Float)
+end
+
+rule mood(n Int) Mood fails Text
+    if n > 0
+        return Pass(Happy)
+    end
+    Fail("x")
+end
+
+rule kind(n Int) Kind? fails fs.Error
+    if n > 0
+        return Pass(Hold(Dot))
+    end
+    Fail(fs.NotFound("x"))
+end
+
+rule val(n Int) Val
+    Level(n)
+end
+
+rule main(sys)
+    when kind(1)
+        Fail(fs.Failed()) => sys.print("0")
+        _ => sys.print("1")
+    end
+end

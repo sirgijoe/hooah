@@ -150,6 +150,7 @@ data Parser
     expr_base Int
     stmt_base Int
     prev_exprs [ast.ExprNode]
+    variants {Text}   // the variants of the file's choices: inside a pattern, such a name is a pattern and any other bare name binds
 end
 
 rule _tok(p Parser) lexer.Token
@@ -1371,7 +1372,7 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
             each stk from lr.tokens
                 sub_toks.add(lexer.Token(stk.kind, stk.val, ln, stk.col))
             end
-            sub_p = Parser(sub_toks, 0, p.prog, p.expr_base, p.stmt_base, p.prev_exprs)
+            sub_p = Parser(sub_toks, 0, p.prog, p.expr_base, p.stmt_base, p.prev_exprs, p.variants)
             ep = _parse_expr(sub_p)
             p.prog = ep.p.prog
             if not ep.ok or _tok(ep.p).kind != "EOF"
@@ -1419,7 +1420,25 @@ data PatParse
     name Text
     binds [Text]
     hi Text
+    subs [ast.PatNode]
     ok Bool
+end
+
+// The variants that the choices in `toks` declare: the first name of each line of a `choice` block.
+>> _file_variants(lexer.lex("choice A\n    B\n    C(n Int) \"c {n}\"\nend\nrule f() A\n    B\nend\n").tokens) == {"B", "C"}
+rule _file_variants(toks [lexer.Token]) {Text}
+    out = {Text}()
+    inside = false
+    line_start = true
+    each tk from toks
+        if line_start and tk.kind == "KW"
+            inside = tk.val == "choice"
+        else if inside and line_start and tk.kind == "IDENT"
+            out.add(tk.val)
+        end
+        line_start = tk.kind == "NL"
+    end
+    out
 end
 
 // `-` before an INT token's value, which has its own sign when it was a hex number with the top bit set (`-0xffffffffffffffff` is 1).
@@ -1432,12 +1451,20 @@ rule _negated(v Text) Text
     "-" + v
 end
 
-// One `when` pattern: a variant (`Box(w)`, `fs.NotFound(p)`), a literal, `_`, or an Int range `a..b` (mod "RANGE", `hi` excluded).
+// Can this token start a pattern inside another one?
+rule _starts_pat(p Parser) Bool
+    t = _tok(p)
+    t.kind in ["IDENT", "STR", "INT", "FLOAT"] or (t.kind == "KW" and t.val in ["true", "false"]) or (t.kind == "OP" and t.val == "-" and _tok_at(p, 1).kind in ["INT", "FLOAT"])
+end
+
+// One `when` pattern: a variant (`Box(w)`, `fs.NotFound(p)`), a literal, `_`, or an Int range `a..b` (mod "RANGE", `hi` excluded). Each place
+// of a variant holds a name, `_` or a pattern again; `binds` and `subs` are those of ast.ArmNode.
 rule _parse_pat(p Parser, line Int) PatParse
     at = _tok(p)
     pmod = ""
     pname = at.val
     pbinds = [Text]()
+    psubs = [ast.PatNode]()
     phi = ""
     p = _bump(p)
     if at.kind == "STR"
@@ -1480,7 +1507,7 @@ rule _parse_pat(p Parser, line Int) PatParse
         end
         if pmod != "INT" or ht.kind != "INT"
             p = _err(p, line, "a range arm takes Int literals: `1..5 =>` matches 1 to 4 (the end is excluded)")
-            return PatParse(p, "", "", pbinds, "", false)
+            return PatParse(p, "", "", pbinds, "", psubs, false)
         end
         p = _bump(p)
         phi = hneg + ht.val
@@ -1491,14 +1518,40 @@ rule _parse_pat(p Parser, line Int) PatParse
     end
     if _tok(p).kind == "(" and not (pmod in ["STR", "INT", "BOOL", "FLOAT", "RANGE"])
         p = _bump(p)
+        nested = false
         while _tok(p).kind != ")" and _tok(p).kind != "EOF"
             bt = _tok(p)
-            if bt.kind == "IDENT"
+            if not _starts_pat(p)
+                p = _err(p, line, "expected binding name in pattern")
+                break
+            end
+            if bt.kind == "IDENT" and _tok_at(p, 1).kind in [",", ")"] and not (bt.val in p.variants) and not (bt.val in ["Pass", "Fail", "Hold", "Absent"])
+                psubs.add(ast.PatNode("", bt.val, [ast.PatNode](), "", bt.val != "_"))
                 pbinds.add(bt.val)
                 p = _bump(p)
             else
-                p = _err(p, line, "expected binding name in pattern")
-                break
+                sp = _parse_pat(p, line)
+                p = sp.p
+                if not sp.ok
+                    return PatParse(p, pmod, pname, pbinds, phi, psubs, false)
+                end
+                if sp.mod == "RANGE"
+                    owner = pname
+                    if pmod != ""
+                        owner = f"{pmod}.{pname}"
+                    end
+                    p = _err(p, line, f"a range cannot sit inside `{owner}(..)`; write `{owner}(n)` and test `n` in the arm")
+                end
+                nested = true
+                inner = sp.subs
+                if inner.len == 0
+                    // a flat pattern: its places are names and `_`
+                    each ib from sp.binds
+                        inner.add(ast.PatNode("", ib, [ast.PatNode](), "", ib != "_"))
+                    end
+                end
+                psubs.add(ast.PatNode(sp.mod, sp.name, inner, sp.hi, false))
+                pbinds = pbinds.concat(sp.binds)
             end
             if _tok(p).kind == ","
                 p = _bump(p)
@@ -1508,15 +1561,20 @@ rule _parse_pat(p Parser, line Int) PatParse
         end
         if _tok(p).kind != ")"
             p = _err(p, line, "expected `)` in pattern")
-            return PatParse(p, pmod, pname, pbinds, phi, false)
+            return PatParse(p, pmod, pname, pbinds, phi, psubs, false)
         end
         p = _bump(p)
+        if nested
+            pbinds = pbinds.keep(b => b != "_")
+        else
+            psubs = [ast.PatNode]()
+        end
         // group 24 (audit F24): `V()` with nothing inside is kept as `hi` "()", so the checker can refuse it for a variant that holds values
-        if pbinds.len == 0
+        if pbinds.len == 0 and not nested
             phi = "()"
         end
     end
-    PatParse(p, pmod, pname, pbinds, phi, true)
+    PatParse(p, pmod, pname, pbinds, phi, psubs, true)
 end
 
 // Does this line of a `when` start a new arm? Only when a pattern and `=>` come first. Another `=>` on a line belongs to an inline rule:
@@ -2060,7 +2118,7 @@ rule _parse_stmt(p Parser) StmtParse
                         p = _err(p, at.line, "`_` must be an arm by itself, not one of several patterns")
                         break
                     end
-                    if pq.binds.len > 0
+                    if pq.binds.any(b => b != "_")
                         p = _err(p, at.line, "an arm with several patterns cannot bind names; give each pattern that binds its own arm")
                         break
                     end
@@ -2110,7 +2168,7 @@ rule _parse_stmt(p Parser) StmtParse
                         p = _arm_line_end(p)
                     end
                 end
-                arms.add(ast.ArmNode(pat.mod, pat.name, pat.binds, body, at.line, pat.hi))
+                arms.add(ast.ArmNode(pat.mod, pat.name, pat.binds, body, at.line, pat.hi, pat.subs))
             end
         end
         if _tok(p).kind != "KW" or _tok(p).val != "end"
@@ -2545,7 +2603,7 @@ rule parse(src Text) ast.ProgramAst
             return prog
         end
     end
-    p = Parser(lr.tokens, 0, prog, 0, 0, [ast.ExprNode]())
+    p = Parser(lr.tokens, 0, prog, 0, 0, [ast.ExprNode](), _file_variants(lr.tokens))
     all_exprs = [ast.ExprNode]()
     all_stmts = [ast.StmtNode]()
     pending_tests = [Int]()

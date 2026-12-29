@@ -1428,38 +1428,522 @@ rule _missing_of(names [Text], wanted [Text]) Text
     miss.join(", ")
 end
 
+// The cases a `when` over a value of type `head_ty` must cover; empty when any value can be there (Int, Text) or the type is not known.
+rule _when_cases(env Env, head_ty Text) [Text]
+    if not _known_ty(head_ty)
+        return [Text]()
+    end
+    if _top_bang(head_ty) > 0
+        if ast.half_known(head_ty)
+            return [Text]()
+        end
+        return ["Pass", "Fail"]
+    end
+    if head_ty.ends_with("?")
+        return ["Hold", "Absent"]
+    end
+    if head_ty == "Bool"
+        return ["true", "false"]
+    end
+    variants = _choice_variants(env, head_ty)
+    if variants.len > 0
+        return variants
+    end
+    if head_ty in ["json.Value", "event.Event"]
+        return _stdlib_variants(head_ty)
+    end
+    [Text]()
+end
+
 // Missing arms of a `when` over an Option, a Result, a Bool or a choice ("" when it covers everything or the head type is unknown).
-rule _when_missing(env Env, head_ty Text, arms [ast.ArmNode]) Text
+rule _when_missing(prog ast.ProgramAst, env Env, head Int, head_ty Text, arms [ast.ArmNode]) Text
     names = [Text]()
+    nested = false
     each arm from arms
         if arm.pat_name == "_"
             return ""
         end
         names.add(arm.pat_name)
+        nested = nested or arm.pat_subs.len > 0
     end
-    if not _known_ty(head_ty)
+    if nested
+        return _nested_missing(prog, env, head, head_ty, arms, names)
+    end
+    _missing_of(names, _when_cases(env, head_ty))
+end
+
+// ---- L6: nested patterns. A `when` is a matrix with a row for each arm (Maranget, "Warnings for pattern matching") ----------------------
+
+// One case of a closed type: how its pattern is written and the types of its places.
+data PatCase
+    mod Text
+    name Text
+    tys [Text]
+end
+
+// The type of place `i` of a case of module `mod` ("" for this file): "?" when it is not known.
+rule _case_place_ty(env Env, mod Text, name Text, i Int) Text
+    if mod == ""
+        return _variant_field_ty(env, name, i)
+    end
+    if env.mods.contains(mod)
+        return _mod_variant_field_ty(env, mod, name, i)
+    end
+    _stdlib_variant_field_ty(mod, name)
+end
+
+// Every case of a value of type `ty`, in declaration order; empty for a type that is open (Int, Text, a list) or not known.
+rule _ty_cases(env Env, ty Text) [PatCase]
+    out = [PatCase]()
+    if ty in ["", "?", "_", "??", "Option?"] or ty.starts_with("StdMod:") or ty.starts_with("UserMod:")
+        return out
+    end
+    if _top_bang(ty) > 0
+        return [PatCase("", "Pass", [_res_side(ty, "Pass")]), PatCase("", "Fail", [_res_side(ty, "Fail")])]
+    end
+    if ty.ends_with("?")
+        return [PatCase("", "Hold", [_opt_inner(ty)]), PatCase("", "Absent", [Text]())]
+    end
+    if ty == "Bool"
+        return [PatCase("BOOL", "true", [Text]()), PatCase("BOOL", "false", [Text]())]
+    end
+    mod = _own_module(env, ty)
+    names = _choice_variants(env, ty)
+    if names.len == 0
+        names = _stdlib_variants(ty)
+        rec = _data_head_name(env, ty)
+        if names.len == 0 and rec != ""
+            names = [rec]
+        end
+    end
+    if mod == "" and names.len > 0 and not env.choices.contains(ty) and not env.datas.contains(ty)
+        mod = ty[0..ty.index_of(".").or(0)]
+    end
+    each nm from names
+        tys = [Text]()
+        each i from 0.._pattern_arity(env, ast.ArmNode(mod, nm, [Text](), [Int](), 0, "", [ast.PatNode]()))
+            tys.add(_case_place_ty(env, mod, nm, i))
+        end
+        out.add(PatCase(mod, nm, tys))
+    end
+    out
+end
+
+rule _wild_pat() ast.PatNode
+    ast.PatNode("", "_", [ast.PatNode](), "", false)
+end
+
+rule _is_wild(p ast.PatNode) Bool
+    p.bind or (p.name == "_" and p.mod == "")
+end
+
+rule _is_lit_mod(mod Text) Bool
+    mod in ["STR", "INT", "BOOL", "FLOAT", "RANGE"]
+end
+
+// Do two patterns name the same case? A variant counts by its name: its type, which is checked first, says whose it is.
+rule _same_case(a ast.PatNode, mod Text, name Text) Bool
+    a.name == name and (a.mod == mod or not (_is_lit_mod(a.mod) or _is_lit_mod(mod)))
+end
+
+// The rows that match case `mod.name` with `n` places in column 0, with that column opened into its places.
+rule _open_rows(rows [[ast.PatNode]], mod Text, name Text, n Int) [[ast.PatNode]]
+    out = [[ast.PatNode]]()
+    each r from rows
+        if not _is_wild(r[0]) and not _same_case(r[0], mod, name)
+            continue
+        end
+        row = [ast.PatNode]()
+        each i from 0..n
+            row.add(r[0].subs.get(i).or(_wild_pat()))   // a pattern may name fewer values than its case holds
+        end
+        out.add(row.concat(r[1..r.len]))
+    end
+    out
+end
+
+// The rows that match any value in column 0, without that column.
+rule _rest_rows(rows [[ast.PatNode]]) [[ast.PatNode]]
+    out = [[ast.PatNode]]()
+    each r from rows
+        if _is_wild(r[0])
+            out.add(r[1..r.len])
+        end
+    end
+    out
+end
+
+// One row of values that no row of `rows` matches; `Absent` when the rows match everything. `tys` has the type of each column.
+rule _missing_row(env Env, rows [[ast.PatNode]], tys [Text]) [ast.PatNode]?
+    if tys.len == 0
+        if rows.len == 0
+            return Hold([ast.PatNode]())
+        end
+        return Absent
+    end
+    if rows.any(r => r.all(p => _is_wild(p)))
+        return Absent   // without this, a record of many Bool places would double the work at each place
+    end
+    rest = tys[1..tys.len]
+    cases = [PatCase]()
+    if rows.any(r => not _is_wild(r[0]))
+        cases = _ty_cases(env, tys[0])
+    end
+    if cases.len == 0
+        when _missing_row(env, _rest_rows(rows), rest)
+            Hold(w) => return Hold([_wild_pat()].concat(w))
+            Absent => return Absent
+        end
+    end
+    each c from cases
+        n = c.tys.len
+        when _missing_row(env, _open_rows(rows, c.mod, c.name, n), c.tys.concat(rest))
+            Hold(w2) => return Hold([ast.PatNode(c.mod, c.name, w2[0..n], "", false)].concat(w2[n..w2.len]))
+            Absent => _ = 0
+        end
+    end
+    Absent
+end
+
+// Does `row` match a value that no row of `rows` matches?
+rule _row_useful(env Env, rows [[ast.PatNode]], row [ast.PatNode], tys [Text]) Bool
+    if tys.len == 0
+        return rows.len == 0
+    end
+    if rows.len == 0
+        return true
+    end
+    if rows.any(r => r.all(p => _is_wild(p)))
+        return false
+    end
+    rest = tys[1..tys.len]
+    cases = _ty_cases(env, tys[0])
+    if not _is_wild(row[0])
+        ctys = [Text]()
+        each c from cases
+            if _same_case(row[0], c.mod, c.name)
+                ctys = c.tys
+            end
+        end
+        opened = _open_rows([row], row[0].mod, row[0].name, ctys.len)
+        return _row_useful(env, _open_rows(rows, row[0].mod, row[0].name, ctys.len), opened[0], ctys.concat(rest))
+    end
+    // a name or `_` over a column whose rows do not name every case: only the rows that match any value there count
+    if cases.len == 0 or cases.any(c => not rows.any(r => not _is_wild(r[0]) and _same_case(r[0], c.mod, c.name)))
+        return _row_useful(env, _rest_rows(rows), row[1..row.len], rest)
+    end
+    each c2 from cases
+        n = c2.tys.len
+        opened2 = _open_rows([row], c2.mod, c2.name, n)
+        if _row_useful(env, _open_rows(rows, c2.mod, c2.name, n), opened2[0], c2.tys.concat(rest))
+            return true
+        end
+    end
+    false
+end
+
+// An arm as one pattern.
+rule _arm_pat(arm ast.ArmNode) ast.PatNode
+    subs = arm.pat_subs
+    if subs.len == 0
+        each b from arm.pat_binds
+            subs.add(ast.PatNode("", b, [ast.PatNode](), "", b != "_"))
+        end
+    end
+    ast.PatNode(arm.pat_mod, arm.pat_name, subs, arm.pat_hi, false)
+end
+
+// A pattern as it is written.
+>> _pat_text(ast.PatNode("fs", "Failed", [ast.PatNode("", "p", [ast.PatNode](), "", true), ast.PatNode("STR", "a\"b\n", [ast.PatNode](), "", false)], "", false)) == "fs.Failed(p, \"a\\\"b\\n\")"
+rule _pat_text(p ast.PatNode) Text
+    if p.mod == "STR"
+        esc = p.name.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t").replace("\$", "\\\$")
+        return "\"" + esc + "\""
+    end
+    out = p.name
+    if p.mod == "RANGE"
+        out = f"{p.name}..{p.hi}"
+    else if p.mod != "" and not _is_lit_mod(p.mod)
+        out = f"{p.mod}.{p.name}"
+    end
+    if p.subs.len > 0
+        inner = p.subs.map(s => _pat_text(s)).join(", ")
+        out += f"({inner})"
+    else if p.hi == "()"
+        out += "()"
+    end
+    out
+end
+
+// The type of place `i` of an arm of a `when` over the expression `head`; "?" when it is not known.
+rule _arm_place_ty(prog ast.ProgramAst, env Env, head Int, head_ty Text, arm ast.ArmNode, i Int) Text
+    if arm.pat_mod == "" and arm.pat_name == "Hold" and head_ty.len > 1 and head_ty.ends_with("?") and not head_ty.ends_with("??") and not (_is_foreign_call(prog, head) and (env.datas.contains(head_ty[0..head_ty.len - 1]) or env.choices.contains(head_ty[0..head_ty.len - 1])))
+        return _opt_inner(head_ty)
+    end
+    if arm.pat_mod == "" and arm.pat_name in ["Pass", "Fail"] and not env.variant_to_choice.contains(arm.pat_name)
+        return _result_binder_ty(prog, env, head, arm.pat_name)
+    end
+    arm_mod = _arm_mod(env, arm, head_ty)
+    if arm_mod == "" or env.mods.contains(arm_mod) or arm_mod in ["json", "fs", "ai", "regex", "http", "net", "gzip", "event"]
+        return _case_place_ty(env, arm_mod, arm.pat_name, i)
+    end
+    "?"
+end
+
+// The types of the places of an arm.
+rule _arm_tys(prog ast.ProgramAst, env Env, head Int, head_ty Text, arm ast.ArmNode) [Text]
+    named = arm
+    named.pat_mod = _arm_mod(env, arm, head_ty)
+    out = [Text]()
+    each i from 0.._pattern_arity(env, named)
+        out.add(_arm_place_ty(prog, env, head, head_ty, arm, i))
+    end
+    out
+end
+
+// `_when_missing` for a `when` with a nested arm: a case with no arm by its name, a case whose arms leave part of it open by one value they miss.
+rule _nested_missing(prog ast.ProgramAst, env Env, head Int, head_ty Text, arms [ast.ArmNode], names [Text]) Text
+    if arms.any(a => _walk_arm(prog, env, head, head_ty, a).errs.len > 0)
         return ""
     end
-    if _top_bang(head_ty) > 0
-        if ast.half_known(head_ty)
-            return ""
+    wanted = _when_cases(env, head_ty)
+    listed = wanted.len > 0 and names.all(n => n in wanted)
+    if not listed
+        wanted = names.unique   // the type does not say which cases there are: only the arms that are here can be checked
+    end
+    miss = [Text]()
+    each w from wanted
+        mine = arms.keep(a => a.pat_name == w)
+        if mine.len == 0
+            miss.add(f"`{w}`")
+            continue
         end
-        return _missing_of(names, ["Pass", "Fail"])
+        if mine[0].pat_mod in ["STR", "INT", "BOOL", "FLOAT", "RANGE"]
+            continue
+        end
+        tys = _arm_tys(prog, env, head, head_ty, mine[0])
+        rows = [[ast.PatNode]]()
+        each m from mine
+            rows.add(_padded(_arm_pat(m).subs, tys.len))
+        end
+        when _missing_row(env, rows, tys)
+            Hold(vals) =>
+                shown = _pat_text(ast.PatNode(mine[0].pat_mod, w, vals, "", false))
+                miss.add(f"`{shown}`")
+            Absent => _ = 0
+        end
     end
-    if head_ty.ends_with("?")
-        return _missing_of(names, ["Hold", "Absent"])
+    if miss.len > 3
+        return miss[0..3].join(", ") + f" and {miss.len - 3} more"
     end
-    if head_ty == "Bool"
-        return _missing_of(names, ["true", "false"])
+    miss.join(", ")
+end
+
+rule _padded(subs [ast.PatNode], n Int) [ast.PatNode]
+    out = [ast.PatNode]()
+    each i from 0..n
+        out.add(subs.get(i).or(_wild_pat()))
     end
-    variants = _choice_variants(env, head_ty)
-    if variants.len > 0
-        return _missing_of(names, variants)
+    out
+end
+
+// The arms of a `when` with a nested arm that can never run, since the arms before them match all they match.
+rule _useless_arms(prog ast.ProgramAst, env Env, head Int, head_ty Text, arms [ast.ArmNode]) [Text]
+    res = [Text]()
+    if not arms.any(a => a.pat_subs.len > 0) or arms.any(a => _walk_arm(prog, env, head, head_ty, a).errs.len > 0)
+        return res
     end
-    if head_ty in ["json.Value", "event.Event"]
-        return _missing_of(names, _stdlib_variants(head_ty))
+    each k from 1..arms.len
+        arm = arms[k]
+        above = arms[0..k]
+        if above.any(a => a.pat_name == "_" and a.pat_mod == "")
+            break   // reported by _check_when_arms
+        end
+        if arm.pat_name == "_" and arm.pat_mod == ""
+            wanted = _when_cases(env, head_ty)
+            if wanted.len > 0 and above.all(a => a.pat_name in wanted) and _when_missing(prog, env, head, head_ty, above) == ""
+                res.add(f"line {arm.line}: the arm `_` can never run; the arms above it already match every value")
+            end
+            continue
+        end
+        if _is_lit_mod(arm.pat_mod)
+            continue
+        end
+        tys = _arm_tys(prog, env, head, head_ty, arm)
+        row = _padded(_arm_pat(arm).subs, tys.len)
+        rows = [[ast.PatNode]]()
+        one = -1   // the first arm that matches all of it alone
+        twice = false
+        each j from 0..k
+            if arms[j].pat_name != arm.pat_name
+                continue
+            end
+            other = _padded(_arm_pat(arms[j]).subs, tys.len)
+            if one < 0 and not _row_useful(env, [other], row, tys)
+                one = j
+            end
+            twice = twice or (arm.pat_subs.len == 0 and arms[j].pat_subs.len == 0)
+            rows.add(other)
+        end
+        shown = _pat_text(_arm_pat(arm))
+        if twice
+            continue   // two flat arms of one case: "appears twice"
+        else if one >= 0
+            res.add(f"line {arm.line}: the arm `{shown}` can never run; the arm `{_pat_text(_arm_pat(arms[one]))}` on line {arms[one].line} already matches all of it")
+        else if not _row_useful(env, rows, row, tys)
+            res.add(f"line {arm.line}: the arm `{shown}` can never run; the arms above it already match all of it")
+        end
     end
-    ""
+    res
+end
+
+// What checking the places of an arm found: the errors, and every name bound with its type.
+data PatWalk
+    errs [Text]
+    names [Text]
+    tys [Text]
+end
+
+rule _walk_arm(prog ast.ProgramAst, env Env, head Int, head_ty Text, arm ast.ArmNode) PatWalk
+    acc = PatWalk([Text](), [Text](), [Text]())
+    if arm.pat_subs.len == 0
+        each i from 0..arm.pat_binds.len
+            if arm.pat_binds[i] != "_"
+                acc = _bind_place(env, arm.pat_binds[i], _arm_place_ty(prog, env, head, head_ty, arm, i), arm.line, acc)
+            end
+        end
+        return acc
+    end
+    _walk_places(prog, env, _arm_pat(arm), _arm_tys(prog, env, head, head_ty, arm), arm.line, acc)
+end
+
+rule _walk_places(prog ast.ProgramAst, env Env, owner ast.PatNode, tys [Text], line Int, acc PatWalk) PatWalk
+    each i from 0..owner.subs.len
+        acc = _walk_place(prog, env, owner, i, tys.get(i).or("?"), line, acc)
+    end
+    acc
+end
+
+// The name `name` takes a value of type `ty`. The bare name of a case of another module's choice would match everything: an error.
+rule _bind_place(env Env, name Text, ty Text, line Int, acc PatWalk) PatWalk
+    from_mod = _own_module(env, ty)
+    if from_mod == ""
+        from_mod = _used_module(env, ty)
+    end
+    if from_mod != "" and (name in _choice_variants(env, ty) or name in _stdlib_variants(ty))
+        acc.errs.add(f"line {line}: the cases of {ty} are written with their module: `{from_mod}.{name}`, not `{name}`")
+    end
+    acc.names.add(name)
+    acc.tys.add(ty)
+    acc
+end
+
+// `Tagged(v)`, or `Pair(_, v)` for the second value: pattern `owner` with a name in place `i`.
+rule _named_place(owner ast.PatNode, i Int) Text
+    slots = [ast.PatNode]()
+    each j from 0..owner.subs.len
+        if j == i
+            slots.add(ast.PatNode("", "v", [ast.PatNode](), "", true))
+        else
+            slots.add(_wild_pat())
+        end
+    end
+    _pat_text(ast.PatNode(owner.mod, owner.name, slots, "", false))
+end
+
+// Pattern `owner.subs[i]` over a value of type `ty`: does it fit, and what does it bind?
+rule _walk_place(prog ast.ProgramAst, env Env, owner ast.PatNode, i Int, ty Text, line Int, acc PatWalk) PatWalk
+    p = owner.subs[i]
+    if p.name == "_" and p.mod == ""
+        return acc
+    end
+    whose = _pat_text(ast.PatNode(owner.mod, owner.name, [ast.PatNode](), "", false))
+    if p.bind
+        return _bind_place(env, p.name, ty, line, acc)
+    end
+    if p.mod == "FLOAT"
+        acc.errs.add(f"line {line}: a Float cannot be matched by `when` (`{p.name} =>` would never match); compare it with `if x == {p.name}`")
+        return acc
+    end
+    cases = _ty_cases(env, ty)
+    if cases.len == 0 and (not _known_ty(ty) or ty == "Option")   // `x = Absent` alone says only that `x` is an Option
+        acc.errs.add(f"line {line}: cannot tell what `{whose}(..)` holds here, so `{_pat_text(owner)}` cannot be checked; write `{_named_place(owner, i)}` and then `when v`")
+        return acc
+    end
+    lits = {"Text": "STR", "Int": "INT", "Bool": "BOOL"}
+    if _is_lit_mod(p.mod) and lits.get(ty).or("") == p.mod
+        return acc
+    end
+    is_choice = _choice_variants(env, ty).len > 0 or _stdlib_variants(ty).len > 0
+    if is_choice and p.mod == "" and env.variant_to_choice.contains(p.name) and not env.choices.contains(ty)
+        // a case of this file over another module's choice; its own case of that name needs the module
+        if not cases.any(c => c.name == p.name)
+            acc.errs.add(_other_choice(env, p, whose, i, ty, cases, line))
+            return acc
+        end
+    else if is_choice and p.mod == "" and env.variant_to_choice.contains(p.name) and env.variant_to_choice[p.name] != ty
+        acc.errs.add(_other_choice(env, p, whose, i, ty, cases, line))
+        return acc
+    end
+    if is_choice and not _is_lit_mod(p.mod)
+        // today's messages: a misspelt case, a case of another module or written without its module
+        sub = prog
+        sub.errors = [Text]()
+        sub = _check_when_arms(sub, env, ty, [ast.ArmNode(p.mod, p.name, [Text](), [Int](), line, p.hi, [ast.PatNode]())], line)
+        if sub.errors.len > 0
+            acc.errs = acc.errs.concat(sub.errors)
+            return acc
+        end
+    end
+    each c from cases
+        if c.name == p.name and not _is_lit_mod(p.mod) and (is_choice or p.mod == "" or p.mod == c.mod)
+            acc.errs = acc.errs.concat(_arity_errs(p.name, _pat_text(ast.PatNode(p.mod, p.name, [ast.PatNode](), "", false)), p.subs.len, p.hi, c.tys.len, line))
+            return _walk_places(prog, env, p, c.tys, line, acc)
+        end
+    end
+    art = "a"
+    if ty.lower.starts_with("i") or ty.lower.starts_with("o") or ty.lower.starts_with("a") or ty.lower.starts_with("e") or ty.lower.starts_with("u")
+        art = "an"
+    end
+    fix = ""
+    if ty == "Text" or ty == "Int"
+        fix = f" or write {art} {ty} literal"
+    else if cases.len > 0
+        fix = " or write " + cases.map(c => f"`{_case_text(c)}`").join(" or ")
+    end
+    acc.errs.add(f"line {line}: value {i + 1} of `{whose}` is {art} {_ty_show(ty)}, so `{_pat_text(p)}` cannot match it; name the value (`{_named_place(owner, i)}`){fix}")
+    acc
+end
+
+// A case as a pattern that matches all of it: `Hold(..)`, `Absent`, `fs.Failed(..)`.
+rule _case_text(c PatCase) Text
+    nm = _pat_text(ast.PatNode(c.mod, c.name, [ast.PatNode](), "", false))
+    if c.tys.len > 0
+        return nm + "(..)"
+    end
+    nm
+end
+
+rule _other_choice(env Env, p ast.PatNode, whose Text, i Int, ty Text, cases [PatCase], line Int) Text
+    names = cases.map(c => "`" + _pat_text(ast.PatNode(c.mod, c.name, [ast.PatNode](), "", false)) + "`").join(", ")
+    f"line {line}: `{p.name}` is a case of `{env.variant_to_choice[p.name]}`, but value {i + 1} of `{whose}` is a `{ty}` (its cases: {names})"
+end
+
+// A pattern of case `name` (`shown` with its module) that names `given` of the `n` values it holds (-1: not known); `hi` is "()" for `V()`.
+rule _arity_errs(name Text, shown Text, given Int, hi Text, n Int, line Int) [Text]
+    res = [Text]()
+    if n >= 0 and given > n
+        res.add(f"line {line}: `{name}` has {n} value(s), but the pattern names {given}")
+    end
+    if n > 0 and hi == "()"
+        unders = [Text]()
+        each _ from 0..n
+            unders.add("_")
+        end
+        und = unders.join(", ")
+        res.add(f"line {line}: `{shown}()` names none of the {n} value(s) of `{shown}`; write `{shown}` (no parentheses) to match it whatever it holds, or name its values: `{shown}({und})`")
+    end
+    res
 end
 
 // Every path that can leave a value rule must end in a value of the declared type. `top` is the rule body itself,
@@ -1499,7 +1983,7 @@ rule _check_paths(prog ast.ProgramAst, env Env, body [Int], rname Text, eff_ret 
             if head >= 0 and head < prog.exprs.len
                 hty = prog.exprs[head].ty
             end
-            miss = _when_missing(env, hty, arms)
+            miss = _when_missing(prog, env, head, hty, arms)
             if miss != ""
                 prog.errors.add(f"line {lst.line}: rule `{rname}` returns {eff_ret}, but this `when` has no arm for {miss}; add the arm or a `_` arm")
             end
@@ -8083,6 +8567,9 @@ rule _check_when_arms(prog ast.ProgramAst, env Env, head_ty Text, arms [ast.ArmN
             end
         end
         key = f"{arm.pat_mod}:{arm_txt}"
+        if arm.pat_subs.len > 0
+            continue   // two nested arms of one case may differ inside; _useless_arms compares them
+        end
         if key in seen
             prog.errors.add(f"line {arm.line}: the arm `{arm.pat_name}` appears twice in this `when`; the second one can never run")
         end
@@ -8798,59 +9285,39 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                     prog.errors.add(f"line {st.line}: `when` looks at a value, and `{wl}` is a rule (`{prog.exprs[head].ty}`); call it: `when {wl}(..)`")
                 end
                 prog = _check_when_arms(prog, env, prog.exprs[head].ty, arms, st.line)
-                miss_st = _when_missing(env, prog.exprs[head].ty, arms)
+                miss_st = _when_missing(prog, env, head, prog.exprs[head].ty, arms)
                 if miss_st != ""
                     prog.errors.add(f"line {st.line}: this `when` has no arm for {miss_st}; add the arm or a `_` arm")
                 end
+                prog.errors = prog.errors.concat(_useless_arms(prog, env, head, prog.exprs[head].ty, arms))
                 each arm from arms
                     arm_env = env
-                    arm_mod = _arm_mod(env, arm, prog.exprs[head].ty)
                     named_arm = arm
-                    named_arm.pat_mod = arm_mod
-                    max_binds = _pattern_arity(env, named_arm)
-                    if max_binds >= 0 and arm.pat_binds.len > max_binds
-                        prog.errors.add(f"line {arm.line}: `{arm.pat_name}` has {max_binds} value(s), but the pattern names {arm.pat_binds.len}")
+                    named_arm.pat_mod = _arm_mod(env, arm, prog.exprs[head].ty)
+                    given = arm.pat_binds.len
+                    if arm.pat_subs.len > 0
+                        given = arm.pat_subs.len
                     end
-                    if max_binds > 0 and arm.pat_hi == "()" and arm.pat_mod != "RANGE"
-                        pn = arm.pat_name
-                        if arm.pat_mod != ""
-                            pn = arm.pat_mod + "." + arm.pat_name
-                        end
-                        unders = [Text]()
-                        each _ from 0..max_binds
-                            unders.add("_")
-                        end
-                        und = unders.join(", ")
-                        prog.errors.add(f"line {arm.line}: `{pn}()` names none of the {max_binds} value(s) of `{pn}`; write `{pn}` (no parentheses) to match it whatever it holds, or name its values: `{pn}({und})`")
+                    arm_hi = arm.pat_hi
+                    if arm.pat_mod == "RANGE"
+                        arm_hi = ""
                     end
-                    each pbi from 0..arm.pat_binds.len
-                        pb = arm.pat_binds[pbi]
+                    prog.errors = prog.errors.concat(_arity_errs(arm.pat_name, _pat_shown(arm), given, arm_hi, _pattern_arity(env, named_arm), arm.line))
+                    walk = _walk_arm(prog, env, head, prog.exprs[head].ty, arm)
+                    prog.errors = prog.errors.concat(walk.errs)
+                    each pbi from 0..walk.names.len
+                        pb = walk.names[pbi]
                         if pb == "desc"
                             prog.errors.add(f"line {arm.line}: `desc` is reserved for `.sorted(desc)`; use another name in the pattern")
                         end
-                        if pb != "_"
-                            if env.variant_to_choice.contains(pb)
-                                prog.errors.add(f"line {arm.line}: `{arm.pat_name}({pb})` binds a variable named `{pb}`; patterns cannot be nested. Write `{arm.pat_name}(v)` and then `when v` to test for `{pb}`")
-                            end
-                            if env.names.contains(pb)
-                                prog.errors.add(f"line {arm.line}: pattern name `{pb}` has the same name as a variable already in scope; use another name")
-                            end
-                            head_ty = prog.exprs[head].ty
-                            if arm.pat_mod == "" and arm.pat_name == "Hold" and head_ty.len > 1 and head_ty.ends_with("?") and not head_ty.ends_with("??") and not (_is_foreign_call(prog, head) and (env.datas.contains(head_ty[0..head_ty.len - 1]) or env.choices.contains(head_ty[0..head_ty.len - 1])))
-                                arm_env.names[pb] = _opt_inner(head_ty)
-                            else if arm.pat_mod == "" and arm.pat_name in ["Pass", "Fail"] and not env.variant_to_choice.contains(arm.pat_name)
-                                arm_env.names[pb] = _result_binder_ty(prog, env, head, arm.pat_name)
-                            else if arm_mod == ""
-                                arm_env.names[pb] = _variant_field_ty(env, arm.pat_name, pbi)
-                            else if arm_mod in ["json", "fs", "ai", "regex", "http", "net", "gzip", "event"] and not env.mods.contains(arm_mod)
-                                arm_env.names[pb] = _stdlib_variant_field_ty(arm_mod, arm.pat_name)
-                            else if env.mods.contains(arm_mod)
-                                arm_env.names[pb] = _mod_variant_field_ty(env, arm_mod, arm.pat_name, pbi)
-                            else
-                                arm_env.names[pb] = "?"
-                            end
-                            prog = _name_clash(prog, env, arm.line, pb, arm_env.names[pb])
+                        if env.names.contains(pb)
+                            prog.errors.add(f"line {arm.line}: pattern name `{pb}` has the same name as a variable already in scope; use another name")
                         end
+                        if pb in walk.names[0..pbi]
+                            prog.errors.add(f"line {arm.line}: the pattern binds `{pb}` twice; use another name for one of them")
+                        end
+                        arm_env.names[pb] = walk.tys[pbi]
+                        prog = _name_clash(prog, env, arm.line, pb, arm_env.names[pb])
                     end
                     prog = _check_block(prog, arm_env, arm.body, ret_ty)
                     env = _widen_env(prog, env, arm.body)
@@ -12352,6 +12819,10 @@ rule unused_uses(prog ast.ProgramAst, self_name Text, mods [ast.LoadedModule]) [
                 each a from arms
                     named.add(a.pat_mod)
                     words.add(a.pat_name)
+                    each pn from ast.pat_nodes(a.pat_subs)
+                        named.add(pn.mod)
+                        words.add(pn.name)
+                    end
                 end
             _ => _ = 0
         end

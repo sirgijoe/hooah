@@ -1,0 +1,16 @@
+choice Six
+    A(x Bool)
+    B(x Bool)
+    C(x Bool)
+    D(x Bool)
+    E(x Bool)
+end
+
+rule f(s Six) Int
+    when s
+        A(true) => 1
+        B(true) => 2
+        C(true) => 3
+        D(true) => 4
+    end
+end

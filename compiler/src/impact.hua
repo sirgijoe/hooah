@@ -1265,6 +1265,13 @@ rule _use_sites(pm Project, fi Int, tg Target, names [Text], variants [Text]) [S
     // only where the name is in scope: a parameter from the rule line on (never on the attached `>>` lines above it), a local after its first
     // assignment, an `each` variable or `when` binder inside its own block. Key: "rule index:name", value: line ranges (from, to, from, to...).
     locs = {Text: [Int]}()
+    inner_pat = {Int}()   // tokens that name a case inside another pattern: `Happy` in `Pass(Happy) =>`
+    own_cases = {"Pass", "Fail", "Hold", "Absent"}
+    each oc from prog.choices
+        each ov from oc.variants
+            own_cases.add(ov.name)
+        end
+    end
     each ri3 from 0..prog.rules.len
         each p from prog.rules[ri3].params
             k0 = f"{ri3}:{p.name}"
@@ -1310,6 +1317,8 @@ rule _use_sites(pm Project, fi Int, tg Target, names [Text], variants [Text]) [S
                     pd += 1
                 else if toks[j].kind == ")"
                     pd -= 1
+                else if toks[j].kind == "IDENT" and pd >= 1 and (toks[j].val in own_cases or toks[j + 1].kind in ["(", "."] or toks[j - 1].kind == ".")
+                    inner_pat.add(j)
                 else if toks[j].kind == "IDENT" and pd >= 1
                     decl[j] = true
                     k3 = f"{rkey}{toks[j].val}"
@@ -1408,7 +1417,7 @@ rule _use_sites(pm Project, fi Int, tg Target, names [Text], variants [Text]) [S
             kind = "test"
         else if typ[i]
             kind = "type"
-        else if _first(toks, s) and arrow[ln6]
+        else if i in inner_pat or (_first(toks, s) and arrow[ln6])
             kind = "match"
         else if _body_type(toks, s, i)
             kind = "type"

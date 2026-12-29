@@ -17,3 +17,5 @@ rule name(n Int) Text
         Fail(e) => e
     end
 end
+
+>> name(0) == "happy" and name(1) == "x"

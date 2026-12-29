@@ -1602,6 +1602,85 @@ rule _emit_ret_raw(ctx EmitCtx, ex Int, indent Text) Text
     out
 end
 
+// The C of a nested pattern: the tests in the order they run (left to right, outside in), and each name with the C value it copies.
+data PatC
+    conds [Text]
+    names [Text]
+    srcs [Text]
+end
+
+// The C test that the text `v` is the literal `lit`; a long one is compared piece by piece (see BIG_LIT) through `pp_<sid>`.
+rule _pat_text_c(sid Int, v Text, lit Text) Text
+    if lit.len <= BIG_LIT
+        return f"{v}.tag == HUA_TEXT && strcmp({v}.as.t, \"{_esc_c(lit)}\") == 0"
+    end
+    cond = f"{v}.tag == HUA_TEXT && (pp_{sid} = {v}.as.t"
+    pos = 0
+    while pos < lit.len
+        stop = pos + BIG_LIT
+        if stop > lit.len
+            stop = lit.len
+        end
+        cond += f", pp_{sid} = hua_eat(pp_{sid}, \"{_esc_c(lit[pos..stop])}\")"
+        pos = stop
+    end
+    cond + f", hua_eat_end(pp_{sid}))"
+end
+
+// Adds the tests and names of pattern `p` over the C value `v`.
+rule _pat_c(sid Int, v Text, p ast.PatNode, acc PatC) PatC
+    if p.bind
+        acc.names.add(p.name)
+        acc.srcs.add(v)
+        return acc
+    end
+    if p.name == "_" and p.mod == ""
+        return acc
+    end
+    inner = ""   // the C value of place 0; a variant's places are its fields
+    if p.mod == "STR"
+        acc.conds.add(_pat_text_c(sid, v, p.name))
+    else if p.mod == "INT"
+        lit = f"{p.name}LL"
+        if p.name == "-9223372036854775808"
+            lit = "(-9223372036854775807LL - 1)"
+        end
+        acc.conds.add(f"{v}.tag == HUA_INT && {v}.as.i == {lit}")
+    else if p.mod == "BOOL"
+        acc.conds.add(f"{v}.tag == HUA_BOOL && {v}.as.b == {p.name}")
+    else if p.mod == "json"
+        kinds = {"Bool": "HUA_BOOL", "Int": "HUA_INT", "Float": "HUA_FLOAT", "Text": "HUA_TEXT", "List": "HUA_LIST", "Map": "HUA_MAP"}
+        kind = kinds.get(p.name).or("HUA_NOTHING")
+        acc.conds.add(f"{v}.tag == {kind}")
+        inner = v
+    else if p.mod == "" and p.name == "Pass"
+        acc.conds.add(f"{v}.tag == HUA_RES && {v}.as.res.ok")
+        inner = f"(*{v}.as.res.val)"
+    else if p.mod == "" and p.name == "Fail"
+        acc.conds.add(f"{v}.tag == HUA_RES && !{v}.as.res.ok")
+        inner = f"(*{v}.as.res.val)"
+    else if p.mod == "" and p.name == "Hold"
+        acc.conds.add(f"{v}.tag == HUA_OPT && {v}.as.opt.has")
+        inner = f"(*{v}.as.opt.inner)"
+    else if p.mod == "" and p.name == "Absent"
+        acc.conds.add(f"{v}.tag == HUA_OPT && !{v}.as.opt.has")
+    else
+        rt_name = p.name
+        if p.mod in ["fs", "ai", "regex", "http", "net", "gzip", "event"]
+            rt_name = f"{p.mod}.{p.name}"
+        end
+        acc.conds.add(f"{v}.tag == HUA_DATA && strcmp({v}.as.d->name, \"{rt_name}\") == 0")
+    end
+    each i from 0..p.subs.len
+        place = inner
+        if place == ""
+            place = f"{v}.as.d->fields[{i}]"
+        end
+        acc = _pat_c(sid, place, p.subs[i], acc)
+    end
+    acc
+end
+
 // The C line that binds a `when` binder from the payload expression `src`: a raw binder (H3 S7, typed code) is unboxed once, checked;
 // any other binder takes ownership of the payload.
 rule _bind_init(ctx EmitCtx, bn Text, src Text) Text
@@ -5813,7 +5892,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += f"{indent}    hua_temp_sweep(_tm_h_{sid});\n"
                 long_pat = false
                 each la from arms
-                    if la.pat_mod == "STR" and la.pat_name.len > BIG_LIT
+                    if (la.pat_mod == "STR" and la.pat_name.len > BIG_LIT) or ast.pat_nodes(la.pat_subs).any(lp => lp.mod == "STR" and lp.name.len > BIG_LIT)
                         long_pat = true
                     end
                 end
@@ -5840,6 +5919,13 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     bind_inits = [Text]()
                     if arm.pat_name == "_"
                         cond = "true"
+                    else if arm.pat_subs.len > 0
+                        nc = _pat_c(sid, f"w_{sid}", ast.PatNode(arm.pat_mod, arm.pat_name, arm.pat_subs, arm.pat_hi, false), PatC([Text](), [Text](), [Text]()))
+                        cond = nc.conds.join(" && ")
+                        each nbi from 0..nc.names.len
+                            bind_names.add(nc.names[nbi])
+                            bind_inits.add(_bind_init(ctx, nc.names[nbi], nc.srcs[nbi]))
+                        end
                     else if arm.pat_mod == "STR" and arm.pat_name.len > BIG_LIT
                         // a long pattern is compared piece by piece: MSVC refuses one C literal over about 16,000 bytes
                         cond = f"w_{sid}.tag == HUA_TEXT && (pp_{sid} = w_{sid}.as.t"

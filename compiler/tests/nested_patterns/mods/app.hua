@@ -1,0 +1,46 @@
+use lib
+
+choice Mood
+    Happy
+    Sad(why Text)
+end
+
+rule mood(n Int) Mood fails Text
+    if n > 1
+        return Pass(Happy)
+    end
+    if n == 1
+        return Pass(Sad("rain"))
+    end
+    Fail("x")
+end
+
+rule f(n Int) Text
+    when lib.tone(n)
+        Pass(Hold(lib.Warm)) => "warm"
+        Pass(Hold(lib.Cold(2))) => "two"
+        Pass(Hold(lib.Cold(k))) => f"cold {k}"
+        Pass(Absent) => "none"
+        Fail(_) => "f"
+    end
+end
+
+rule g(n Int) Int
+    when lib.box(n)
+        Hold(lib.Box(lib.Cold(k), m)) => k + m
+        Hold(lib.Box(lib.Warm, m)) => m
+        Absent => 0
+    end
+end
+
+rule h(n Int) Text
+    when mood(n)
+        Pass(Happy) => "happy"
+        Pass(Sad("rain")), Fail(_) => "rain"
+        Pass(Sad(why)) => why
+    end
+end
+
+>> f(1) == "warm" and f(2) == "two" and f(5) == "cold 5" and f(0) == "none"
+>> g(4) == 8
+>> h(2) == "happy" and h(1) == "rain"

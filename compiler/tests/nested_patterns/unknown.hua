@@ -1,0 +1,12 @@
+choice Mood
+    Happy
+    Sad
+end
+
+rule main(sys)
+    x = Absent
+    when x
+        Hold(Happy) => sys.print("a")
+        _ => sys.print("b")
+    end
+end
