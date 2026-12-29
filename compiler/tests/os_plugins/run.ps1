@@ -40,9 +40,28 @@ foreach ($seed in 1..3) {
     if ($r -cne "ok") { Write-Bad "watch_random: $r" }
 }
 
-foreach ($p in @("dns", "watch")) {
+# tar: archives of the tar.exe of Windows are taken apart, and it takes apart ours. It cannot write or read a name outside the code page
+# (it crashes on one), so that file is left out here; run.sh has it.
+Build-One "tar_real"
+$SysTar = Join-Path $env:SystemRoot "System32\tar.exe"
+if (Test-Path -LiteralPath $SysTar) {
+    New-Item -ItemType Directory -Force "$T\tar\o1", "$T\tar\o2" | Out-Null
+    Push-Location -LiteralPath "$T\tar"
+    $Exe = "$T\tar_real.exe"
+    & $Exe tree src | Out-Null
+    Get-ChildItem -LiteralPath src -File | Where-Object { $_.Name -match '[^ -~]' } | Remove-Item
+    & $Exe pack src ours.tar | Out-Null; & $Exe pack src ours.tar.gz | Out-Null
+    & $SysTar -xf ours.tar -C o1; & $SysTar -xzf ours.tar.gz -C o2
+    & $SysTar --format=pax -cf pax.tar -C src . ; & $SysTar --format=gnutar -czf gnu.tar.gz -C src .
+    & $Exe extract pax.tar x1 | Out-Null; & $Exe extract gnu.tar.gz x2 | Out-Null
+    foreach ($d in @("o1", "o2", "x1", "x2")) { $r = "$(& $Exe same src $d)"; if ($r -cne "same, 8 names") { Write-Bad "tar ${d}: $r" } }
+    Pop-Location
+} else { Write-Output "note os_plugins: no tar.exe here; the comparison is skipped" }
+
+foreach ($p in @("dns", "watch", "tar")) {
     $u = @(& .\hua.cmd test plugins\$p\tests\all.hua 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { Write-Bad "$p unit tests: $($u -join ' | ')" }
+    if (-not (Test-Path -LiteralPath "plugins\$p\native")) { continue }
     $au = @(& powershell -NoProfile -ExecutionPolicy Bypass -File tools\plugin_audit.ps1 plugins\$p 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { Write-Bad "plugin_audit.ps1 ${p}: $($au -join ' | ')" }
 }

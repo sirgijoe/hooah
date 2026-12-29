@@ -30,6 +30,40 @@ for seed in 1 2 3; do
   r=$("$T/watch_random" "$T/r$seed" $seed 20 2>&1); [ "$r" = ok ] || bad "watch_random: $r"
 done
 
+# tar: archives of this system's tar are taken apart, and it takes apart ours; links are named and not made, a name that leads out is refused
+build tar_real
+if command -v tar >/dev/null 2>&1; then
+  export COPYFILE_DISABLE=1   # macOS: no ._ files
+  mkdir "$T/tar"; R="$T/tar_real"
+  (
+    cd "$T/tar" || exit 1
+    want() { [ "$1" = "$2" ] || echo "$3: $1"; }
+    want "$("$R" tree src)" made tree
+    want "$("$R" pack src ours.tar)" "skipped " pack; "$R" pack src ours.tar.gz >/dev/null
+    mkdir o1 o2; tar -xf ours.tar -C o1; tar -xzf ours.tar.gz -C o2
+    want "$("$R" same src o1)" "same, 9 names" "ours taken apart by tar"
+    want "$("$R" same src o2)" "same, 9 names" "ours.tar.gz taken apart by tar"
+    n=0
+    for f in pax gnu gnutar; do   # GNU tar calls it gnu, the tar of macOS gnutar
+      tar --format=$f -cf $f.tar -C src . 2>/dev/null || continue
+      n=$((n + 1)); tar --format=$f -czf $f.tar.gz -C src .
+      want "$("$R" extract $f.tar x$f)" "6 files, 3 folders, skipped " "$f"
+      want "$("$R" same src x$f)" "same, 9 names" "$f"
+      "$R" extract $f.tar.gz z$f >/dev/null; want "$("$R" same src z$f)" "same, 9 names" "$f.gz"
+    done
+    [ $n = 2 ] || echo "only $n formats of tar were tried"
+    mkdir l; echo 1 >l/one; echo 2 >l/run; chmod +x l/run; ln -s one l/sym; ln l/one l/hard
+    tar -cf links.tar -C l one run sym hard
+    want "$("$R" extract links.tar lx)" "2 files, 0 folders, skipped hard sym" links
+    [ -x lx/run ] && [ ! -x lx/one ] && [ ! -e lx/sym ] && [ ! -e lx/hard ] || echo "links: $(ls -l lx)"
+    want "$("$R" pack l l.tar)" "skipped sym" "pack a link"
+    echo x >out; mkdir e; (cd e && tar -cPf ../evil.tar ../l/one ../out)
+    want "$("$R" extract evil.tar ex)" "failed: the name \`../l/one\` leads out of the folder" evil
+    [ ! -e ex ] || echo "evil: a folder was made"
+  ) >"$T/o" 2>&1
+  [ -s "$T/o" ] && bad "tar: $(cat "$T/o")"
+else echo "note os_plugins: no tar here; the comparison is skipped"; fi
+
 # Linux: the C under the sanitizers (with the leak check), and compiled for the other systems (macOS needs Apple's headers)
 defines() { sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "plugins/$1/plugin.json" | tr -d '"' | tr ',' '\n' | sed '/^$/d; s/^/-D/' | tr '\n' ' '; }
 if [ "$(uname)" = Linux ]; then
@@ -53,7 +87,7 @@ if [ "$(uname)" = Linux ]; then
   else echo "note os_plugins: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi
 fi
 
-for p in dns watch; do
+for p in dns watch tar; do
   ./hua.sh test plugins/$p/tests/all.hua >"$T/unit" 2>&1 || bad "$p unit tests: $(cat "$T/unit")"
 done
 # macOS has no Linux symbol names: --check there only holds every symbol to the allow list

@@ -1,0 +1,90 @@
+// The tar plugin on real files, for the scripts that compare it with the system's own tar:
+//   tar_real tree <new folder>            makes the tree of the test (long and foreign names, empty and large files)
+//   tar_real pack <folder> <archive>      tar_real extract <archive> <folder>      tar_real list <archive>
+//   tar_real same <folder> <folder>       prints `same`, or the first difference
+use gzip
+use tar
+
+rule _tree(f fs.Files, dir Text) Nothing fails fs.Error
+    long = "a folder with a long name ".repeat(5).trim
+    f.make_dir(path.join(dir, long + "/" + long))?
+    f.make_dir(path.join(dir, "empty"))?
+    f.write(path.join(dir, "one.txt"), "one\n")?
+    f.write(path.join(dir, "nothing"), "")?
+    f.write(path.join(dir, "\u{fc}ber \u{65e5}\u{672c}.txt"), "u")?
+    f.write(path.join(dir, long + "/x"), "a".repeat(512))?
+    f.write(path.join(dir, long + "/" + long + "/deep.txt"), "a".repeat(513))?
+    f.write_bytes(path.join(dir, "large.bin"), Buffer(3000001).to_bytes)?
+    Pass(Nothing)
+end
+
+rule _names(f fs.Files, dir Text, below Text) [Text]
+    out = [Text]()
+    each n from f.list(dir).or([Text]()).sorted
+        p = path.join(dir, n)
+        when f.read_bytes(p)
+            Pass(b) => out.add(f"{below}{n} {b.len} {hash.sha256(b)}")
+            Fail(_) =>
+                out.add(f"{below}{n}/")
+                out = out.concat(_names(f, p, below + n + "/"))
+        end
+    end
+    out
+end
+
+rule _same(f fs.Files, a Text, b Text) Text
+    xs = _names(f, a, "")
+    ys = _names(f, b, "")
+    each x from xs
+        if x not in ys
+            return f"only in the first: {x}"
+        end
+    end
+    each y from ys
+        if y not in xs
+            return f"only in the second: {y}"
+        end
+    end
+    f"same, {xs.len} names"
+end
+
+rule _run(f fs.Files, clock time.Clock, args [Text]) Text fails tar.Error
+    started = clock.mono_ms()
+    when args[0]
+        "pack" =>
+            p = tar.pack_folder(f, args[1])?
+            b = p.bytes
+            if args[2].ends_with(".gz")
+                b = gzip.pack(b)
+            end
+            _ = f.write_bytes(args[2], b)
+            return Pass(f"skipped {p.skipped.join(" ")}")
+        "extract" =>
+            r = tar.Report(0, 0, [Text]())
+            if args[1].ends_with(".gz")
+                r = tar.extract_bytes(f, gzip.unpack(f.read_bytes(args[1]).or(Bytes("")), 100000000).or(Bytes("")), args[2])?
+            else
+                r = tar.extract(f, args[1], args[2])?
+            end
+            return Pass(f"{r.files} files, {r.folders} folders, skipped {r.skipped.sorted.join(" ")}")
+        "list" => return Pass(tar.list(f, args[1])?.map(i => f"{i.name} {i.size}").join("\n"))
+        "same" => return Pass(_same(f, args[1], args[2]))
+        "speed" =>
+            _ = tar.extract(f, args[1], args[2])?
+            t = clock.mono_ms()
+            size = tar.pack_folder(f, args[2])?.bytes.len
+            return Pass(f"extract {t - started} ms, pack_folder {clock.mono_ms() - t} ms, {size} bytes")
+        _ =>
+            when _tree(f, args[1])
+                Pass(_) => return Pass("made")
+                Fail(e) => return Pass(Text(e))
+            end
+    end
+end
+
+rule main(sys)
+    when _run(sys.files, sys.clock, sys.args)
+        Pass(t) => sys.print(t)
+        Fail(e) => sys.print("failed: " + tar.error_text(e))
+    end
+end

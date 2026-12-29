@@ -1,0 +1,675 @@
+// tar: reads and writes tar archives, pure Hooah. Reads ustar, pax and the GNU long names; writes ustar with pax records where a name or
+// size does not fit. Taking an archive apart never writes outside the folder it is given, replaces nothing and makes no links.
+
+BLOCK = 512
+WINDOW = 1048576        // how much of an archive file is read at a time
+MAX_HEAD = 1048576      // the largest pax or long-name record
+
+choice Error
+    TarBad(why Text)
+    TarUnsafe(name Text)
+    TarIo(why Text)
+    TarMisuse(why Text)
+end
+
+choice Kind
+    TarFile
+    TarFolder
+    TarSymLink
+    TarHardLink
+    TarOther
+end
+
+data Entry
+    name Text
+    kind Kind
+    data Bytes
+    mode Int        // permissions, 420 is rw-r--r--, 493 is rwxr-xr-x
+    mtime Int       // seconds since 1970
+    link Text       // where a link leads, "" for the others
+end
+
+data Info
+    name Text
+    kind Kind
+    size Int
+    mode Int
+    mtime Int
+    link Text
+end
+
+data Packed
+    bytes Bytes
+    skipped [Text]      // links, which are not followed
+end
+
+data Report
+    files Int
+    folders Int
+    skipped [Text]      // links and devices, which are not made
+end
+
+data _Item
+    info Info
+    at Int              // where its data starts
+end
+
+data _Src
+    files fs.Read?
+    path Text
+    size Int
+    window Cell<Bytes>  // of an archive in memory all of it
+    window_at Cell<Int>
+end
+
+// ---- reading -------------------------------------------------------------------------------------------------
+
+rule _io(e fs.Error) Error
+    when e
+        fs.NotFound(p) => TarIo(f"there is no `{p}`")
+        fs.Denied(p) => TarIo(f"no access to `{p}`")
+        fs.BadPath(p) => TarIo(f"`{p}` is not a name this system takes")
+        fs.Failed(p, why) => TarIo(f"`{p}`: {why}")
+    end
+end
+
+rule _file_src(files fs.Read, p Text) _Src fails Error
+    when files.info(p)
+        Pass(i) =>
+            if i.is_folder
+                return Fail(TarIo(f"`{p}` is a folder"))
+            end
+            Pass(_Src(Hold(files), p, i.size, Cell(Bytes("")), Cell(0)))
+        Fail(e) => Fail(_io(e))
+    end
+end
+
+rule _mem_src(b Bytes) _Src
+    _Src(Absent, "", b.len, Cell(b), Cell(0))
+end
+
+// `count` bytes at `at`; an archive that ends before is TarBad
+rule _read(s _Src, at Int, count Int) Bytes fails Error
+    if count < 0 or at > s.size - count
+        return Fail(TarBad("the archive is cut short"))
+    end
+    skip = at - s.window_at.get
+    w = s.window.get
+    if skip >= 0 and skip + count <= w.len
+        return Pass(w[skip..skip + count])
+    end
+    when s.files
+        Absent => Fail(TarBad("the archive is cut short"))
+        Hold(f) => _read_file(s, f, at, count)
+    end
+end
+
+rule _read_file(s _Src, f fs.Read, at Int, count Int) Bytes fails Error
+    if count > WINDOW
+        pieces = [Bytes]()
+        pos = at
+        while pos < at + count
+            when f.read_at(s.path, pos, (at + count - pos).min(8388608))
+                Pass(b) =>
+                    if b.is_empty
+                        return Fail(TarBad("the archive became shorter while it was read"))
+                    end
+                    pieces.add(b)
+                    pos += b.len
+                Fail(e) => return Fail(_io(e))
+            end
+        end
+        return Pass(pieces.join(Bytes("")))
+    end
+    when f.read_at(s.path, at, WINDOW)
+        Pass(b) =>
+            if b.len < count
+                return Fail(TarBad("the archive became shorter while it was read"))
+            end
+            s.window.set(b)
+            s.window_at.set(at)
+            Pass(b[0..count])
+        Fail(e) => Fail(_io(e))
+    end
+end
+
+// a number field: octal digits between spaces and zero bytes, or, with the top bit set, the bytes of the number (GNU, for large ones)
+>> _number(Bytes("0000644\u{20}"), "size") == Pass(420)
+>> _number(Bytes("  17 "), "size") == Pass(15)
+>> _number(Bytes("     "), "size") == Pass(0)
+>> _number(Bytes([128, 0, 0, 1, 0]).or(Bytes("")), "size") == Pass(256)
+>> _number(Bytes([255, 255]).or(Bytes("")), "size").is_fail
+>> _number(Bytes([128, 255, 255, 255, 255, 255, 255, 255, 255]).or(Bytes("")), "size").is_fail
+>> _number(Bytes("0009"), "size").is_fail
+>> _number(Bytes("1 2"), "size").is_fail
+rule _number(b Bytes, what Text) Int fails Error
+    bad = TarBad(f"a header has a {what} that is no number")
+    n = 0
+    if b[0] >= 128
+        if b[0] != 128
+            return Fail(bad)
+        end
+        each i from 1..b.len
+            n = n * 256 + b[i]
+            if n > 9007199254740992
+                return Fail(bad)
+            end
+        end
+        return Pass(n)
+    end
+    state = 0       // 0 before the digits, 1 in them, 2 after
+    each i from 0..b.len
+        c = b[i]
+        if c == 32 or c == 0
+            if state == 1
+                state = 2
+            end
+        else if c >= 48 and c <= 55 and state < 2
+            n = n * 8 + c - 48
+            state = 1
+        else
+            return Fail(bad)
+        end
+    end
+    Pass(n)
+end
+
+// a text field ends at its first zero byte
+rule _text(b Bytes) Text fails Error
+    end_at = b.len
+    each i from 0..b.len
+        if b[i] == 0
+            end_at = i
+            break
+        end
+    end
+    when b[0..end_at].as_text
+        Hold(t) => Pass(t)
+        Absent => Fail(TarBad("a name in the archive is not UTF-8"))
+    end
+end
+
+rule _is_zero(b Bytes) Bool
+    each i from 0..b.len
+        if b[i] != 0
+            return false
+        end
+    end
+    true
+end
+
+rule _sum(b Bytes) Int
+    total = 256     // the checksum field counts as eight spaces
+    each i from 0..148
+        total += b[i]
+    end
+    each i from 156..BLOCK
+        total += b[i]
+    end
+    total
+end
+
+// the records of a pax header: "<length> <key>=<value>\n", the length counts the whole record
+>> _pax(Bytes("11 path=ab\n20 mtime=1234567.89\n")).or({Text: Text}()) == {"path": "ab", "mtime": "1234567.89"}
+>> _pax(Bytes("13 path=\u{e9}\n\n\n")).or({Text: Text}()) == {"path": "\u{e9}\n\n"}
+>> _pax(Bytes("12 path=ab\n")).is_fail
+>> _pax(Bytes("99999999999999999999 path=ab\n")).is_fail
+>> _pax(Bytes("0 path=ab\n")).is_fail
+>> _pax(Bytes("3 x\n")).is_fail
+>> _pax(Bytes("x")).is_fail
+rule _pax(b Bytes) {Text: Text} fails Error
+    bad = TarBad("an extended header (pax) is malformed")
+    out = {Text: Text}()
+    at = 0
+    while at < b.len
+        size = 0
+        pos = at
+        while pos < b.len and b[pos] >= 48 and b[pos] <= 57 and size <= MAX_HEAD
+            size = size * 10 + b[pos] - 48
+            pos += 1
+        end
+        if pos >= b.len or b[pos] != 32 or size < pos - at + 3 or size > b.len - at or b[at + size - 1] != 10
+            return Fail(bad)
+        end
+        split = pos + 1
+        while split < at + size and b[split] != 61
+            split += 1
+        end
+        if split >= at + size
+            return Fail(bad)
+        end
+        key = b[pos + 1..split].as_text.ok_or(bad)?
+        if key in ["path", "linkpath", "size", "mtime"]
+            out[key] = b[split + 1..at + size - 1].as_text.ok_or(TarBad("a name in the archive is not UTF-8"))?
+        else if key.starts_with("GNU.sparse.")
+            return Fail(TarBad("the archive holds a sparse file, which this plugin does not read"))
+        end
+        at += size
+    end
+    Pass(out)
+end
+
+rule _kind(flag Int, name Text) Kind
+    when flag
+        0, 48, 55 =>
+            if name.ends_with("/")
+                return TarFolder
+            end
+            TarFile
+        49 => TarHardLink
+        50 => TarSymLink
+        53 => TarFolder
+        _ => TarOther
+    end
+end
+
+rule _padded(n Int) Int
+    (n + BLOCK - 1) div BLOCK * BLOCK
+end
+
+// every entry of the archive, without its data
+rule _scan(s _Src) [_Item] fails Error
+    if s.size == 0
+        return Fail(TarBad("this is not a tar archive: it is empty"))      // one without entries has two empty blocks
+    end
+    out = [_Item]()
+    at = 0
+    pax = {Text: Text}()
+    long_name = ""
+    long_link = ""
+    while at < s.size
+        h = _read(s, at, BLOCK)?
+        if _is_zero(h)
+            break
+        end
+        if _number(h[148..156], "checksum").or(-1) != _sum(h)
+            if out.is_empty
+                return Fail(TarBad("this is not a tar archive"))
+            end
+            return Fail(TarBad("a header of the archive is damaged"))
+        end
+        flag = h[156]
+        start = at + BLOCK
+        size = _number(h[124..136], "size")?
+        when pax.get("size")
+            Hold(t) => size = Int(t).ok_or(TarBad("an extended header has a size that is no number"))?
+            Absent => Nothing
+        end
+        if flag >= 49 and flag <= 54        // links, devices and folders have no data
+            size = 0
+        end
+        if size < 0 or size > s.size - start
+            return Fail(TarBad("the archive is cut short"))
+        end
+        at = start + _padded(size)
+        if flag in [120, 103, 76, 75]       // x g L K: a record about the next entry (g: about all, nothing in it matters here)
+            if size > MAX_HEAD
+                return Fail(TarBad("a header of the archive is too long"))
+            end
+            when flag
+                120 => pax = _pax(_read(s, start, size)?)?
+                76 => long_name = _text(_read(s, start, size)?)?
+                75 => long_link = _text(_read(s, start, size)?)?
+                _ => Nothing
+            end
+            continue
+        end
+        if flag == 83
+            return Fail(TarBad("the archive holds a sparse file, which this plugin does not read"))
+        end
+        name = pax.get("path").or(long_name)
+        if name == ""
+            name = _text(h[0..100])?
+            if h[257..263] == Bytes([117, 115, 116, 97, 114, 0]).or(Bytes("")) and h[345] != 0
+                name = _text(h[345..500])? + "/" + name
+            end
+        end
+        link = pax.get("linkpath").or(long_link)
+        if link == ""
+            link = _text(h[157..257])?
+        end
+        mtime = _number(h[136..148], "time")?
+        when pax.get("mtime")
+            Hold(t) => mtime = Int(t.split(".")[0]).or(mtime)
+            Absent => Nothing
+        end
+        kind = _kind(flag, name)
+        if kind != TarSymLink and kind != TarHardLink
+            link = ""
+        end
+        out.add(_Item(Info(name, kind, size, _number(h[100..108], "mode")? % 4096, mtime, link), start))
+        pax = {Text: Text}()
+        long_name = ""
+        long_link = ""
+    end
+    Pass(out)
+end
+
+// what is in an archive file; reads the headers only
+rule list(files fs.Read, archive Text) [Info] fails Error
+    s = _file_src(files, archive)?
+    Pass(_scan(s)?.map(x => x.info))
+end
+
+// the entries of an archive in memory, as they are written there: check a name with `safe_name` before it becomes a path
+rule unpack(archive Bytes) [Entry] fails Error
+    s = _mem_src(archive)
+    out = [Entry]()
+    each it from _scan(s)?
+        i = it.info
+        out.add(Entry(i.name, i.kind, _read(s, it.at, i.size)?, i.mode, i.mtime, i.link))
+    end
+    Pass(out)
+end
+
+// ---- names ---------------------------------------------------------------------------------------------------
+
+// the name as a path below a folder: no `.` parts and no `/` at the end ("" for the folder itself). TarUnsafe when it leads out of it, or
+// would on another system: it starts with `/` or a drive, has a `..` part or a backslash.
+>> safe_name("a/b.txt") == Pass("a/b.txt")
+>> safe_name("./a//b/") == Pass("a/b")
+>> safe_name("./") == Pass("")
+>> safe_name("..a/b..") == Pass("..a/b..")
+>> safe_name("../a") == Fail(TarUnsafe("../a"))
+>> safe_name("a/../../b") == Fail(TarUnsafe("a/../../b"))
+>> safe_name("a/..") == Fail(TarUnsafe("a/.."))
+>> safe_name("/etc/x") == Fail(TarUnsafe("/etc/x"))
+>> safe_name("C:/x") == Fail(TarUnsafe("C:/x"))
+>> safe_name("c:x") == Fail(TarUnsafe("c:x"))
+>> safe_name("a\\..\\b") == Fail(TarUnsafe("a\\..\\b"))
+>> safe_name("") == Fail(TarUnsafe(""))
+rule safe_name(name Text) Text fails Error
+    if name == "" or name.starts_with("/") or name.contains("\\") or (name.len > 1 and name[1] == ":" and name[0].is_letters)
+        return Fail(TarUnsafe(name))
+    end
+    parts = [Text]()
+    each p from name.split("/")
+        if p == ".."
+            return Fail(TarUnsafe(name))
+        end
+        if p != "" and p != "."
+            parts.add(p)
+        end
+    end
+    Pass(parts.join("/"))
+end
+
+// ---- taking apart --------------------------------------------------------------------------------------------
+
+// Writes the files and folders of an archive file below `dir`, which is made when it is not there. Every name is checked before the first
+// file is written. A file that is there already is TarIo: nothing is replaced.
+rule extract(files fs.Files, archive Text, dir Text) Report fails Error
+    s = _file_src(files, archive)?
+    _extract(files, s, dir)
+end
+
+// the same for an archive in memory, such as gzip.unpack(files.read_bytes("x.tar.gz")?, max)?
+rule extract_bytes(files fs.Files, archive Bytes, dir Text) Report fails Error
+    _extract(files, _mem_src(archive), dir)
+end
+
+rule _extract(files fs.Files, s _Src, dir Text) Report fails Error
+    items = _scan(s)?
+    names = [Text]()
+    last = {Text: Int}()        // an archive can hold a name twice; the later one counts
+    each i from 0..items.len
+        name = safe_name(items[i].info.name)?
+        names.add(name)
+        last[name] = i
+    end
+    when files.make_dir(dir)
+        Pass(_) => Nothing
+        Fail(e) => return Fail(_io(e))
+    end
+    inside = files.within(dir)
+    made = {""}
+    done = Report(0, 0, [Text]())
+    each i from 0..items.len
+        name = names[i]
+        info = items[i].info
+        if name == "" or last[name] != i
+            continue
+        end
+        when info.kind
+            TarFolder =>
+                made = _folder(inside, name, made)?
+                done.folders += 1
+            TarFile =>
+                made = _folder(inside, _parent(name), made)?
+                when inside.write_new(name, _read(s, items[i].at, info.size)?)
+                    Pass(_) => done.files += 1
+                    Fail(e) => return Fail(_io(e))
+                end
+                if info.mode div 64 % 2 == 1
+                    _ = inside.make_runnable(name)      // a disk without permissions refuses
+                end
+            _ => done.skipped.add(info.name)
+        end
+    end
+    Pass(done)
+end
+
+rule _parent(name Text) Text
+    parts = name.split("/")
+    parts[0..parts.len - 1].join("/")
+end
+
+rule _folder(inside fs.Files, name Text, made {Text}) {Text} fails Error
+    if name in made
+        return Pass(made)
+    end
+    out = made
+    when inside.make_dir(name)
+        Pass(_) => out.add(name)
+        Fail(e) => return Fail(_io(e))
+    end
+    Pass(out)
+end
+
+// ---- putting together ----------------------------------------------------------------------------------------
+
+rule file(name Text, b Bytes) Entry
+    Entry(name, TarFile, b, 420, 0, "")
+end
+
+rule folder(name Text) Entry
+    Entry(name, TarFolder, Bytes(""), 493, 0, "")
+end
+
+rule _put_octal(h Buffer, at Int, width Int, n Int)
+    rest = n
+    each i from 0..width
+        h[at + width - 1 - i] = 48 + rest % 8
+        rest = rest div 8
+    end
+end
+
+rule _header(name Bytes, prefix Bytes, flag Int, e Entry, size Int, link Bytes) Bytes
+    h = Buffer(BLOCK)
+    h.write(0, name)
+    _put_octal(h, 100, 7, e.mode)
+    _put_octal(h, 108, 7, 0)
+    _put_octal(h, 116, 7, 0)
+    _put_octal(h, 124, 11, size)
+    _put_octal(h, 136, 11, e.mtime)
+    h[156] = flag
+    h.write(157, link)
+    h.write(257, Bytes("ustar"))
+    h.write(263, Bytes("00"))
+    h.write(345, prefix)
+    _put_octal(h, 148, 6, _sum(h.to_bytes))
+    h[155] = 32
+    h.to_bytes
+end
+
+>> _pax_record("path", "ab") == "11 path=ab\n"
+>> _pax_record("path", "a".repeat(91)) == "101 path=" + "a".repeat(91) + "\n"
+>> _pax_record("path", "\u{e9}") == "11 path=\u{e9}\n"
+rule _pax_record(key Text, value Text) Text
+    body = Bytes(f" {key}={value}\n").len
+    size = body + Text(body).len
+    size = body + Text(size).len
+    f"{size} {key}={value}\n"
+end
+
+// where a long name can be cut into prefix and name at a `/`: at most 155 and 100 bytes
+rule _cut(b Bytes) Int?
+    each i from 0..b.len
+        if b[i] == 47 and i > 0 and i <= 155 and b.len - i - 1 <= 100 and i + 1 < b.len
+            return Hold(i)
+        end
+    end
+    Absent
+end
+
+rule _padding(size Int) Bytes
+    Buffer(_padded(size) - size).to_bytes
+end
+
+rule _ascii(b Bytes) Bool
+    each i from 0..b.len
+        if b[i] > 126 or b[i] < 32
+            return false
+        end
+    end
+    true
+end
+
+rule _entry(e Entry) [Bytes] fails Error
+    clean = safe_name(e.name)?
+    if clean == ""
+        return Fail(TarUnsafe(e.name))
+    end
+    if e.mode < 0 or e.mode > 4095 or e.mtime < 0 or e.mtime > 8589934591
+        return Fail(TarMisuse(f"`{e.name}`: the mode must be 0 to 4095 and the time 0 to 8589934591 seconds"))
+    end
+    flag = 48
+    when e.kind
+        TarFile => Nothing
+        TarFolder =>
+            flag = 53
+            clean += "/"
+        TarSymLink => flag = 50
+        TarHardLink => flag = 49
+        TarOther => return Fail(TarMisuse(f"`{e.name}`: only files, folders and links can be written"))
+    end
+    if flag != 48 and not e.data.is_empty
+        return Fail(TarMisuse(f"`{e.name}`: only a file can hold data"))
+    end
+    out = [Bytes]()
+    pax = ""
+    name = Bytes(clean)
+    prefix = Bytes("")
+    link = Bytes(e.link)
+    if not _ascii(name)
+        pax += _pax_record("path", clean)
+        name = Bytes("PaxName")
+    else if name.len > 100
+        when _cut(name)
+            Hold(i) =>
+                prefix = name[0..i]
+                name = name[i + 1..name.len]
+            Absent =>
+                pax += _pax_record("path", clean)
+                name = name[0..100]
+        end
+    end
+    if link.len > 100 or not _ascii(link)
+        pax += _pax_record("linkpath", e.link)
+        link = Bytes("")
+    end
+    size = e.data.len
+    if size > 8589934591
+        return Fail(TarMisuse(f"`{e.name}` is larger than 8 GB"))
+    end
+    if pax != ""
+        b = Bytes(pax)
+        out.add(_header(Bytes("PaxHeader"), Bytes(""), 120, Entry("", TarFile, Bytes(""), 420, 0, ""), b.len, Bytes("")))
+        out.add(b)
+        out.add(_padding(b.len))
+    end
+    out.add(_header(name, prefix, flag, e, size, link))
+    if size > 0
+        out.add(e.data)
+        out.add(_padding(size))
+    end
+    Pass(out)
+end
+
+// the archive as bytes; the same entries give the same bytes
+rule pack(entries [Entry]) Bytes fails Error
+    out = [Bytes]()
+    each e from entries
+        each b from _entry(e)?
+            out.add(b)
+        end
+    end
+    out.add(Buffer(BLOCK * 2).to_bytes)
+    Pass(out.join(Bytes("")))
+end
+
+// Everything below `dir`, in the order of the names, with the names as they are below it. Links are left out and named in `skipped`.
+// Permissions cannot be read, so each file is written as rw-r--r--.
+rule pack_folder(files fs.Read, dir Text) Packed fails Error
+    out = [Bytes]()
+    skipped = [Text]()
+    waiting = [""]
+    while true
+        below = waiting.pop().or("/")
+        if below == "/"
+            break
+        end
+        full = dir
+        if below != ""
+            full = path.join(dir, below)
+        end
+        when files.list(full)
+            Pass(names) =>
+                deeper = [Text]()
+                each n from names.sorted
+                    p = n
+                    if below != ""
+                        p = below + "/" + n
+                    end
+                    when files.info(path.join(full, n))
+                        Pass(i) =>
+                            if i.is_link
+                                skipped.add(p)
+                            else
+                                e = folder(p)
+                                if i.is_folder
+                                    deeper.add(p)
+                                else
+                                    e = file(p, _whole(files, path.join(full, n))?)
+                                end
+                                e.mtime = (i.modified div 1000).max(0)
+                                each b from _entry(e)?
+                                    out.add(b)
+                                end
+                            end
+                        Fail(e) => return Fail(_io(e))
+                    end
+                end
+                waiting = waiting.concat(deeper.reversed)
+            Fail(e) => return Fail(_io(e))
+        end
+    end
+    out.add(Buffer(BLOCK * 2).to_bytes)
+    Pass(Packed(out.join(Bytes("")), skipped))
+end
+
+rule _whole(files fs.Read, p Text) Bytes fails Error
+    when files.read_bytes(p)
+        Pass(b) => Pass(b)
+        Fail(e) => Fail(_io(e))
+    end
+end
+
+rule error_text(e Error) Text
+    when e
+        TarBad(why) => why
+        TarUnsafe(name) => f"the name `{name}` leads out of the folder"
+        TarIo(why) => why
+        TarMisuse(why) => why
+    end
+end
