@@ -22,3 +22,5 @@ examples/** linguist-documentation=true
 # Plugin files are pinned by hash: git must never change their line endings.
 **/plugins/** -text
 **/shipped/** -text
+tools/budget/*.hua text eol=lf
+tools/budgets.tsv text eol=lf

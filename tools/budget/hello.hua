@@ -1,0 +1,4 @@
+// Frozen input of tools/budget.hua: changing it changes every figure it gives.
+rule main(sys)
+    sys.print("hi")
+end

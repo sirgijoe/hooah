@@ -64,6 +64,10 @@ step "audio plugin"              sh compiler/tests/audio_plugin/run.sh
 step "tls plugin"                sh compiler/tests/tls_plugin/run.sh
 step "postgres plugin"            sh compiler/tests/postgres_plugin/run.sh
 step "ui real window (Xvfb)"     sh compiler/tests/ui_real/run.sh
+# Sizes and speed against the fixed start, Dec 23 (tools/budgets.tsv). Last, so nothing else runs while it times.
+# Timing is skipped when CI is set; by hand: sh hua.sh run tools/budget.hua -- --no-timing
+step "size and speed budgets"   sh hua.sh run tools/budget.hua
+grep -E '^(over:|note: NOT CHECKED)' "$LOG"
 if [ -f compiler/pending/PENDING.txt ]; then
   r=$(sh tools/run_manifest.sh -j "$J" compiler/pending/PENDING.txt 2>&1 | tail -n 1); echo "$r" >>"$LOG"
   echo "pending (expected to fail)  $r"

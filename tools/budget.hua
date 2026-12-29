@@ -1,0 +1,398 @@
+// budget: the size and speed budgets, no model calls. Figures and limits live only in tools/budgets.tsv; this never writes it.
+// Run from the repo root, after the compiler is built (bin/hua):
+//   hua.cmd run tools\budget.hua            sh hua.sh run tools/budget.hua
+//   -- --no-timing          bytes and sizes only (also when CI is set)
+//   -- --runs N             timing rounds, default 7
+//   -- --print              print this tree's byte and size figures, to write a budgets.tsv row
+//                           (for another checkout: copy tools/budget.hua and tools/budget/ into it and run there)
+// Timing builds the fixed start (the `base` line of budgets.tsv) once into build/budget/base-<commit> and alternates
+// the two on this machine. A speed figure is now/start in thousandths (1000 = as fast as the start, higher = slower).
+// Exit 1: a figure is over its limit, or a figure or its limit is missing.
+
+PROGRAMS = ["hello", "loops", "text", "maps"]
+TIMED = ["loops", "text", "maps"]
+FOR_TASKS = ["serve a web page", "copy files in a folder", "run a program and read its output", "parse json and print it"]
+OUT = "build/budget"
+
+data Row
+    name Text
+    dec23 Text
+    limit Int
+end
+
+data Fig
+    name Text
+    value Int
+end
+
+data Ctx
+    root Text
+    os Text
+    comp Text
+end
+
+rule compiler_of(root Text, os Text) Text
+    if os == "windows"
+        root + "/bin/hua.exe"
+    else
+        root + "/bin/hua"
+    end
+end
+
+rule must(r proc.Runner, program Text, args [Text]) Bytes fails Text
+    p = r.run_args(program, args, 200000)?
+    if p.code != 0
+        said = p.stderr + p.stdout
+        all = args.join(" ")
+        return Fail(f"{program} {all} gave exit {p.code}: {said.trim}")
+    end
+    Pass(p.stdout_bytes)
+end
+
+rule build_exe(r proc.Runner, c Ctx, src Text, out Text) Nothing fails Text
+    if c.os == "windows"
+        _ = must(r, c.root + "/hua.cmd", ["build", src, "-OutExe", out])?
+    else
+        _ = must(r, "sh", [c.root + "/hua.sh", "build", src, "-o", out])?
+    end
+    Pass(Nothing)
+end
+
+rule exe_path(dir Text, name Text, os Text) Text
+    if os == "windows"
+        return f"{dir}/{name}.exe"
+    end
+    f"{dir}/{name}"
+end
+
+// The C compiler that exe sizes depend on. Limits for another one are not comparable.
+rule cc_name(r proc.Runner, c Ctx, hua_cc Text?, pf Text) Text fails Text
+    named = hua_cc.or("")
+    if named != ""
+        return Pass("HUA_CC=" + named)
+    end
+    if c.os == "windows"
+        st = r.run_args(c.root + "/hua.cmd", ["toolchain", "status"], 100000)?
+        if st.ok
+            return Pass(st.stdout.after("(").split(",")[0])
+        end
+        v = must(r, pf + "\\Microsoft Visual Studio\\Installer\\vswhere.exe", ["-latest", "-products", "*", "-property", "installationVersion"])?
+        return Pass("msvc " + v.as_text.or("?").trim)
+    end
+    st = r.run_args("sh", [c.root + "/hua.sh", "toolchain", "status"], 100000)?
+    if st.ok
+        return Pass(st.stdout.after("(").split(",")[0])
+    end
+    v = must(r, "cc", ["--version"])?
+    Pass(v.as_text.or("?").lines[0].trim)
+end
+
+rule topics_of(list Text) [Text]
+    names = [Text]()
+    each ln from list.lines
+        w = ln.words
+        if w.len > 1 and not ("=" in w)
+            names.add(w[0])
+        end
+    end
+    names
+end
+
+// Every byte and size figure of the tree the tool is run in (`fm` also reads plugins/ from the current folder).
+rule sizes(r proc.Runner, files fs.Files, c Ctx) [Fig] fails Text
+    figs = [Fig]()
+    md = files.info(c.root + "/docs/FM.md").or_err("no docs/FM.md")?
+    figs.add(Fig("bytes.FM.md", md.size))
+    list = must(r, c.comp, ["fm", "--list"])?
+    figs.add(Fig("fm.list", list.len))
+    brief = must(r, c.comp, ["fm", "--brief"])?
+    figs.add(Fig("fm.brief", brief.len))
+    each t from topics_of(list.as_text.or(""))
+        b = must(r, c.comp, ["fm", "--topic", t])?
+        figs.add(Fig("topic." + t, b.len))
+    end
+    each i from 0..FOR_TASKS.len
+        b = must(r, c.comp, ["fm", "tools/budget/hello.hua", "--for", FOR_TASKS[i]])?
+        figs.add(Fig(f"for.{i + 1}", b.len))
+    end
+    each p from PROGRAMS
+        src = f"tools/budget/{p}.hua"
+        cfile = f"{OUT}/{p}.c"
+        _ = must(r, c.comp, ["build", src, cfile])?
+        ci = files.info(cfile).or_err("no C file")?
+        figs.add(Fig("c." + p, ci.size))
+        exe = exe_path(OUT, p, c.os)
+        build_exe(r, c, src, exe)?
+        ei = files.info(exe).or_err("no program file")?
+        figs.add(Fig(f"exe.{c.os}.{p}", ei.size))
+    end
+    Pass(figs)
+end
+
+// The start tree, built once. Its own compiler source is the fixed input of the `check` timing, with one line changed:
+// later compilers reject `return Pass(Nothing)` in a rule that gives an AstCache.
+rule base_tree(r proc.Runner, files fs.Files, out io.Out, commit Text, os Text) Ctx fails Text
+    dir = f"{OUT}/base-{commit}"
+    c = Ctx(dir, os, compiler_of(dir, os))
+    if not files.exists(c.comp)
+        out.print(f"building the start compiler ({commit}) in {dir} ...")
+        files.make_dir(dir).or_err("cannot make " + dir)?
+        _ = must(r, "git", ["archive", "--format=tar", "-o", dir + ".tar", commit])?
+        _ = must(r, "tar", ["-xf", dir + ".tar", "-C", dir])?
+        if os == "windows"
+            _ = must(r, dir + "/bootstrap.cmd", [])?
+        else
+            _ = must(r, "sh", [dir + "/bootstrap.sh"])?
+        end
+    end
+    input = dir + "/input"
+    files.make_dir(input).or_err("cannot make " + input)?
+    each f from files.list(dir + "/compiler/src").or_err("no start source")?
+        if f.ends_with(".hua")
+            text = files.read(f"{dir}/compiler/src/{f}").or_err("cannot read " + f)?
+            fixed = text.replace("\r\n", "\n").replace("out.print(srcs[k].trim)\n        end\n        return Pass(Nothing)", "out.print(srcs[k].trim)\n        end\n        return Pass(br.cache)")
+            files.write(f"{input}/{f}", fixed).or_err("cannot write " + f)?
+        end
+    end
+    Pass(c)
+end
+
+rule timed(r proc.Runner, clock time.Clock, program Text, args [Text]) Int fails Text
+    t0 = clock.mono_us()
+    _ = must(r, program, args)?
+    Pass(clock.mono_us() - t0)
+end
+
+rule median(xs [Int]) Int
+    s = xs.sorted
+    s[s.len div 2]
+end
+
+data Speed
+    ratio Int
+    note Text
+end
+
+rule ms(us Int) Text
+    Text(us div 1000)
+end
+
+// Alternating runs, the order swapped every round; the figure is the ratio of the medians.
+rule race(r proc.Runner, clock time.Clock, base [Text], now [Text], runs Int) Speed fails Text
+    a = [Int]()
+    b = [Int]()
+    base_args = base[1..base.len]
+    now_args = now[1..now.len]
+    each i from 0..runs
+        if i % 2 == 0
+            x = timed(r, clock, base[0], base_args)?
+            y = timed(r, clock, now[0], now_args)?
+            a.add(x)
+            b.add(y)
+        else
+            y = timed(r, clock, now[0], now_args)?
+            x = timed(r, clock, base[0], base_args)?
+            a.add(x)
+            b.add(y)
+        end
+    end
+    sa = a.sorted
+    sb = b.sorted
+    ma = median(a)
+    mb = median(b)
+    note = f"start {ms(ma)} ms ({ms(sa[0])}-{ms(sa[sa.len - 1])}), now {ms(mb)} ms ({ms(sb[0])}-{ms(sb[sb.len - 1])})"
+    Pass(Speed(mb * 1000 div ma, note))
+end
+
+rule pad(t Text, w Int) Text
+    t + "".pad_start(w - t.len, " ")
+end
+
+rule line(out io.Out, name Text, dec23 Text, limit Text, now Text, status Text)
+    out.print(pad(name, 24) + dec23.pad_start(10, " ") + limit.pad_start(10, " ") + now.pad_start(10, " ") + "  " + status)
+end
+
+rule find(rows [Row], name Text) Row?
+    each row from rows
+        if row.name == name
+            return Hold(row)
+        end
+    end
+    Absent
+end
+
+rule row_os(name Text) Text
+    each s from ["windows", "linux", "macos"]
+        if name.contains(f".{s}.")
+            return s
+        end
+    end
+    ""
+end
+
+rule main(sys) fails Text
+    files = sys.files
+    out = sys.out
+    r = sys.proc
+    os = sys.os()
+    timing = sys.env("CI").or("") == ""
+    print_only = false
+    runs = 7
+    i = 0
+    while i < sys.args.len
+        a = sys.args[i]
+        if a == "--no-timing"
+            timing = false
+        else if a == "--print"
+            print_only = true
+        else if a == "--runs" and i + 1 < sys.args.len
+            i += 1
+            runs = Int(sys.args[i]).or(7)
+        else
+            return Fail(f"budget: unknown argument `{a}`")
+        end
+        i += 1
+    end
+    if runs < 1
+        return Fail("budget: --runs needs 1 or more")
+    end
+
+    rows = [Row]()
+    start = ""
+    set_cc = ""
+    table = files.read("tools/budgets.tsv").or_err("budget: run from the repo root (no tools/budgets.tsv)")?
+    each ln from table.lines
+        f = ln.split("\t")
+        if ln.starts_with("#") or ln.trim == ""
+            continue
+        else if f[0] == "base" and f.len == 2
+            start = f[1]
+        else if f[0] == "cc" and f.len == 3
+            if f[1] == os
+                set_cc = f[2]
+            end
+        else if f.len == 4
+            limit = Int(f[3]).or(-1)
+            if limit < 0
+                return Fail(f"budget: bad limit in tools/budgets.tsv: {ln}")
+            end
+            rows.add(Row(f[0], f[1], limit))
+        else
+            return Fail(f"budget: bad line in tools/budgets.tsv: {ln}")
+        end
+    end
+    if start == ""
+        return Fail("budget: tools/budgets.tsv has no `base` line")
+    end
+
+    files.make_dir(OUT).or_err("cannot make " + OUT)?
+    c = Ctx(".", os, compiler_of(".", os))
+    cc = cc_name(r, c, sys.env("HUA_CC"), sys.env("ProgramFiles(x86)").or(""))?
+    figs = sizes(r, files, c)?
+    if print_only
+        out.print(f"cc\t{os}\t{cc}")
+        each g from figs
+            out.print(f"{g.name}\t{g.value}")
+        end
+        return Pass(Nothing)
+    end
+
+    bad = [Text]()
+    notes = [Text]()
+    seen = {Text}()
+    exe_ok = cc == set_cc
+    if not exe_ok
+        notes.add(f"NOT CHECKED: program sizes. Their limits are for C compiler `{set_cc}`, this is `{cc}`.")
+    end
+    line(out, "figure (bytes)", "Dec 23", "limit", "now", "")
+    each g from figs
+        seen.add(g.name)
+        is_exe = g.name.starts_with("exe.")
+        when find(rows, g.name)
+            Absent =>
+                line(out, g.name, "-", "-", Text(g.value), "NO LIMIT")
+                if not is_exe or exe_ok
+                    bad.add(f"{g.name}: no row in tools/budgets.tsv")
+                end
+            Hold(row) =>
+                status = "ok"
+                if is_exe and not exe_ok
+                    status = "not checked"
+                else if g.value > row.limit
+                    status = "OVER"
+                    bad.add(f"{g.name}: {g.value} is over the limit {row.limit} by {g.value - row.limit}")
+                else if g.value * 100 <= row.limit * 95
+                    notes.add(f"{g.name} is 5% or more under its limit: lower the limit to {g.value}")
+                end
+                line(out, g.name, row.dec23, Text(row.limit), Text(g.value), status)
+        end
+    end
+
+    if timing
+        base = base_tree(r, files, out, start, os)?
+        base_dir = base.root + "/out"
+        files.make_dir(base_dir).or_err("cannot make " + base_dir)?
+        out.print("")
+        line(out, "speed (start = 1000)", "Dec 23", "limit", "now", "")
+        each p from TIMED.concat(["check"])
+            name = f"speed.{os}.{p}"
+            seen.add(name)
+            a = [Text]()
+            b = [Text]()
+            if p == "check"
+                a = [base.comp, "check", base.root + "/input/main.hua", OUT + "/check.c"]
+                b = [c.comp, "check", base.root + "/input/main.hua", OUT + "/check.c"]
+            else
+                src = f"tools/budget/{p}.hua"
+                // the start compiler builds the same program from the same place in this tree
+                build_exe(r, base, src, exe_path(base_dir, p, os))?
+                a = [exe_path(base_dir, p, os)]
+                b = [exe_path(OUT, p, os)]
+            end
+            got = race(r, sys.clock, a, b, runs)?
+            when find(rows, name)
+                Absent =>
+                    line(out, name, "1000", "-", Text(got.ratio), "no limit for this system")
+                    notes.add(f"NOT CHECKED: {name} has no row. {got.note}")
+                Hold(row) =>
+                    status = "ok"
+                    if got.ratio * 100 > row.limit * 103
+                        first = got.ratio
+                        got = race(r, sys.clock, a, b, runs)?
+                        status = f"ok on re-time (first {first})"
+                        if got.ratio * 100 > row.limit * 103
+                            status = f"SLOWER (first {first})"
+                            bad.add(f"{name}: {got.ratio} is over the limit {row.limit} by more than 3%, twice")
+                        end
+                    end
+                    line(out, name, row.dec23, Text(row.limit), Text(got.ratio), status)
+            end
+            out.print("    " + got.note)
+        end
+    else
+        notes.add("NOT CHECKED: speed (timing skipped).")
+    end
+
+    each row from rows
+        other = row_os(row.name)
+        if other != "" and other != os
+            continue
+        end
+        if not (row.name in seen) and (timing or not row.name.starts_with("speed."))
+            bad.add(f"{row.name}: has a limit but was not measured")
+        end
+    end
+
+    out.print("")
+    each n from notes
+        out.print("note: " + n)
+    end
+    each b from bad
+        out.print("over: " + b)
+    end
+    if bad.len > 0
+        return Fail(f"BUDGET: FAIL ({bad.len})")
+    end
+    out.print("BUDGET: PASS")
+    Pass(Nothing)
+end
