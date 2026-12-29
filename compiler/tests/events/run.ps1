@@ -41,5 +41,29 @@ $i = 0
 foreach ($want in "would wait for ever", "would wait for ever", "cannot watch a fake network", "cannot watch a real network", "1 millisecond to 366 days", "needs a fake clock") {
     Run "$T\faults.exe" "$i"; Ok (($out -join "`n").Contains("fault[R814]") -and ($out -join "`n").Contains($want)) "faults $i"; $i++
 }
+# with a real window
+$EnvCmd = ""
+if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+    $vw = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    $vs = & $vw -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+    $EnvCmd = "call `"$(Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat')`" >nul && "
+}
+$out = @(cmd /c "${EnvCmd}cl /nologo /O1 `"$D\send.c`" /Fe:`"$T\send.exe`" /Fo:`"$T\\`" user32.lib 2>&1"); $rc = $LASTEXITCODE; Ok ($rc -eq 0) "send.c builds"
+$LiveUi = Join-Path $T "live_ui.exe"
+Run $Hua "build `"$D\live_ui.hua`" -o `"$LiveUi`""; Ok ($rc -eq 0) "live_ui.hua builds"
+Run $LiveUi "mixed live_ui.exe send.exe"; Oks 7 "a key, a socket, a child and a timer in one wait"
+Run $LiveUi "step x x"; Oks 5 "u.step"
+$p = Start-Process -FilePath $LiveUi -ArgumentList "idle", "x", "x", ($Secs * 1000 + 3000) -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"
+$null = $p.Handle
+for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
+Start-Sleep -Milliseconds 300
+$p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds
+Start-Sleep -Seconds $Secs
+$p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds
+[void]$p.WaitForExit(20000)
+$out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode
+Oks 1 "idle with a window"
+Ok ($b - $a -lt 1) "idle with a window for $Secs s took $($b - $a) ms of processor time"
+
 if ($fail -eq 0) { Write-Host "PASS events ($n checks)" }
 exit $fail

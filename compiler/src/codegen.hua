@@ -4170,7 +4170,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         return f"hua_env_get({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if ctx.prog.exprs[base_id].ty == "event.Loop"
-                        if mname in ["next", "timer", "watch_signal"] and args.len == 1
+                        if mname in ["next", "timer", "watch_signal", "watch_ui"] and args.len == 1
                             return f"hua_event_{mname}({be}, {_emit_expr(ctx, args[0])})"
                         end
                         if mname in ["watch_net", "watch_proc"] and args.len == 2

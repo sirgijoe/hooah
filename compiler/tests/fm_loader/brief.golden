@@ -864,7 +864,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `event` (one wait for sockets, programs, a stop request and timers): `ev = sys.events` (`event.Loop`) or `event.fake(clock)` -> `event.Loop` (watches fakes, moves the fake clock, never sleeps); `ev.watch_net(n, id)` -> `Nothing`, `ev.watch_proc(runner, id)` -> `Nothing`, `ev.watch_signal(w)` -> `Nothing`, `ev.timer(ms)` -> `Int` (repeats), `ev.next(ms)` -> `event.Event` (`-1` = no limit, `0` = do not wait).
+- `event` (one wait for a window, sockets, programs, a stop request and timers): `ev = sys.events` (`event.Loop`) or `event.fake(clock)` -> `event.Loop` (watches fakes, moves the fake clock, never sleeps); `ev.watch_net(n, id)` -> `Nothing`, `ev.watch_proc(runner, id)` -> `Nothing`, `ev.watch_signal(w)` -> `Nothing`, `ev.watch_ui(u)` -> `Nothing`, `ev.timer(ms)` -> `Int` (repeats), `ev.next(ms)` -> `event.Event` (`-1` = no limit, `0` = do not wait).
 - Cases: `event.Net(id)`, `event.Proc(id)`, `event.Timer(id)`, `event.Stop`, `event.Idle` (time ran out), `event.Ui(text)`, `event.Plugin(id, count)`. Take what is there (`n.read`, `runner.poll`), or the same event comes again; a failure is the value of that call.
 #### topic dialogs
 ## FM Core (Always Loaded)

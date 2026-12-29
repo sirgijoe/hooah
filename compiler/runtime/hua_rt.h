@@ -953,6 +953,7 @@ HuaVal hua_event_timer(HuaVal cap, HuaVal ms);
 HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id);
 HuaVal hua_event_watch_proc(HuaVal cap, HuaVal runner, HuaVal id);
 HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch);
+HuaVal hua_event_watch_ui(HuaVal cap, HuaVal ui);
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id);
 HuaVal hua_proc_read_line(HuaVal cap, HuaVal id);
 HuaVal hua_proc_wait(HuaVal cap, HuaVal id);

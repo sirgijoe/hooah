@@ -4,6 +4,7 @@ use net
 use proc
 use signal
 use time
+use ui
 
 rule name(e event.Event) Text
     when e
@@ -145,6 +146,27 @@ rule stopped() [Text]
 end
 
 >> stopped() == ["idle", "stop", "idle"]
+
+// a window: its events come one at a time, between the beats
+rule window() [Text]
+    u = ui.fake([0, 0, 800, 600])
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    ev.watch_ui(u)
+    ev.watch_ui(u)
+    out = [name(ev.next(-1))]
+    u.fake_event("key:a")
+    u.fake_event("click:3,4")
+    ev.timer(10)
+    clock.sleep(10)
+    out.add(name(ev.next(-1)))
+    out.add(name(ev.next(-1)))
+    out.add(name(ev.next(-1)))
+    out.add(name(ev.next(5)))
+    out
+end
+
+>> window() == ["idle", "ui key:a", "timer 1", "ui click:3,4", "idle"]
 
 // a source that is always ready does not starve the others
 rule fair() [Text] fails net.Error

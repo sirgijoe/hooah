@@ -24,11 +24,36 @@ for sig in INT TERM; do
   i=0; while ! grep -q '^ready' "$T/o" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
   sleep 0.2; kill -$sig $P; wait $P; oks "$T/o" 1 "SIG$sig"; n=$((n+1)); grep -Fq "(SIG$sig)" "$T/o" || bad "SIG$sig: $(cat "$T/o")"
 done
-HUA_CC="$T/cc" sh "$HS" test $D/loop_fake.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '14 passed, 0 failed' "$T/o" && ! grep -q Sanitizer "$T/o" || bad "loop_fake.hua under the sanitizers: $(tail -5 "$T/o" | tr '\n' '|')"
+HUA_CC="$T/cc" sh "$HS" test $D/loop_fake.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '15 passed, 0 failed' "$T/o" && ! grep -q Sanitizer "$T/o" || bad "loop_fake.hua under the sanitizers: $(tail -5 "$T/o" | tr '\n' '|')"
 sh "$HS" build $D/faults.hua -o "$T/faults" >/dev/null 2>&1
 i=0; for want in "would wait for ever" "would wait for ever" "cannot watch a fake network" "cannot watch a real network" "1 millisecond to 366 days" "needs a fake clock"; do
   "$T/faults" $i >"$T/o" 2>&1; n=$((n+1)); grep -Fq "fault[R814]" "$T/o" && grep -Fq "$want" "$T/o" || bad "faults $i: $(cat "$T/o")"; i=$((i+1))
 done
+
+
+# with a real window, on a private X server
+window() {
+  [ "$(uname)" = Linux ] || { echo "SKIP events: the window part (Linux only)"; return; }
+  command -v Xvfb >/dev/null 2>&1 || { echo "SKIP events: the window part (Xvfb is not installed)"; return; }
+  cc -O1 $D/send.c -o "$T/send" -lX11 >"$T/o" 2>&1 || { echo "SKIP events: the window part (no X11 headers)"; return; }
+  XPID=""; N=""
+  for i in 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59; do
+    [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue
+    Xvfb ":$i" -screen 0 640x480x24 -nolisten tcp -noreset >"$T/xvfb.log" 2>&1 & XPID=$!
+    k=0; while [ $k -lt 50 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 $XPID 2>/dev/null; do sleep 0.1; k=$((k+1)); done
+    [ -e "/tmp/.X11-unix/X$i" ] && kill -0 $XPID 2>/dev/null && { N=$i; break; }
+    kill $XPID 2>/dev/null; XPID=""
+  done
+  [ -n "$N" ] || { echo "SKIP events: the window part (Xvfb would not start)"; return; }
+  trap 'kill $XPID 2>/dev/null; rm -rf "$T"' EXIT
+  HUA_CC="$T/cc" sh "$HS" build $D/live_ui.hua -o "$T/live_ui" >"$T/o" 2>&1 || { bad "live_ui.hua does not build: $(tail -5 "$T/o")"; return; }
+  sh "$HS" build $D/live_ui.hua -o "$T/live_ui2" >/dev/null 2>&1
+  DISPLAY=:$N ASAN_OPTIONS="detect_leaks=0" timeout 60 "$T/live_ui" mixed live_ui send >"$T/o" 2>&1; oks "$T/o" 7 "a key, a socket, a child and a timer in one wait"
+  DISPLAY=:$N timeout 60 "$T/live_ui2" step x x >"$T/o" 2>&1; oks "$T/o" 5 "u.step"
+  DISPLAY=:$N ASAN_OPTIONS="detect_leaks=0" timeout 90 "$T/live_ui" idle x x $((SECS * 1000)) >"$T/o" 2>&1; oks "$T/o" 1 "idle with a window"
+  w=$(sed '1,/^idle from here/d' "$T/o" | grep -c '^ev: wake'); n=$((n+1)); [ "$w" -eq 1 ] || bad "idle with a window for $SECS s: the wait came back $w times, not once"
+}
+window
 
 [ $fail -eq 0 ] && echo "PASS events ($n checks)"
 exit $fail

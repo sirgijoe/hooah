@@ -8029,6 +8029,19 @@ int hua_px_move_flush(PxMove* m, int64_t now_ms, int force, char* out, size_t ca
     return 1;
 }
 
+/* microseconds until something of the window falls due by itself, -1 = nothing: the smaller of `best` and this pointer's waiting position */
+static int64_t ui_move_due(const PxMove* m, int64_t now_ms, int64_t best) {
+    if (!m->pend) return best;
+    int64_t left = (PX_MOVE_MS - (now_ms - m->last_ms)) * 1000;
+    if (left < 0) left = 0;
+    return best < 0 || left < best ? left : best;
+}
+static int64_t ui_tick_due(void) {
+    if (g_ui_tick_ms <= 0) return -1;
+    int64_t left = (g_ui_tick_next - hua_clock_now_ms(hua_nothing())) * 1000;
+    return left < 0 ? 0 : left;
+}
+
 /* forget the old position (pointer left the window or a new window opened) */
 void hua_px_move_reset(PxMove* m) { memset(m, 0, sizeof(*m)); }
 
@@ -9153,8 +9166,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case WM_CLOSE:
             px_win_note(hwnd);
             hua_px_keys_release(0, ui_mods_live());
-            ui_push_event("quit");
-            DestroyWindow(hwnd);
+            DestroyWindow(hwnd);     /* its WM_DESTROY says quit, once */
             g_ui_hwnd = NULL;
             return 0;
         case WM_DESTROY:
@@ -9473,29 +9485,60 @@ static HuaVal px_fake_step(void) {
     return hua_text("");
 }
 
-HuaVal hua_ui_step(int64_t timeout_ms) {
+/* a timer that ends `us` microseconds from now, for a wait (the milliseconds of the wait calls can be 15 late) */
+static HANDLE rt_tick_in(int64_t us) {
+    static HANDLE tick = NULL;
+    LARGE_INTEGER t;
+    if (!tick) tick = CreateWaitableTimerExW(NULL, NULL, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, Windows 10 1803 */, TIMER_ALL_ACCESS);
+    if (!tick) tick = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
+    t.QuadPart = -(us < 1 ? 1 : us) * 10;
+    if (!tick || !SetWaitableTimer(tick, &t, 0, NULL, NULL, FALSE)) return NULL;
+    return tick;
+}
+
+static bool ui_is_open(void) { return g_ui_hwnd != NULL; }
+static void ui_pump(void) {
     MSG msg;
-    if (g_px_fake) return px_fake_step();
     while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    if (hua_px_event_count() == 0 && timeout_ms > 0 && g_ui_hwnd) {
-        Sleep((DWORD)(timeout_ms > 50 ? 50 : timeout_ms));
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    if (!g_ui_hwnd && hua_px_event_count() == 0) return hua_text("quit");
-    char ev[PX_EV_LEN];
-    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, sizeof(ev))) ui_push_event(ev);
+}
+static int64_t ui_due_us(void) {
+    int64_t now = (int64_t)GetTickCount64(), d = ui_move_due(&g_px_mv, now, ui_tick_due());
+    for (int i = 0; i < PX_MAXWIN; i++) if (g_px_wslot[i] && g_whwnd[i]) d = ui_move_due(&g_wmv[i], now, d);
+    return d;
+}
+static void ui_wait(int64_t us) {
+    HANDLE t = rt_tick_in(us);
+    if (t) MsgWaitForMultipleObjectsEx(1, &t, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    else MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)((us + 999) / 1000), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+}
+
+/* the next event of a window that was just pumped; false when there is none */
+static bool ui_take(char ev[PX_EV_LEN]) {
+    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) ui_push_event(ev);
     for (int i = 0; i < PX_MAXWIN; i++) {
-        if (g_px_wslot[i] && g_whwnd[i] && hua_px_event_count() == 0 && hua_px_move_flush(&g_wmv[i], (int64_t)GetTickCount64(), 0, ev, sizeof(ev))) ui_push_w(g_px_wslot[i], ev);
+        if (g_px_wslot[i] && g_whwnd[i] && hua_px_event_count() == 0 && hua_px_move_flush(&g_wmv[i], (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) ui_push_w(g_px_wslot[i], ev);
     }
-    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
-    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) return hua_text("tick");
-    return hua_text("");
+    if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
+    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) { strcpy(ev, "tick"); return true; }
+    return false;
+}
+
+/* waits for exactly as long as asked, or until there is an event: the window's own, or a pointer position or tick that falls due */
+HuaVal hua_ui_step(int64_t timeout_ms) {
+    if (g_px_fake) return px_fake_step();
+    int64_t end = timeout_ms > 0 ? rt_mono_us() + (timeout_ms > 1000000000LL ? 1000000000LL : timeout_ms) * 1000 : 0;
+    for (;;) {
+        char ev[PX_EV_LEN];
+        ui_pump();
+        if (!ui_is_open() && hua_px_event_count() == 0) return hua_text("quit");
+        if (ui_take(ev)) return hua_text(ev);
+        int64_t left = timeout_ms > 0 ? end - rt_mono_us() : 0, due = ui_due_us();
+        if (left <= 0) return hua_text("");
+        ui_wait(due >= 0 && due < left ? due : left);
+    }
 }
 
 void hua_ui_clear(int64_t hex) {
@@ -9863,6 +9906,8 @@ static bool be_create(int idx, const char* title, int w, int h);
 static void be_destroy(int idx);
 static void be_present(int idx);
 static void be_pump(int wait_ms);
+struct pollfd;
+static void be_wait(struct pollfd* pf, int n, int64_t us);   /* until the window has something, one of pf[0..n-1] is ready or `us` is up (-1: no limit); pf has room for one more */
 static bool be_clip_set(const char* utf8);
 static char* be_clip_get(void);
 static int64_t be_screens(int64_t* out, int64_t cap);
@@ -10125,19 +10170,39 @@ static HuaVal px_fake_step(void) {
     return hua_text("");
 }
 
-HuaVal hua_ui_step(int64_t timeout_ms) {
-    if (g_px_fake) return px_fake_step();
-    if (g_sw[0].open) be_pump(0);
-    if (hua_px_event_count() == 0 && timeout_ms > 0 && g_sw[0].open) be_pump(timeout_ms > 50 ? 50 : (int)timeout_ms);
-    if (!g_sw[0].open && hua_px_event_count() == 0) return hua_text("quit");
-    char ev[PX_EV_LEN];
+static bool ui_is_open(void) { return g_sw[0].open; }
+static void ui_pump(void) { if (g_sw[0].open) be_pump(0); }
+static int64_t ui_due_us(void) {
+    int64_t now = sw_now_ms(), d = ui_tick_due();
+    for (int i = 0; i <= PX_MAXWIN; i++) if (g_sw[i].open) d = ui_move_due(&g_sw[i].mv, now, d);
+    return d;
+}
+static void ui_wait(int64_t us) { be_wait(NULL, 0, us); }
+
+/* the next event of a window that was just pumped; false when there is none */
+static bool ui_take(char ev[PX_EV_LEN]) {
     int64_t now = sw_now_ms();
     for (int i = 0; i <= PX_MAXWIN; i++) {
-        if (g_sw[i].open && hua_px_event_count() == 0 && hua_px_move_flush(&g_sw[i].mv, now, 0, ev, sizeof(ev))) sw_push(i, ev, g_sw_mods);
+        if (g_sw[i].open && hua_px_event_count() == 0 && hua_px_move_flush(&g_sw[i].mv, now, 0, ev, PX_EV_LEN)) sw_push(i, ev, g_sw_mods);
     }
-    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
-    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) return hua_text("tick");
-    return hua_text("");
+    if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
+    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) { strcpy(ev, "tick"); return true; }
+    return false;
+}
+
+/* waits for exactly as long as asked, or until there is an event: the window's own, or a pointer position or tick that falls due */
+HuaVal hua_ui_step(int64_t timeout_ms) {
+    if (g_px_fake) return px_fake_step();
+    int64_t end = timeout_ms > 0 ? rt_mono_us() + (timeout_ms > 1000000000LL ? 1000000000LL : timeout_ms) * 1000 : 0;
+    for (;;) {
+        char ev[PX_EV_LEN];
+        ui_pump();
+        if (!ui_is_open() && hua_px_event_count() == 0) return hua_text("quit");
+        if (ui_take(ev)) return hua_text(ev);
+        int64_t left = timeout_ms > 0 ? end - rt_mono_us() : 0, due = ui_due_us();
+        if (left <= 0) return hua_text("");
+        ui_wait(due >= 0 && due < left ? due : left);
+    }
 }
 
 void hua_ui_clear(int64_t hex) {
@@ -10958,6 +11023,18 @@ static void x_handle(XEv* ev) {
     }
 }
 
+static int ev_poll_ms(int64_t us) { return us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000); }
+static void be_wait(struct pollfd* pf, int n, int64_t us) {
+    struct pollfd own;
+    if (!pf) pf = &own;
+    if (g_xdpy) {
+        if (X.Pending(g_xdpy)) return;          /* also sends what was drawn */
+        pf[n].fd = X.ConnectionNumber(g_xdpy); pf[n].events = POLLIN; pf[n].revents = 0;
+        n++;
+    }
+    poll(pf, (nfds_t)n, ev_poll_ms(us));
+}
+
 static bool x_outer_rect(int64_t out[5]);
 static void be_pump(int wait_ms) {
     if (!g_xdpy) return;
@@ -11415,6 +11492,67 @@ static void be_pump(int wait_ms) {
     mv0(pool, "release");
 }
 
+/* The window's events come from the run loop, so the other descriptors are put into it: one kqueue holds them all, a
+   CFFileDescriptor makes the run loop watch the kqueue, and its callback posts an empty event, which ends the wait. */
+#include <sys/event.h>
+static void* g_m_cffd = NULL;
+static void (*cf_arm)(void*, unsigned long);
+static void m_fd_ready(void* f, unsigned long what, void* info) {
+    (void)f; (void)what; (void)info;
+    MPt z = { 0, 0 };
+    id e = ((id (*)(id, SEL, unsigned long, MPt, unsigned long, double, long, id, short, long, long))mc_msg)(mc_cls("NSEvent"),
+        MS("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"), 15, z, 0, 0.0, 0, NULL, 0, 0, 0);
+    if (e) ((void (*)(id, SEL, id, signed char))mc_msg)(g_mapp, MS("postEvent:atStart:"), e, 1);
+}
+static int m_kq(void) {
+    static int kq = -1;
+    static bool tried = false;
+    if (tried) return kq;
+    tried = true;
+    void* cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", 2);
+    if (!cf) return -1;
+    void* (*make)(void*, int, unsigned char, void (*)(void*, unsigned long, void*), const void*);
+    void* (*source)(void*, void*, long);
+    void* (*loop)(void);
+    void (*add)(void*, void*, void*);
+    *(void**)(void*)&make = dlsym(cf, "CFFileDescriptorCreate");
+    *(void**)(void*)&source = dlsym(cf, "CFFileDescriptorCreateRunLoopSource");
+    *(void**)(void*)&loop = dlsym(cf, "CFRunLoopGetMain");
+    *(void**)(void*)&add = dlsym(cf, "CFRunLoopAddSource");
+    *(void**)(void*)&cf_arm = dlsym(cf, "CFFileDescriptorEnableCallBacks");
+    void** modes = (void**)dlsym(cf, "kCFRunLoopCommonModes");
+    if (!make || !source || !loop || !add || !cf_arm || !modes) return -1;
+    int fd = kqueue();
+    if (fd < 0) return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    g_m_cffd = make(NULL, fd, 0, m_fd_ready, NULL);
+    void* src = g_m_cffd ? source(NULL, g_m_cffd, 0) : NULL;
+    if (!src) { close(fd); return -1; }
+    add(loop(), src, *modes);
+    kq = fd;
+    return kq;
+}
+static void be_wait(struct pollfd* pf, int n, int64_t us) {
+    int kq = n > 0 && g_mapp ? m_kq() : -1;
+    if (!g_mapp) { poll(pf, (nfds_t)n, us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000)); return; }
+    if (n > 0 && kq < 0 && (us < 0 || us > 20000)) us = 20000;      /* no way to put them into the run loop: look again soon */
+    struct kevent k;
+    struct timespec now = { 0, 0 };
+    for (int i = 0; kq >= 0 && i < n; i++) {
+        EV_SET(&k, (uintptr_t)pf[i].fd, (pf[i].events & POLLOUT) ? EVFILT_WRITE : EVFILT_READ, EV_ADD, 0, 0, NULL);
+        if (kevent(kq, &k, 1, NULL, 0, &now) < 0 && (us < 0 || us > 20000)) us = 20000;
+    }
+    if (kq >= 0) cf_arm(g_m_cffd, 1);
+    id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
+    id until = us < 0 ? mo0(mc_cls("NSDate"), "distantFuture") : mo_d(mc_cls("NSDate"), "dateWithTimeIntervalSinceNow:", (double)us / 1000000.0);
+    ((id (*)(id, SEL, unsigned long, id, id, signed char))mc_msg)(g_mapp, MS("nextEventMatchingMask:untilDate:inMode:dequeue:"), ~0UL, until, m_str("kCFRunLoopDefaultMode"), 0);
+    mv0(pool, "release");
+    for (int i = 0; kq >= 0 && i < n; i++) {
+        EV_SET(&k, (uintptr_t)pf[i].fd, (pf[i].events & POLLOUT) ? EVFILT_WRITE : EVFILT_READ, EV_DELETE, 0, 0, NULL);
+        kevent(kq, &k, 1, NULL, 0, &now);
+    }
+}
+
 static bool be_clip_set(const char* t) {
     id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
     if (!pb) return false;
@@ -11482,6 +11620,7 @@ static bool be_create(int idx, const char* title, int w, int h) { (void)idx; (vo
 static void be_destroy(int idx) { (void)idx; }
 static void be_present(int idx) { (void)idx; }
 static void be_pump(int wait_ms) { (void)wait_ms; }
+static void be_wait(struct pollfd* pf, int n, int64_t us) { poll(pf, (nfds_t)n, us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000)); }
 static bool be_clip_set(const char* t) { (void)t; return false; }
 static char* be_clip_get(void) { return NULL; }
 static int64_t be_screens(int64_t* out, int64_t cap) { (void)out; (void)cap; return 0; }
@@ -14959,7 +15098,7 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
    it waits: Linux and macOS in poll, Windows in WaitForMultipleObjects. Readiness is always looked at again after a wait, so what woke it
    never matters and a wake that finds nothing goes back to sleep. sys.events is one loop for the whole program; each fake has its own, moves its
    clock instead of waiting, and may only watch fakes (as a real one only real things). */
-enum { EV_NET = 1, EV_PROC, EV_TIMER, EV_SIGNAL };
+enum { EV_NET = 1, EV_PROC, EV_TIMER, EV_SIGNAL, EV_UI };
 typedef struct {
     int kind;
     int64_t id;
@@ -15028,6 +15167,16 @@ static void ev_same_kind(EvLoop* lp, bool fake, const char* what) {
     if (fake == (lp->clock != NULL)) return;
     snprintf(why, sizeof why, fake ? "sys.events cannot watch a fake %s: use event.fake(clock)" : "event.fake cannot watch a real %s: use sys.events", what);
     hua_fault("R814", why);
+}
+
+HuaVal hua_event_watch_ui(HuaVal cap, HuaVal ui) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, g_px_fake, "window");
+    if (ev_find(lp, EV_UI, 0)) return hua_nothing();
+    EvSrc* s = ev_add(lp, EV_UI, 0);
+    s->unknown = !lp->clock && !ui_is_open() && hua_px_event_count() == 0;
+    if (lp->clock) s->from = make_cap_box(ui);
+    return hua_nothing();
 }
 
 HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id) {
@@ -15104,6 +15253,9 @@ static void ev_look(EvLoop* lp) {
         else if (s->kind == EV_PROC && !s->unknown) {
             PsSlot* p = ps_get(hua_int(s->id));
             if (p) ps_pump(p); else gone = true;
+        } else if (s->kind == EV_UI && !s->unknown && !lp->clock) {
+            ui_pump();
+            gone = !ui_is_open() && hua_px_event_count() == 0;
         }
         if (gone) { drop_cap_box(s->from); continue; }
         if (i < lp->at) at++;
@@ -15135,6 +15287,7 @@ static bool ev_ready(EvLoop* lp, EvSrc* s, int64_t now) {
     if (s->kind == EV_NET) return lp->clock ? ns_fake_ready(ns_get_raw(s->id, NULL)) : s->ready;
     if (s->kind == EV_TIMER) return now >= s->due;
     if (s->kind == EV_SIGNAL) return !s->told && (s->from ? sig_get(*s->from) : (int)g_sig_which) != 0;
+    if (s->kind == EV_UI) return hua_px_event_count() > 0 || (!lp->clock && ui_due_us() == 0);
     PsSlot* p = ps_get(hua_int(s->id));
     return ev_proc_output(p) || (!s->told && ev_proc_ended(p));
 }
@@ -15150,12 +15303,15 @@ static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
     }
     if (s->kind == EV_SIGNAL) { s->told = true; return hua_choice_of("event.Stop", 5, 0); }
     int kind = s->kind;
+    char text[PX_EV_LEN] = "quit";      /* what u.step says of a window that is not open */
+    if (kind == EV_UI && !s->unknown && !(lp->clock ? hua_px_event_pop(text, sizeof text) != 0 : ui_take(text))) text[0] = 0;
     if (s->unknown) {
         drop_cap_box(s->from);
         memmove(s, s + 1, (size_t)(lp->n - i - 1) * sizeof *s);
         lp->n--;
         lp->at = i;
     } else if (kind == EV_PROC && ev_proc_ended(ps_get(id))) s->told = true;
+    if (kind == EV_UI) return hua_choice_named("event.Ui", 0, "text", 1, hua_text(text));
     if (kind == EV_NET) return hua_choice_named("event.Net", 1, "id", 1, id);
     return hua_choice_named("event.Proc", 2, "id", 1, id);
 }
@@ -15170,14 +15326,12 @@ static void ev_trace(void) { fprintf(stderr, "ev: wake %ld\n", ++g_ev_wakes); }
 /* The one wait: until something watched may be ready, or `until` (microseconds on rt_mono_us; -1: no limit). */
 #ifdef _WIN32
 static void ev_wait(EvLoop* lp, int64_t until) {
-    static HANDLE tick = NULL, net = NULL, out = NULL;   /* a timer; one event for all sockets; one for all pipes */
+    static HANDLE net = NULL, out = NULL;   /* one event for all sockets; one for all pipes */
     HANDLE on[MAXIMUM_WAIT_OBJECTS];
     DWORD n = 0;
     bool unseen = false;   /* something here cannot be waited for: look again soon */
     if (!net) { net = CreateEventW(NULL, TRUE, FALSE, NULL); out = CreateEventW(NULL, TRUE, FALSE, NULL); }
-    if (!tick) tick = CreateWaitableTimerExW(NULL, NULL, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, Windows 10 1803 */, TIMER_ALL_ACCESS);
-    if (!tick) tick = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
-    if (!net || !out || !tick) { Sleep(5); return; }
+    if (!net || !out) { Sleep(5); return; }
     ResetEvent(net);
     ResetEvent(out);
     bool nets = false, outs = false;
@@ -15189,7 +15343,7 @@ static void ev_wait(EvLoop* lp, int64_t until) {
             if (WSAEventSelect(k->sock, net, k->pending ? FD_CONNECT : FD_ACCEPT | FD_READ | FD_CLOSE) == 0) nets = true; else unseen = true;
         } else if (s->kind == EV_PROC) {
             PsSlot* p = ps_get(hua_int(s->id));
-            if (p->state == 0) { if (n < MAXIMUM_WAIT_OBJECTS - 4) on[n++] = p->proc; else unseen = true; }
+            if (p->state == 0) { if (n < MAXIMUM_WAIT_OBJECTS - 5) on[n++] = p->proc; else unseen = true; }
             if (p->rd && !p->told) {
                 char none;
                 p->told = (OVERLAPPED*)calloc(1, sizeof(OVERLAPPED));
@@ -15214,12 +15368,12 @@ static void ev_wait(EvLoop* lp, int64_t until) {
     if (until >= 0 && left <= 0) return;
     if (unseen && (left < 0 || left > 20000)) left = 20000;
     if (left >= 0) {
-        LARGE_INTEGER t;
-        t.QuadPart = -left * 10;
-        SetWaitableTimer(tick, &t, 0, NULL, NULL, FALSE);
-        on[n++] = tick;
+        HANDLE t = rt_tick_in(left);
+        if (!t) { Sleep(5); return; }
+        on[n++] = t;
     }
-    if (WaitForMultipleObjects(n, on, FALSE, INFINITE) == WAIT_FAILED) Sleep(5);
+    if (ev_find(lp, EV_UI, 0) ? MsgWaitForMultipleObjectsEx(n, on, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED
+                              : WaitForMultipleObjects(n, on, FALSE, INFINITE) == WAIT_FAILED) Sleep(5);
     ev_trace();
 }
 #else
@@ -15228,7 +15382,7 @@ static void ev_wait(EvLoop* lp, int64_t until) {
     static int room = 0;
     int n = 0;
     bool unseen = false;   /* a program whose end the system cannot tell us: look again soon */
-    if (lp->n * 2 + 1 > room) {
+    if (lp->n * 2 + 2 > room) {
         room = lp->n * 2 + 32;
         pf = (struct pollfd*)realloc(pf, (size_t)room * sizeof *pf);
         if (!pf) hua_fault("R809", "out of memory");
@@ -15261,7 +15415,8 @@ static void ev_wait(EvLoop* lp, int64_t until) {
     int64_t left = until < 0 ? -1 : until - rt_mono_us();
     if (until >= 0 && left <= 0) return;
     if (unseen && (left < 0 || left > 20000)) left = 20000;
-    poll(pf, (nfds_t)n, left < 0 ? -1 : left > 2000000000LL ? 2000000 : (int)((left + 999) / 1000));
+    if (ev_find(lp, EV_UI, 0)) be_wait(pf, n, left);
+    else poll(pf, (nfds_t)n, left < 0 ? -1 : left > 2000000000LL ? 2000000 : (int)((left + 999) / 1000));
     ev_trace();
     char junk[64];
     while (g_ev_wake[0] >= 0 && read(g_ev_wake[0], junk, sizeof junk) > 0) {}
@@ -15281,6 +15436,10 @@ HuaVal hua_event_next(HuaVal cap, HuaVal ms) {
             int i = (lp->at + k) % lp->n;
             if (ev_ready(lp, &lp->src[i], now)) return ev_give(lp, i, now);
             if (lp->src[i].kind == EV_TIMER && (first < 0 || lp->src[i].due < first)) first = lp->src[i].due;
+            if (lp->src[i].kind == EV_UI && !lp->clock) {
+                int64_t due = ui_due_us();
+                if (due >= 0 && (first < 0 || now + due < first)) first = now + due;
+            }
         }
         if (until >= 0 && now >= until) return hua_choice_of("event.Idle", 6, 0);
         if (until < 0 && lp->n == 0) hua_fault("R814", "event.next(-1) would wait for ever: nothing is watched (or all of it was closed) and there is no timer");

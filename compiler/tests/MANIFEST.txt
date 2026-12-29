@@ -2684,9 +2684,10 @@ reject	compiler/tests/reject_review_absent.hua	expected a field, a key rule or d
 # One event loop (Dec 2026): clock.mono_us, sys.events; also compiler/tests/events/run.sh
 pass	compiler/tests/events/clock_us.hua	3 examples: 3 passed
 reject	compiler/tests/events/bad_clock_us_text.hua	`.mono_us` reads a clock, found `Text`
-pass	compiler/tests/events/loop_fake.hua	14 examples: 14 passed
+pass	compiler/tests/events/loop_fake.hua	15 examples: 15 passed
 probe	compiler/tests/events/live.hua
 probe	compiler/tests/events/faults.hua
+probe	compiler/tests/events/live_ui.hua
 reject	compiler/tests/events/bad_arg.hua	argument 1 of `event.Loop.watch_net` must be net.Net, found proc.Runner
 reject	compiler/tests/events/bad_case.hua	`Click` is not a case of event.Event (its cases: Ui, Net, Proc, Timer, Plugin, Stop, Idle)
 reject	compiler/tests/events/bad_missing_case.hua	this `when` has no arm for `Ui`, `Proc`, `Timer`, `Plugin`, `Idle`

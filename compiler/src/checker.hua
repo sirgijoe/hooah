@@ -2637,6 +2637,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "event.watch_net" => return "NN,I"
         "event.watch_proc" => return "PR,I"
         "event.watch_signal" => return "SW"
+        "event.watch_ui" => return "UI"
         "mod:event.fake" => return "CK"
         "mod:event.Ui" => return "T"
         "mod:event.Net" => return "I"
@@ -2857,6 +2858,7 @@ rule _cls_name(c Text) Text
         "NN" => return "net.Net"
         "PR" => return "proc.Runner"
         "SW" => return "signal.Watch"
+        "UI" => return "ui.Ui"
         "CK" => return "time.Clock"
         "ER" => return "an error value (Text, a record or a choice)"
         "B" => return "Bool"
@@ -2920,6 +2922,7 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
         "NN" => return aty == "net.Net"
         "PR" => return aty == "proc.Runner"
         "SW" => return aty == "signal.Watch"
+        "UI" => return aty == "ui.Ui"
         "CK" => return aty == "time.Clock"
         "ER" => return not (_plain_type(aty) and aty != "Text")
         "B" => return aty == "Bool"
@@ -6753,7 +6756,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "event.Event"
                     else if bt == "event.Loop" and mname == "timer"
                         ty = "Int"
-                    else if bt == "event.Loop" and mname in ["watch_net", "watch_proc", "watch_signal"]
+                    else if bt == "event.Loop" and mname in ["watch_net", "watch_proc", "watch_signal", "watch_ui"]
                         ty = "Nothing"
                     else if bt == "StdMod:env" and mname == "fake"
                         ty = "env.Env"
@@ -12562,6 +12565,7 @@ rule builtin_signatures() [Text]
         "`ev.watch_net(n, id)` -> `Nothing`",
         "`ev.watch_proc(runner, id)` -> `Nothing`",
         "`ev.watch_signal(w)` -> `Nothing`",
+        "`ev.watch_ui(u)` -> `Nothing`",
         "`w.requested()` -> `Bool`",
         "`w.wait(ms)` -> `Bool`",
         "`w.reason()` -> `Text`",
