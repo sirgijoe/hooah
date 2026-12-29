@@ -8,7 +8,7 @@ A constant product that does not fit in a 64-bit Int is rejected at compile time
 ## 7. Call order inside one expression
 The order in which one expression evaluates its calls is not defined by the language. Forms where the order would change the result are rejected ("the order is not defined here") or ordered as written. Binding each call to a variable first is always safe. (Numbered for `compiler/tests/call_order_bound.hua`.)
 
-## Open, found 2026-12-29 (checked on e21122c; repros in `known-bugs/`)
+## Open, found 2026-12-29 (checked on e21122c; repros in `known-bugs/`; drop the `.txt` to run one, so the repo check skips them)
 Wrong or silent behaviour:
 - `redis`: an extra reply is handed to the next command (`redis_extra_reply`).
 - `regex.replace` has no group references; `$1` comes out as text (`regex_group_refs`).
