@@ -282,8 +282,8 @@ rule _manifest_errors(m Manifest, keys [Text], nkeys [Text], folder Text) [Text]
     errs = _native_errors(m, nkeys, errs)
     errs = _data_errors(m, errs)
     each need from m.needs
-        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "event", "env", "keyring", "ui"])
-            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, ui")
+        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "event", "env", "keyring", "audio", "mic", "midi", "ui"])
+            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, audio, mic, midi, ui")
         end
     end
     each rq from m.requires
@@ -1190,6 +1190,9 @@ rule _cap_word(ty Text) Text
         "event.Loop" => return "event"
         "env.Env" => return "env"
         "keyring.Keyring" => return "keyring"
+        "sound.Out" => return "audio"
+        "sound.Mic" => return "mic"
+        "sound.Midi" => return "midi"
         "ui.Ui" => return "ui"
         "ai.Model" => return "model"
         _ => return ""
@@ -1376,6 +1379,12 @@ rule _trust(folder Text, files fs.Files, app_dir Text, env_root Text?, out io.Ou
     files.write(tpath, json.emit_pretty(TrustedList(1, plugins)) + "\n").or_err(f"cannot write {tpath}")?
     out.print(f"trusted {m.name} {m.version} in {tpath}")
     out.print(f"note: `{m.name}` is native code. It runs with full access to this machine and your account; its `needs` list does not limit it. Keep this trust only if you trust whoever wrote it.")
+    each nd from m.needs
+        what = {"audio": "play sound", "mic": "use the microphone", "midi": "use the MIDI ports"}.get(nd).or("")
+        if what != ""
+            out.print(f"note: `{m.name}` asks to {what} (`{nd}` in its needs).")
+        end
+    end
     each lib from libs
         out.print(f"note: `{m.name}` is linked with {lib}")
     end
@@ -5017,7 +5026,7 @@ rule _new(args [Text], files fs.Files, out io.Out) fails Text
     if not _is_name(name) or name.starts_with("_")
         return Fail(f"hua new: `{name}` is not a module name (letters, digits and `_`, not first)")
     end
-    std = ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "event", "env", "keyring", "hash", "base64", "hex", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs", "sys", "data", "from", "devtools", "main"]
+    std = ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "event", "env", "keyring", "sound", "hash", "base64", "hex", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs", "sys", "data", "from", "devtools", "main"]
     if name in std
         return Fail(f"hua new: refused, `{name}` is a standard module or a reserved name")
     end

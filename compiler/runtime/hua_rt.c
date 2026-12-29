@@ -11666,6 +11666,16 @@ HuaVal hua_keyring_fake(void) {
     return v;
 }
 
+/* sound.Out, sound.Mic, sound.Midi: the right to play sound, to use the microphone and to use the MIDI ports, for a plugin that does it.
+   Like the secret store they have no methods, and a fake never reaches a plugin's C (hua_hp_sound_arg). */
+HuaVal hua_sys_sound(HuaCapKind kind) { return make_cap(kind); }
+
+HuaVal hua_sound_fake(HuaCapKind kind) {
+    HuaVal v = make_cap(kind);
+    v.as.cap->is_fake = true;
+    return v;
+}
+
 /* env.Env: `sys.vars` reads the real environment (same answers as sys.env); env.fake(map) is a read-only map of names -> values
    that never touches the process. `v.get(name)` is Hold(value) or Absent. */
 HuaVal hua_sys_vars(void) { return make_cap(CAP_ENV); }
@@ -24058,6 +24068,17 @@ int hua_hp_keyring_arg(HuaVal cap, int fails, HuaVal* fail_out) {
     if (!cap.as.cap->is_fake) return 1;
     if (!fails) hp_unfailable(NULL, "this plugin needs the real secret store; use its fake");
     *fail_out = hp_native_error_c(-3, "this plugin needs the real secret store; use its fake");
+    return 0;
+}
+
+/* sound.Out, sound.Mic, sound.Midi: as the secret store */
+int hua_hp_sound_arg(HuaVal cap, HuaCapKind kind, int fails, HuaVal* fail_out) {
+    const char* why = kind == CAP_SOUND_OUT ? "this plugin needs the real sound output; use its fake"
+        : kind == CAP_SOUND_MIC ? "this plugin needs the real microphone; use its fake" : "this plugin needs the real MIDI ports; use its fake";
+    if (cap.tag != HUA_CAP || !cap.as.cap || cap.as.cap->kind != kind) hua_tag_fault("a sound capability", cap);
+    if (!cap.as.cap->is_fake) return 1;
+    if (!fails) hp_unfailable(NULL, why);
+    *fail_out = hp_native_error_c(-3, why);
     return 0;
 }
 

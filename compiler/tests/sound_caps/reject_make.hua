@@ -1,0 +1,4 @@
+use sound
+rule f() sound.Midi
+    sound.Midi()
+end

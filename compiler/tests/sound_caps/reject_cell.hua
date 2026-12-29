@@ -1,0 +1,5 @@
+use sound
+rule f() Bool
+    c = Cell(sound.fake_mic())
+    true
+end

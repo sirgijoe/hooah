@@ -1,0 +1,4 @@
+use json
+rule f(t Text) Bool
+    json.parse<sound.Mic>(t).is_pass
+end

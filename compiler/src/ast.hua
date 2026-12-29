@@ -167,7 +167,7 @@ end
 
 // Single authoritative capability type check shared by checker and fuzzer.
 rule is_cap_ty(t Text) Bool
-    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "event.Loop", "env.Env", "keyring.Keyring", "ai.Model", "dialogs.Picker", "ui.Ui", "Buffer"] or is_cell_ty(t)
+    t in ["System", "fs.Files", "fs.Read", "io.Out", "time.Clock", "rand.Source", "http.Client", "proc.Runner", "jobs.Runner", "net.Net", "signal.Watch", "event.Loop", "env.Env", "keyring.Keyring", "sound.Out", "sound.Mic", "sound.Midi", "ai.Model", "dialogs.Picker", "ui.Ui", "Buffer"] or is_cell_ty(t)
 end
 
 // D9: the numbers that can be read at an offset of a `Buffer` or of `Bytes` (`b.int16_le(at)`) and written in a `Buffer` (`buf.set_int16_le(at, x)`),

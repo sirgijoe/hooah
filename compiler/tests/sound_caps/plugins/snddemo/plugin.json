@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "name": "snddemo",
+  "version": "1.0.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "audio",
+    "mic",
+    "midi"
+  ],
+  "requires": [],
+  "modules": [
+    "snddemo",
+    "snddemo_raw"
+  ],
+  "fm": "FM-snddemo.md",
+  "fake": "",
+  "native": {"abi":2,"sources":["native/snddemo.c"],"include":[],"defines":[],"system_libs":{},"upstream":{},"audit":"native/AUDIT.txt"},
+  "files": {
+    "snddemo.hua": "sha256:02278869c4a9f7bfee8676348e009b48b78cff7e73171d6300fb82b074cc884e",
+    "snddemo_raw.hua": "sha256:c89d6f663c8a13814e6b8261515f07250c3f75d96e1eac558ccabe60c78060d5",
+    "FM-snddemo.md": "sha256:9a8dbc7f61e673c1dbe9a9cb6ac801c8a82d4d775b4a446f325c0e5cc1e269d4",
+    "native/snddemo.c": "sha256:7e7c23bd91aece39f08fe808cf03f25b16879dccac0ae6afd92b7e9af99d8eb4",
+    "native/AUDIT.txt": "sha256:b6a52b6d21bbb6fe7f323b9d81517287754bf92bec8a80c89e063d76c23cc445"
+  }
+}

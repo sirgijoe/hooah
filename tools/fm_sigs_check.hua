@@ -436,7 +436,7 @@ rule _chunk_use(chunk Text) [Text]
     if chunk == "proc"
         return ["proc", "jobs"]
     end
-    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "net", "signal", "event", "dialogs", "hash", "math", "bits", "ai", "gzip", "env", "keyring", "ui", "fs", "io"]
+    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "net", "signal", "event", "dialogs", "hash", "math", "bits", "ai", "gzip", "env", "keyring", "sound", "ui", "fs", "io"]
         return [chunk]
     end
     if chunk == "fsstream"
@@ -685,7 +685,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
         "proc", "jobs", "net", "signal", "event", "dialogs", "hash", "math", "bits",
-        "gzip", "env", "keyring", "ai", "ui", "io", "fs"
+        "gzip", "env", "keyring", "sound", "ai", "ui", "io", "fs"
     ]
     disp_mods = [Text]()
     disp_meths = [Text]()
@@ -1036,7 +1036,7 @@ rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out i
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
         "proc", "jobs", "net", "signal", "event", "dialogs", "hash", "math", "bits",
-        "gzip", "env", "keyring", "ai", "ui", "io", "fs"
+        "gzip", "env", "keyring", "sound", "ai", "ui", "io", "fs"
     ]
     total_b = 0
     missing = [Text]()

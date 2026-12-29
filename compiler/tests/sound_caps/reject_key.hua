@@ -1,0 +1,5 @@
+use sound
+rule f(m sound.Midi) Int
+    x = {m: 1}
+    x.len
+end

@@ -1,0 +1,5 @@
+// the native half of snddemo
+native rule outs(o sound.Out) Int fails NativeError
+native rule mics(m sound.Mic) Int fails NativeError
+native rule ports(m sound.Midi, add Int) Int fails NativeError
+native rule beep(o sound.Out) Nothing

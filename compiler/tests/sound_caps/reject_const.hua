@@ -1,0 +1,5 @@
+use sound
+OUT = sound.fake_out()
+rule main(sys)
+    _ = OUT
+end

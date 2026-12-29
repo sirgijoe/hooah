@@ -703,6 +703,10 @@ chk_chunk keyring 'sys.secrets' 'rule main(sys)
     k = sys.secrets
     _ = k
 end'
+chk_chunk sound 'sys.mic' 'rule main(sys)
+    k = sys.mic
+    _ = k
+end'
 chk_chunk env 'sys.vars' 'rule main(sys)
     _ = sys.vars.get("HOME")
 end'

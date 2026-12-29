@@ -57,6 +57,13 @@ while read -r s; do
   ok=0; for a in $allow; do [ "$a" = "$s" ] && { ok=1; break; }; done
   if [ $ok = 1 ]; then echo "$s	allowed" >> "$T/rows"; else echo "$s" >> "$T/bad"; echo "$s	NOT ALLOWED" >> "$T/rows"; fi
 done < "$T/uniq"
+# names in the source text that only a plugin with that need may use (the rows `word:<need>`)
+for n in $(sed -n 's/^word:\([a-z]*\)	.*/\1/p' "$LISTS"); do
+  case " $needs " in *" $n "*) continue ;; esac
+  for w in $(list_of "word:$n"); do
+    for s in $srcs; do grep -Eq "(^|[^A-Za-z0-9_])$w([^A-Za-z0-9_]|\$)" "$P/$s" && echo "$w($n)" >> "$T/bad"; done
+  done
+done
 if [ -s "$T/bad" ]; then
   echo "plugin_audit: $NAME needs [$needs] but its C code calls: $(tr '\n' ' ' < "$T/bad")"
   echo "  (declare the capability in plugin.json needs, or remove the call)"; exit 1

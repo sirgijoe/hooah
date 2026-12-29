@@ -213,6 +213,9 @@ typedef enum {
     CAP_KEYRING,
     CAP_UI,
     CAP_EVENTS,
+    CAP_SOUND_OUT,
+    CAP_SOUND_MIC,
+    CAP_SOUND_MIDI,
     CAP_PLUGIN   /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
 } HuaCapKind;
 
@@ -926,6 +929,8 @@ HuaVal hua_sys_vars(void);
 HuaVal hua_env_fake(HuaVal vars);
 HuaVal hua_sys_secrets(void);
 HuaVal hua_keyring_fake(void);
+HuaVal hua_sys_sound(HuaCapKind kind);
+HuaVal hua_sound_fake(HuaCapKind kind);
 HuaVal hua_env_get(HuaVal cap, HuaVal name);
 HuaVal hua_sys_app_dir(void);
 void hua_sys_exit(HuaVal code);
@@ -1169,6 +1174,7 @@ const uint8_t* hua_hp_bytes_arg(HuaVal v, int64_t* n);
 uint8_t* hua_hp_buffer_arg(HuaVal v, int64_t* n);
 void* hua_hp_handle_arg(HuaVal v, const char* type_name);
 int hua_hp_keyring_arg(HuaVal cap, int fails, HuaVal* fail_out);
+int hua_hp_sound_arg(HuaVal cap, HuaCapKind kind, int fails, HuaVal* fail_out);
 int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_t* writable, HuaVal* fail_out);
 HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVal scalar, const char* type_name, void (*close_fn)(void*), void* hptr);
 

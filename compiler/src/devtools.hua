@@ -1632,7 +1632,7 @@ data FmNeeds
 end
 
 rule _fm_modules() [Text]
-    ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "event", "env", "keyring", "hash", "base64", "hex", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs"]
+    ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "event", "env", "keyring", "sound", "hash", "base64", "hex", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs"]
 end
 
 rule _fm_methods() [Text]
@@ -1887,7 +1887,7 @@ end
 rule _fm_module_chunks() {Text: Text}
     {
         "io": "io", "fs": "fs", "path": "path", "time": "time", "rand": "rand", "json": "json", "csv": "csv", "regex": "regex",
-        "http": "http", "proc": "proc", "net": "net", "signal": "signal", "event": "event", "env": "env", "keyring": "keyring", "hash": "hash", "base64": "bytes", "hex": "bytes", "gzip": "gzip",
+        "http": "http", "proc": "proc", "net": "net", "signal": "signal", "event": "event", "env": "env", "keyring": "keyring", "sound": "sound", "hash": "hash", "base64": "bytes", "hex": "bytes", "gzip": "gzip",
         "math": "math", "bits": "bits", "ai": "ai", "ui": "ui", "dialogs": "dialogs", "jobs": "",
     }
 end
@@ -1896,7 +1896,7 @@ end
 rule _fm_sys_chunks() {Text: Text}
     {
         "files": "fs", "out": "io", "read_line": "io", "stdin_bytes": "io", "env": "io", "clock": "time", "random": "rand", "http": "http",
-        "proc": "proc", "net": "net", "signals": "signal", "events": "event", "dialogs": "dialogs", "ui": "ui", "model": "ai", "vars": "env", "secrets": "keyring", "app_dir": "appdir",
+        "proc": "proc", "net": "net", "signals": "signal", "events": "event", "dialogs": "dialogs", "ui": "ui", "model": "ai", "vars": "env", "secrets": "keyring", "audio": "sound", "mic": "sound", "midi": "sound", "app_dir": "appdir",
     }
 end
 
@@ -2936,7 +2936,7 @@ rule fm_for_topics(words Text, valid [Text]) [Text]
         "error": "result", "errors": "result", "fail": "result", "fails": "result", "optional": "result", "option": "result", "help": "commands", "random": "rand", "regexp": "regex", "sorted": "sorting",
         "string": "text", "strings": "text", "float": "round", "floats": "round", "decimal": "round", "record": "data", "records": "data",
         "enum": "data", "match": "when", "command": "proc", "process": "proc", "subprocess": "proc", "stdin": "io", "input": "io", "clock": "time",
-        "struct": "data", "web": "http", "request": "http", "socket": "net", "tcp": "net", "byte": "bytes", "base64": "bytes", "events": "event", "timer": "event"}
+        "struct": "data", "web": "http", "request": "http", "socket": "net", "tcp": "net", "byte": "bytes", "base64": "bytes", "events": "event", "timer": "event", "microphone": "sound", "midi": "sound"}
     res = [Text]()
     w = ""
     each c from (words.lower + " ").chars

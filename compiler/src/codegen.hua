@@ -3306,6 +3306,19 @@ rule _named_fn(ctx EmitCtx, aid Int) Text
     ""
 end
 
+// The runtime's name for a sound capability, from `sys.<x>`, `sound.<fake>` or its type.
+>> _sound_kind("mic") == "CAP_SOUND_MIC"
+>> _sound_kind("sound.Out") == "CAP_SOUND_OUT"
+rule _sound_kind(what Text) Text
+    if what in ["audio", "fake_out", "sound.Out"]
+        return "CAP_SOUND_OUT"
+    end
+    if what in ["mic", "fake_mic", "sound.Mic"]
+        return "CAP_SOUND_MIC"
+    end
+    "CAP_SOUND_MIDI"
+end
+
 rule _emit_expr(ctx EmitCtx, id Int) Text
     if ctx.verify
         return _v_expr(ctx, id, _emit_plain(ctx, id))
@@ -3563,6 +3576,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         end
                         if fname == "secrets"
                             return "hua_sys_secrets()"
+                        end
+                        if fname in ["audio", "mic", "midi"]
+                            return f"hua_sys_sound({_sound_kind(fname)})"
                         end
                     end
                     if bname == "event" and fname in ["Stop", "Idle"] and not (bname in ctx.locals) and not ctx.mods.contains(bname)
@@ -4001,6 +4017,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             end
                             if bname == "keyring" and mname == "fake" and args.len == 0
                                 return "hua_keyring_fake()"
+                            end
+                            if bname == "sound" and mname in ["fake_out", "fake_mic", "fake_midi"] and args.len == 0
+                                return f"hua_sound_fake({_sound_kind(mname)})"
                             end
                             if bname == "signal" and mname == "fake" and args.len == 0
                                 return "hua_signal_fake()"
@@ -5997,6 +6016,11 @@ rule _native_parts(mods {Text: ast.ProgramAst}, origins {Text: Text}, cur_mod Te
         if pm.ty == "keyring.Keyring"
             // C is handed nothing: that it runs at all says the program holds the real capability
             np.pre += f"    HuaVal pf_{pi}; if (!hua_hp_keyring_arg(v_{nm}, {fl}, &pf_{pi})) {{ {drops}return pf_{pi}; }}\n"
+            pi += 1
+            continue
+        end
+        if pm.ty in ["sound.Out", "sound.Mic", "sound.Midi"]
+            np.pre += f"    HuaVal pf_{pi}; if (!hua_hp_sound_arg(v_{nm}, {_sound_kind(pm.ty)}, {fl}, &pf_{pi})) {{ {drops}return pf_{pi}; }}\n"
             pi += 1
             continue
         end

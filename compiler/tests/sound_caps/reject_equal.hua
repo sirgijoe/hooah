@@ -1,0 +1,3 @@
+rule f(a sound.Out, b sound.Out) Bool
+    a == b
+end

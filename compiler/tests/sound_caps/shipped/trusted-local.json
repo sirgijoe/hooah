@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "plugins": {
+    "../plugins/snddemo": {
+      "version": "1.0.0",
+      "manifest": "sha256:93b4a526d7006d5f4382516a61e53f55f2083e866c34be8532dd954225860ab5"
+    }
+  }
+}

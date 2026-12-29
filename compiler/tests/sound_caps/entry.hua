@@ -1,0 +1,32 @@
+// sys.audio, sys.mic and sys.midi behave as the other capabilities do: `main` hands them down, a record may hold them, a fake stands in.
+use snddemo
+use sound
+
+data Studio
+    out sound.Out
+    mic sound.Mic
+    midi sound.Midi
+end
+
+rule _count(s Studio) [Int]
+    [snddemo.outs(s.out), snddemo.mics(s.mic), snddemo.ports(s.midi, 1)]
+end
+
+>> _count(Studio(sound.fake_out(), sound.fake_mic(), sound.fake_midi())) == [-3, -3, -3]
+>> snddemo.why(sound.fake_mic()) == "this plugin needs the real microphone; use its fake"
+
+// an inline rule that holds one is an action
+rule _later(o sound.Out) action() Int
+    () => snddemo.outs(o)
+end
+
+>> _later(sound.fake_out())() == -3
+
+rule main(sys)
+    n = _count(Studio(sys.audio, sys.mic, sys.midi))
+    sys.print(n)
+    snddemo.beep(sys.audio)
+    if sys.args.len > 0
+        snddemo.beep(sound.fake_out())
+    end
+end

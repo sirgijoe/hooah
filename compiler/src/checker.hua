@@ -1042,7 +1042,7 @@ rule _merged(a Text, b Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring", "sound"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -1090,6 +1090,8 @@ rule _std_mod_fns(m Text) [Text]
         fns = ["fake", "Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle"]
     else if m == "env" or m == "keyring"
         fns = ["fake"]
+    else if m == "sound"
+        fns = ["fake_out", "fake_mic", "fake_midi"]
     else if m == "dialogs"
         fns = ["fake"]
     else if m == "ui"
@@ -2463,6 +2465,9 @@ rule _recv_kind(bt Text) Text
         "event.Loop" => return "event"
         "env.Env" => return "env"
         "keyring.Keyring" => return "keyring"
+        "sound.Out" => return "audio"
+        "sound.Mic" => return "mic"
+        "sound.Midi" => return "midi"
         "ui.Ui" => return "ui"
         "ai.Model" => return "model"
         "json.Value" => return "jval"
@@ -2653,6 +2658,9 @@ rule _builtin_sig(kind Text, name Text) Text
         "env.get" => return "T"
         "mod:env.fake" => return "TM"
         "mod:keyring.fake" => return "-"
+        "mod:sound.fake_out" => return "-"
+        "mod:sound.fake_mic" => return "-"
+        "mod:sound.fake_midi" => return "-"
         "mod:net.fake" => return "-"
         "mod:net.BadAddress" => return "T"
         "mod:net.Unreachable" => return "T,T"
@@ -5785,6 +5793,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "env.Env"
                     else if fname == "secrets"
                         ty = "keyring.Keyring"
+                    else if fname == "audio"
+                        ty = "sound.Out"
+                    else if fname == "mic"
+                        ty = "sound.Mic"
+                    else if fname == "midi"
+                        ty = "sound.Midi"
                     else if fname == "dialogs"
                         ty = "dialogs.Picker"
                     else if fname == "ui"
@@ -6802,6 +6816,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "env.Env"
                     else if bt == "StdMod:keyring" and mname == "fake"
                         ty = "keyring.Keyring"
+                    else if bt == "StdMod:sound" and mname == "fake_out"
+                        ty = "sound.Out"
+                    else if bt == "StdMod:sound" and mname == "fake_mic"
+                        ty = "sound.Mic"
+                    else if bt == "StdMod:sound" and mname == "fake_midi"
+                        ty = "sound.Midi"
                     else if bt == "env.Env" and mname == "get"
                         ty = "Text?"
                     else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind", "connect_start", "write_some"]
@@ -9845,7 +9865,7 @@ end
 
 // A `native rule` is a signature only. Its parameters and result must be kinds that cross to C (hua_plugin.h).
 rule _check_native_rule(prog ast.ProgramAst, env Env, r ast.RuleDecl) ast.ProgramAst
-    allowed = "Int, Float, Bool, Text, Bytes, [Int], [Float], [Text], Buffer (parameters only), a native handle, and (before a Text path) fs.Files or fs.Read, and keyring.Keyring; results also `T?`, and `fails NativeError`"
+    allowed = "Int, Float, Bool, Text, Bytes, [Int], [Float], [Text], Buffer (parameters only), a native handle, and (before a Text path) fs.Files or fs.Read, and keyring.Keyring, sound.Out, sound.Mic, sound.Midi; results also `T?`, and `fails NativeError`"
     if r.err_ty != "" and r.err_ty != "NativeError"
         prog.errors.add(f"line {r.line}: native rule `{r.name}`: `fails {r.err_ty}` is not allowed; write `fails NativeError` or nothing")
     end
@@ -9867,7 +9887,7 @@ rule _check_native_rule(prog ast.ProgramAst, env Env, r ast.RuleDecl) ast.Progra
                 seen.add(r.params[pi + 1].name)
                 pi += 1
             end
-        else if pm.ty not in ["keyring.Keyring", "Buffer"] and not _native_value_kind(prog, env, pm.ty, false)
+        else if pm.ty not in ["keyring.Keyring", "sound.Out", "sound.Mic", "sound.Midi", "Buffer"] and not _native_value_kind(prog, env, pm.ty, false)
             prog.errors.add(f"line {r.line}: native rule `{r.name}`: parameter `{pm.name} {pm.ty}` cannot cross to C; allowed: {allowed}")
         end
         pi += 1
@@ -12754,6 +12774,9 @@ rule builtin_signatures() [Text]
         "`env.fake(vars)` -> `env.Env`",
         "`e.get(name)` -> `Text?`",
         "`keyring.fake()` -> `keyring.Keyring`",
+        "`sound.fake_out()` -> `sound.Out`",
+        "`sound.fake_mic()` -> `sound.Mic`",
+        "`sound.fake_midi()` -> `sound.Midi`",
         "`ai.fake(replies)` -> `ai.Model`",
         "`model.ask<T>(prompt)` -> `T fails ai.Error`",
         "`ui.fake(screens)` -> `ui.Ui`",

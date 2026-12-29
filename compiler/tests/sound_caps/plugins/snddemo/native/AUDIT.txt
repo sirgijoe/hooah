@@ -1,0 +1,4 @@
+snddemo symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: audio mic midi 
+sources: native/snddemo.c
+undefined symbols, one per line:

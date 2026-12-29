@@ -1,0 +1,40 @@
+// snddemo: takes the three sound capabilities, for compiler/tests/sound_caps. It opens no device.
+use snddemo_raw
+use sound
+
+// 11, 22 and 33 + `add` come from its C; -3 when a fake was handed over (a real plugin answers with its own fake then)
+>> outs(sound.fake_out()) == -3
+rule outs(o sound.Out) Int
+    when snddemo_raw.outs(o)
+        Pass(n) => n
+        Fail(e) => e.code
+    end
+end
+
+>> mics(sound.fake_mic()) == -3
+rule mics(m sound.Mic) Int
+    when snddemo_raw.mics(m)
+        Pass(n) => n
+        Fail(e) => e.code
+    end
+end
+
+>> ports(sound.fake_midi(), 5) == -3
+rule ports(m sound.Midi, add Int) Int
+    when snddemo_raw.ports(m, add)
+        Pass(n) => n
+        Fail(e) => e.code
+    end
+end
+
+rule why(m sound.Mic) Text
+    when snddemo_raw.mics(m)
+        Pass(_) => ""
+        Fail(e) => e.msg
+    end
+end
+
+// a native rule that does not say `fails`: a fake is a fault
+rule beep(o sound.Out)
+    snddemo_raw.beep(o)
+end

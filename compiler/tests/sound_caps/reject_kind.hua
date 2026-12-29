@@ -1,0 +1,5 @@
+// the right to play is not the right to record
+use snddemo
+rule main(sys)
+    sys.print(snddemo.mics(sys.audio))
+end
