@@ -722,6 +722,7 @@ HuaVal hua_path_parent(HuaVal p);
 HuaVal hua_time_fake_clock(int64_t ms);
 int64_t hua_clock_now_ms(HuaVal cap);
 int64_t hua_clock_mono_ms(HuaVal cap);
+int64_t hua_clock_mono_us(HuaVal cap);
 int64_t hua_clock_offset_min(HuaVal cap, int64_t ms);
 HuaVal hua_time_from_ms(int64_t ms);
 HuaVal hua_time_iso(HuaVal dt);

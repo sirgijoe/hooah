@@ -1,0 +1,5 @@
+// mono_us reads a clock, not a Text.
+rule main(sys)
+    t = "now"
+    sys.print(t.mono_us())
+end

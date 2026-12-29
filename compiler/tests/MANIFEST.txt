@@ -2681,3 +2681,6 @@ reject	compiler/tests/reject_review_second.hua	use one key followed by desc in .
 reject	compiler/tests/reject_review_selector.hua	.amount is only a selector inside .sorte
 reject	compiler/tests/reject_review_direction.hua	desc is only a direction inside .sorted
 reject	compiler/tests/reject_review_absent.hua	expected a field, a key rule or desc in
+# One event loop (Dec 2026): clock.mono_us, sys.events; also compiler/tests/events/run.sh
+pass	compiler/tests/events/clock_us.hua	3 examples: 3 passed
+reject	compiler/tests/events/bad_clock_us_text.hua	`.mono_us` reads a clock, found `Text`

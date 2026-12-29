@@ -5570,21 +5570,30 @@ int64_t hua_clock_now_ms(HuaVal cap) {
 
 /* clock.mono_ms(): milliseconds on a clock that only moves forward (never set back by a clock change); the zero point is
    unspecified, so only differences mean something. A fake clock starts at FAKE_MONO_ZERO and moves with clock.sleep. */
-int64_t hua_clock_mono_ms(HuaVal cap) {
-    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_mono;
+/* Microseconds on that clock (clock.mono_us; the event loop's timers use it too). */
+static int64_t rt_mono_us(void) {
 #ifdef _WIN32
-    LARGE_INTEGER freq, cnt;
-    if (QueryPerformanceFrequency(&freq) && freq.QuadPart > 0 && QueryPerformanceCounter(&cnt)) {
-        int64_t whole = (int64_t)(cnt.QuadPart / freq.QuadPart);
-        int64_t rest = (int64_t)(cnt.QuadPart % freq.QuadPart);
-        return whole * 1000LL + (rest * 1000LL) / (int64_t)freq.QuadPart;
+    static int64_t freq = 0;   /* fixed while the system runs */
+    LARGE_INTEGER q;
+    if (freq == 0) freq = QueryPerformanceFrequency(&q) ? (int64_t)q.QuadPart : 0;
+    if (freq > 0 && QueryPerformanceCounter(&q)) {
+        int64_t cnt = (int64_t)q.QuadPart;
+        return cnt / freq * 1000000LL + cnt % freq * 1000000LL / freq;
     }
-    return (int64_t)GetTickCount64();
+    return (int64_t)GetTickCount64() * 1000LL;
 #else
     struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
-    return hua_clock_now_ms(hua_nothing());
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000);
 #endif
+}
+int64_t hua_clock_mono_ms(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_mono;
+    return rt_mono_us() / 1000;
+}
+int64_t hua_clock_mono_us(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return hua_imul(cap.as.cap->fake_mono, 1000);
+    return rt_mono_us();
 }
 
 /* clock.sleep(ms): a real clock waits (console and Joe programs only, never inside a window loop); a fake clock

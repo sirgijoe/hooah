@@ -2543,6 +2543,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "clock.now_ms" => return "-"
         "clock.sleep" => return "I"
         "clock.mono_ms" => return "-"
+        "clock.mono_us" => return "-"
         "clock.offset_min" => return "I"
         "rand.int" => return "I,I"
         "rand.float" => return "-"
@@ -6446,7 +6447,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog.errors.add(f"line {ln}: {_text_list_op(mname)}")
                         bt = "?"
                     end
-                    if mname in ["now_ms", "mono_ms", "offset_min"] and not (bt in ["time.Clock", "?", ""]) and _shape_kind(bt) != ""
+                    if mname in ["now_ms", "mono_ms", "mono_us", "offset_min"] and not (bt in ["time.Clock", "?", ""]) and _shape_kind(bt) != ""
                         prog.errors.add(f"line {ln}: `.{mname}` reads a clock, found `{_ty_show(bt)}`; take the time from the clock capability: `sys.clock` in `main`, or pass `clock time.Clock` to the rule")
                         bt = "?"
                     end
@@ -7028,7 +7029,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "fs.Read"
                     else if mname == "within" and (bt == "System" or bt == "fs.Files")
                         ty = "fs.Files"
-                    else if mname == "now_ms" or mname == "int" or mname == "offset_min" or mname == "mono_ms"
+                    else if mname == "now_ms" or mname == "int" or mname == "offset_min" or mname == "mono_ms" or mname == "mono_us"
                         ty = "Int"
                     else if mname == "float"
                         ty = "Float"
@@ -12410,6 +12411,7 @@ rule builtin_signatures() [Text]
         "`time.fake_clock(ms)` -> `time.Clock`",
         "`clock.now_ms()` -> `Int`",
         "`clock.mono_ms()` -> `Int`",
+        "`clock.mono_us()` -> `Int`",
         "`clock.sleep(ms)` -> `Nothing`",
         "`clock.offset_min(ms)` -> `Int`",
         "`time.from_ms(ms)` -> `time.DateTime`",
