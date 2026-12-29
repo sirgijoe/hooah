@@ -98,6 +98,11 @@ void hp_source_post(HpSource* s, int64_t n);                         /* n more t
 HpQueue* hp_queue_new(HpCall* c, int64_t bytes);                     /* 1 byte to 1 GB; NULL: out of memory or a size outside that */
 int64_t hp_queue_write(HpQueue* q, const void* p, int64_t n);        /* how many bytes went in: fewer than n when it is full. When the size and */
 int64_t hp_queue_read(HpQueue* q, void* p, int64_t n);               /* every n are multiples of k (a frame), so is every answer. Same for read. */
+/* The program's main window, for a plugin whose `needs` lists `ui`. Fills *w and gives 1; gives 0 when no real window is open (a fake has
+   none) or `ui` is not in `needs`. Good until the program closes the window: ask in every call. On Windows the window belongs to another
+   thread of the runtime: messages may be sent to it, but its procedure must not be replaced. */
+typedef struct { void* window; void* display; } HpWindow;   /* Windows: HWND; Linux: the X11 Window (a number) and the Display*; macOS: NSView* */
+int32_t hp_window(HpCall* c, HpWindow* w);
 #ifdef __cplusplus
 }
 #endif

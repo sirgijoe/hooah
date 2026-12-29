@@ -59,7 +59,7 @@ try {
     }
     foreach ($k in @($defd.Keys)) { $syms.Remove($k) }
     $msvcCrt = @("fltused", "dclass", "dsign", "msize", "localtime64_s", "RaiseException", "byteswap_uint64", "byteswap_ulong", "byteswap_ushort", "lrotl")   # byteswap_*, lrotl: reorder bits; calls only in the unoptimised audit build
-    $bad = @($syms.Keys | Where-Object { -not $_.StartsWith("hp_") -and -not $allow.ContainsKey($_) -and -not $_.StartsWith("__") -and -not $_.StartsWith("?_") -and -not ($msvcCrt -contains $_) } | Sort-Object)
+    $bad = @($syms.Keys | Where-Object { (-not $_.StartsWith("hp_") -or ($_ -eq "hp_window" -and $needs -notcontains "ui")) -and -not $allow.ContainsKey($_) -and -not $_.StartsWith("__") -and -not $_.StartsWith("?_") -and -not ($msvcCrt -contains $_) } | Sort-Object)
     if ($bad.Count -gt 0) { [Console]::Error.WriteLine("plugin_audit: $(Split-Path -Leaf $P) needs [$($needs -join ' ')] but its C code calls: $($bad -join ' ')"); exit 1 }
     Write-Host "plugin_audit: ok ($($syms.Count) symbols; compare with native\AUDIT.txt written on Linux, which lists the platform-independent ones)"
     exit 0

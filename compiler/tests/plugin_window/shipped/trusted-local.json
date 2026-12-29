@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "plugins": {
+    "../plugins/nowin": {
+      "version": "1.0.0",
+      "manifest": "sha256:549bfb9fba9500652fb2b6c8e0776bed29142d87e3acf25cbb3365d893d3aff3"
+    },
+    "../plugins/windemo": {
+      "version": "1.0.0",
+      "manifest": "sha256:5692e2560077f1deee22d132690944dc34bf57ef71c569a0ac6286aa82a72487"
+    }
+  }
+}

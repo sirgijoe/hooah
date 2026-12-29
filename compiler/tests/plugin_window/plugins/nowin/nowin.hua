@@ -1,0 +1,9 @@
+// nowin: windemo without `ui` in `needs`: hp_window gives it nothing. For compiler/tests/plugin_window only.
+use nowin_raw
+
+rule title() Text? fails Text
+    when nowin_raw.title()
+        Pass(t) => Pass(t)
+        Fail(e) => Fail(e.msg)
+    end
+end

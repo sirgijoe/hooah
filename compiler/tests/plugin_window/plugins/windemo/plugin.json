@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "name": "windemo",
+  "version": "1.0.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "ui"
+  ],
+  "requires": [],
+  "modules": [
+    "windemo",
+    "windemo_raw"
+  ],
+  "fm": "FM-windemo.md",
+  "fake": "",
+  "native": {"abi":2,"sources":["native/windemo.c"],"include":[],"defines":[],"system_libs":{"linux":["dl"],"windows":["user32"]},"upstream":{},"audit":"native/AUDIT.txt"},
+  "files": {
+    "native/AUDIT-EXTRA.txt": "sha256:0506b5904750c2d636d15e7024535d6cc2934bc6c3fedb7f327961a6a0f2b920",
+    "windemo.hua": "sha256:c8f0c24655092f9590c4e647db022d56757eb6c52ea959f4ae9fcba68a68fbba",
+    "windemo_raw.hua": "sha256:9294ae4f30e48db53cbe2e5574fc4a7abbd2b2505f0b044f28330c3104f1c125",
+    "FM-windemo.md": "sha256:69afdff13d9643ab0878692454a04b0af255e07c3b00e0df8d0187eaea346d1e",
+    "native/windemo.c": "sha256:ee46ebc2bcc01cd569bda12d54563d63e987c6cb66d87257a57f4414fd8d7caa",
+    "native/AUDIT.txt": "sha256:342b37769909791b48c92b47f60164c66ae31fc663d9251019810706f3a29069"
+  }
+}

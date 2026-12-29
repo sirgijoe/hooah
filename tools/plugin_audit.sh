@@ -52,6 +52,7 @@ sort -u "$T/syms" > "$T/uniq0"; sort -u "$T/defd" > "$T/defd.s"
 comm -23 "$T/uniq0" "$T/defd.s" > "$T/uniq"
 : > "$T/bad"; : > "$T/rows"
 while read -r s; do
+  case $s in hp_window) case " $needs " in *" ui "*) ;; *) echo "$s" >> "$T/bad"; echo "$s	NOT ALLOWED" >> "$T/rows"; continue ;; esac ;; esac
   case $s in hp_*) echo "$s	host api" >> "$T/rows"; continue ;; esac
   ok=0; for a in $allow; do [ "$a" = "$s" ] && { ok=1; break; }; done
   if [ $ok = 1 ]; then echo "$s	allowed" >> "$T/rows"; else echo "$s" >> "$T/bad"; echo "$s	NOT ALLOWED" >> "$T/rows"; fi

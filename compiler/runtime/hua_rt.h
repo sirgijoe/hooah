@@ -1108,6 +1108,7 @@ struct HpCall {
     HpPin* pins;                /* the folders held for this call's limited paths */
     int refused;                /* a limited path was given and the plugin never asked for its folder */
     int abi;                    /* 2: set by the generated code of a plugin of ABI version 2 */
+    int ui;                     /* its `needs` lists `ui`, so hp_window answers */
     struct HpOwn* own;          /* the sources and queues made in this call */
 };
 enum { HP_R_NOTHING = 0, HP_R_INT, HP_R_FLOAT, HP_R_BOOL, HP_R_TEXT, HP_R_BYTES, HP_R_LIST_INT, HP_R_LIST_FLOAT, HP_R_LIST_TEXT, HP_R_HANDLE };

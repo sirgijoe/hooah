@@ -23419,6 +23419,23 @@ static void hp_handle_open(HuaCap* cap, HpCall* c) {
     hp_add(&g_hp_open, 1);
 }
 
+int32_t hp_window(HpCall* c, HpWindow* w) {
+    if (!c || !w) return 0;
+    w->window = w->display = NULL;
+    if (!c->ui || g_px_fake || !ui_is_open()) return 0;
+#ifdef _WIN32
+    px_lock();
+    w->window = g_ui_hwnd;
+    px_unlock();
+#elif defined(__APPLE__)
+    w->window = mo0((id)g_sw[0].nat, "contentView");   /* UNTESTED-MAC */
+#elif defined(__linux__) && ULONG_MAX > 0xffffffffUL && !defined(HUA_NO_X11)
+    w->window = (void*)g_sw[0].xwin;
+    w->display = g_xdpy;
+#endif
+    return w->window != NULL;
+}
+
 HuaVal hua_hp_finish(HpCall* c, int32_t rc, int fails, int rkind, int opt, HuaVal scalar, const char* type_name, void (*close_fn)(void*), void* hptr) {
     HuaVal out;
     const char* why = NULL;

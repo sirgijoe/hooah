@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "name": "nowin",
+  "version": "1.0.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "nowin",
+    "nowin_raw"
+  ],
+  "fm": "FM-nowin.md",
+  "fake": "",
+  "native": {"abi":2,"sources":["native/nowin.c"],"include":[],"defines":[],"system_libs":{"linux":["dl"],"windows":["user32"]},"upstream":{},"audit":"native/AUDIT.txt"},
+  "files": {
+    "native/AUDIT-EXTRA.txt": "sha256:0506b5904750c2d636d15e7024535d6cc2934bc6c3fedb7f327961a6a0f2b920",
+    "nowin.hua": "sha256:dfdda1fdc162a4d77f6875b83ccab4802ce38d4dece20e41f386d4bec0628719",
+    "nowin_raw.hua": "sha256:ed99e32f649879bcac170d992430937300e94b570e315375d5068a217dacee16",
+    "FM-nowin.md": "sha256:43014176a2e0574ce44a784829976c1c457827a1fd7227e6c5dad34164de2159",
+    "native/nowin.c": "sha256:8b27252fed3b9ac38b38d6d3b2163508711088e8f788c3bdf475af0778c429f0",
+    "native/AUDIT.txt": "sha256:73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac"
+  }
+}

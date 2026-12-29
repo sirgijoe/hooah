@@ -1018,6 +1018,13 @@ rule _native_abi(st LoadState, name Text) Int
     end
 end
 
+rule _needs_of(st LoadState, name Text) [Text]
+    when _manifest_of(st, name)
+        Absent => [Text]()
+        Hold(m) => m.needs
+    end
+end
+
 rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text, origin Text, st LoadState) LoadState
     if origin == "" and mod_name != "entry"
         when st.name_file.get(mod_name)
@@ -1076,6 +1083,9 @@ rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text,
             // the generated code of a native rule asks for its plugin's ABI by this mark
             if origin != "" and prog.natives.len > 0 and not ("abi 2" in prog.natives) and _native_abi(st, origin) == 2
                 prog.natives.add("abi 2")
+                if _needs_of(st, origin).contains("ui")
+                    prog.natives.add("needs ui")
+                end
             end
             mfile = ""
             if origin == ""

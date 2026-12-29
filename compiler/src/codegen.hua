@@ -6140,6 +6140,9 @@ rule _emit_native_glue(mods {Text: ast.ProgramAst}, origins {Text: Text}, m ast.
     if "abi 2" in m.prog.natives
         out += "    hc.abi = 2;\n"
     end
+    if "needs ui" in m.prog.natives
+        out += "    hc.ui = 1;\n"
+    end
     out += adopts
     out += np.pre
     cargs = ["&hc"]

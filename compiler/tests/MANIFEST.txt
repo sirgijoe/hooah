@@ -2690,6 +2690,11 @@ probe	compiler/tests/events/faults.hua
 probe	compiler/tests/events/live_ui.hua
 pass	compiler/tests/read_bytes/fake.hua	7 examples: 7 passed
 probe	compiler/tests/read_bytes/live.hua
+probe	compiler/tests/plugin_window/live.hua
+support	compiler/tests/plugin_window/plugins/nowin/nowin.hua
+support	compiler/tests/plugin_window/plugins/nowin/nowin_raw.hua
+support	compiler/tests/plugin_window/plugins/windemo/windemo.hua
+support	compiler/tests/plugin_window/plugins/windemo/windemo_raw.hua
 pass	compiler/tests/plugin_threads/entry.hua	2 examples: 2 passed
 probe	compiler/tests/plugin_threads/live.hua
 support	compiler/tests/plugin_threads/plugins/evdemo/evdemo.hua
