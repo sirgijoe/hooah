@@ -34,6 +34,7 @@
 <!-- desc: proc run programs, pipes -->
 <!-- desc: net TCP and UDP -->
 <!-- desc: signal Ctrl-C, SIGTERM -->
+<!-- desc: event one wait: sockets, programs, timers -->
 <!-- desc: dialogs open, save and folder dialogs -->
 <!-- desc: hash SHA, HMAC -->
 <!-- desc: math math: pow, sqrt, trig, clamp -->
@@ -516,6 +517,36 @@ end
 <!-- chunk: signal -->
 <!-- brief: - `signal` (clean shutdown): `w = sys.signals` (`signal.Watch`; or `signal.fake()` -> `signal.Watch`) installs handlers for SIGINT and SIGTERM (Windows: Ctrl-C, Ctrl-Break, window close) only when evaluated; `w.requested()` -> `Bool` (sticky), `w.wait(ms)` -> `Bool` (`-1` = no limit), `w.reason()` -> `Text` (`""`, `SIGINT`, `SIGTERM`, `CTRL_C`, `CTRL_BREAK`, `CLOSE`, `STOP`), `w.trigger(name)` -> `Nothing` (how a fake gets a stop; on the real one the program asks itself). The first request only sets the flag; a second one while it is pending ends the program at once. A plugin takes `signal.Watch` and lists `signal` in `needs`. -->
 - `signal` (clean shutdown): `w = sys.signals` (`signal.Watch`; or `signal.fake()` -> `signal.Watch`) installs handlers for SIGINT and SIGTERM (Windows: Ctrl-C, Ctrl-Break, window close) only when evaluated; `w.requested()` -> `Bool` (sticky), `w.wait(ms)` -> `Bool` (`-1` = no limit), `w.reason()` -> `Text` (`""`, `SIGINT`, `SIGTERM`, `CTRL_C`, `CTRL_BREAK`, `CLOSE`, `STOP`), `w.trigger(name)` -> `Nothing` (how a fake gets a stop; on the real one the program asks itself). The first request only sets the flag; a second one while it is pending ends the program at once. A plugin takes `signal.Watch` and lists `signal` in `needs`.
+<!-- chunk: event -->
+<!-- brief: - `event` (one wait for sockets, programs, a stop request and timers): `ev = sys.events` (`event.Loop`) or `event.fake(clock)` -> `event.Loop` (watches fakes, moves the fake clock, never sleeps); `ev.watch_net(n, id)` -> `Nothing`, `ev.watch_proc(runner, id)` -> `Nothing`, `ev.watch_signal(w)` -> `Nothing`, `ev.timer(ms)` -> `Int` (repeats), `ev.next(ms)` -> `event.Event` (`-1` = no limit, `0` = do not wait). -->
+<!-- brief: - Cases: `event.Net(id)`, `event.Proc(id)`, `event.Timer(id)`, `event.Stop`, `event.Idle` (time ran out), `event.Ui(text)`, `event.Plugin(id, count)`. Take what is there (`n.read`, `runner.poll`), or the same event comes again; a failure is the value of that call. -->
+- `event` (one wait for everything): `ev = sys.events` (type `event.Loop`; a helper takes `ev event.Loop`, a plugin lists `event` in `needs`). Say what to watch: `ev.watch_net(n, id)` -> `Nothing` (a listener, connection, UDP socket, or a `connect_start` that is under way), `ev.watch_proc(runner, id)` -> `Nothing` (from `start`, `start_rw` or `adopt`), `ev.watch_signal(w)` -> `Nothing`, `ev.timer(ms)` -> `Int` (every `ms`, 1 or more, until the program ends; gives its id). Then `ev.next(ms)` -> `event.Event` sleeps, using no processor time, until one of them has something, or `ms` is up (`0` = do not wait, `-1` = no limit).
+- `event.Event` cases: `event.Net(id)`, `event.Proc(id)`, `event.Timer(id)`, `event.Stop` (a stop request, once), `event.Idle` (the time ran out), `event.Ui(text)` and `event.Plugin(id, count)` (reserved: nothing sends them yet). An event says that a call will not wait; the program makes that call (`n.accept`, `n.read`, `runner.poll`), and a failure is the value of that call, never an event.
+- `Net(id)` comes again as long as there is something to read or accept, `Proc(id)` as long as a whole line is there or, after the end, any output, and once for the end itself. So take what is there, or `next` gives the same event at once. A closed id is no longer watched; an id that was never open is reported once. Sources take turns. A timer that was missed is not made up for.
+- `event.fake(clock)` -> `event.Loop` (`clock` from `time.fake_clock`) watches fakes only and moves that clock instead of waiting, so a test needs no sleep; with `-1` and nothing that can happen it gives `event.Idle`. `next(-1)` with nothing watched and no timer is fault R814.
+```
+rule count_lines(ev event.Loop, r proc.Runner, id Int) Int
+    ev.watch_proc(r, id)
+    lines = 0
+    while r.state(id) == "running"
+        when ev.next(-1)
+            event.Proc(p) => lines += r.poll(p).lines.len
+            _ => Nothing
+        end
+    end
+    lines + r.poll(id).lines.len
+end
+
+rule listed() Int
+    r = proc.fake({"list": "one\ntwo\n"})
+    id = r.start("list", [Text](), "")
+    n = count_lines(event.fake(time.fake_clock(0)), r, id)
+    r.close(id)
+    n
+end
+
+>> listed() == 2
+```
 <!-- chunk: dialogs -->
 <!-- brief: - `dialogs` (`main` only: `sys.dialogs`, a `dialogs.Picker`; a helper takes `d dialogs.Picker`; a plugin cannot; `use dialogs` for the fake): `d.open_file(title, exts)` -> `Text?` and `d.save_file(title, default_name, exts)` -> `Text?` and `d.pick_folder(title)` -> `Text?` (`Absent` = cancelled), `d.open_files(title, exts)` -> `[Text]` (empty = cancelled), `d.available()` -> `Bool`; `exts` is a list of extensions without the dot, `[]` = all files. Linux and macOS use `zenity`, `kdialog` or `osascript` when installed, else every call is cancelled. Fake: `dialogs.fake({"open": [..], "save": [..], "folder": [..], "files": [..]})` answers each call from the next entry of its key (none left = cancelled; `"files"` gives its whole list on the first `open_files`), `"unavailable": []` makes `available()` false; `dialogs.fake(routes)` -> `dialogs.Picker`. -->
 - `dialogs` (`main` only: `sys.dialogs`, a `dialogs.Picker`; a helper takes `d dialogs.Picker`; a plugin cannot; `use dialogs` for the fake): `d.open_file(title, exts)` -> `Text?` and `d.save_file(title, default_name, exts)` -> `Text?` and `d.pick_folder(title)` -> `Text?` (`Absent` = cancelled), `d.open_files(title, exts)` -> `[Text]` (empty = cancelled), `d.available()` -> `Bool`; `exts` is a list of extensions without the dot, `[]` = all files. Linux and macOS use `zenity`, `kdialog` or `osascript` when installed, else every call is cancelled. Fake: `dialogs.fake({"open": [..], "save": [..], "folder": [..], "files": [..]})` answers each call from the next entry of its key (none left = cancelled; `"files"` gives its whole list on the first `open_files`), `"unavailable": []` makes `available()` false; `dialogs.fake(routes)` -> `dialogs.Picker`.

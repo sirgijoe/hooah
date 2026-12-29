@@ -212,6 +212,7 @@ typedef enum {
     CAP_ENV,
     CAP_KEYRING,
     CAP_UI,
+    CAP_EVENTS,
     CAP_PLUGIN   /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
 } HuaCapKind;
 
@@ -265,7 +266,7 @@ struct HuaCap {
     int64_t world;     /* a fake network's private id */
     int sig_which;     /* a fake signal watcher's pending stop (0 none) */
     int64_t fake_seq;  /* a fake network's counter for the ports it hands out; a proc.fake runner's id */
-    void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer */
+    void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer; CAP_EVENTS: a fake's EvLoop */
     void (*close_fn)(void*);   /* CAP_PLUGIN: hp_<plugin>_<Handle>_close */
     const char* type_name;     /* CAP_PLUGIN: "<plugin>.<Handle>" (a string literal of the generated code) */
     void* pins;                /* CAP_PLUGIN: folders held for a handle whose plugin did not take them (HpPin list, Windows) */
@@ -945,6 +946,13 @@ void hua_ui_tick(int64_t ms);
 int hua_ui_tick_poll(int64_t now_ms, int ring_empty);
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd);
 HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd);
+HuaVal hua_sys_events(void);
+HuaVal hua_event_fake(HuaVal clock);
+HuaVal hua_event_next(HuaVal cap, HuaVal ms);
+HuaVal hua_event_timer(HuaVal cap, HuaVal ms);
+HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id);
+HuaVal hua_event_watch_proc(HuaVal cap, HuaVal runner, HuaVal id);
+HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch);
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id);
 HuaVal hua_proc_read_line(HuaVal cap, HuaVal id);
 HuaVal hua_proc_wait(HuaVal cap, HuaVal id);

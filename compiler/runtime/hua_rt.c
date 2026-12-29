@@ -1528,6 +1528,7 @@ HuaVal hua_own(HuaVal v) {
 }
 
 static void rt_hp_pins_drop(void* p);
+static void ev_loop_gone(HuaCap* c);
 static void drop_cap_box(HuaVal* p) {
     if (!p) return;
     HuaBox* bx = (HuaBox*)p;
@@ -1657,6 +1658,7 @@ static void drop_one(HuaVal v) {
             if (c && c->rc > 0 && --c->rc == 0) {
                 if (c->kind == CAP_NET && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
                 if (c->kind == CAP_UI && c->is_fake) px_fake_gone(c);
+                if (c->kind == CAP_EVENTS) ev_loop_gone(c);
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
                 if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) c->close_fn(c->ptr);   /* a native handle: its plugin frees it, once */
                 if (c->pins) rt_hp_pins_drop(c->pins);
@@ -12600,7 +12602,9 @@ typedef struct {
     int64_t born; char* token; /* adopted: when it started (with its id: which one it is); a fake's token */
 #ifdef _WIN32
     HANDLE rd, proc, job, wr_in;
+    OVERLAPPED* told;          /* the event loop's empty read on rd: it ends when the program writes */
 #else
+    int end_fd;                /* the event loop: tells the program's end (see ad_watch); its descriptor + 1; 0 not made yet, -1 the system has none */
     int fd; pid_t pid; int infd;   /* adopted: fd tells its end (a pidfd or a kqueue), -1 when the system has none */
 #endif
 } PsSlot;
@@ -12662,14 +12666,28 @@ static void ps_stop(PsSlot* s) {
     s->state = 2;
 }
 
+#ifdef _WIN32
+static void ps_rd_close(PsSlot* s) {
+    if (s->told) {   /* the system writes into it until the read is over */
+        DWORD got;
+        if (s->rd && (CancelIoEx(s->rd, s->told) || GetLastError() != ERROR_NOT_FOUND)) GetOverlappedResult(s->rd, s->told, &got, TRUE);
+        free(s->told);
+        s->told = NULL;
+    }
+    if (s->rd) CloseHandle(s->rd);
+    s->rd = NULL;
+}
+#endif
+
 static void ps_release(PsSlot* s) {
     if (!s->used) return;
     ps_pump(s);   /* a program that has ended is not stopped: what it started goes on */
     ps_stop(s);
 #ifdef _WIN32
-    if (!s->fake) { if (s->rd) CloseHandle(s->rd); if (s->proc) CloseHandle(s->proc); if (s->job) CloseHandle(s->job); if (s->wr_in) CloseHandle(s->wr_in); }
+    if (!s->fake) { ps_rd_close(s); if (s->proc) CloseHandle(s->proc); if (s->job) CloseHandle(s->job); if (s->wr_in) CloseHandle(s->wr_in); }
 #else
     if (!s->fake && s->fd >= 0) close(s->fd);
+    if (s->end_fd > 0) close(s->end_fd - 1);
     if (!s->fake && s->rw && !s->in_closed && s->infd >= 0) close(s->infd);
 #endif
     free(s->base); free(s->fakeout); free(s->token);
@@ -12707,9 +12725,15 @@ static bool ps_read_some(PsSlot* s, size_t max) {
 #ifdef _WIN32
     DWORD avail = 0, got = 0;
     if (!s->rd) return false;
-    if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL)) { CloseHandle(s->rd); s->rd = NULL; return false; }
+    if (!PeekNamedPipe(s->rd, NULL, 0, NULL, &avail, NULL)) { ps_rd_close(s); return false; }
     if (avail == 0) return false;
-    if (!ReadFile(s->rd, tmp, avail > max ? (DWORD)max : avail, &got, NULL) || got == 0) return false;
+    static HANDLE done = NULL;   /* the pipe is one that can be waited for, so a read needs an event even when the bytes are there */
+    if (!done && !(done = CreateEventW(NULL, TRUE, FALSE, NULL))) return false;
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    ov.hEvent = done;
+    if (!ReadFile(s->rd, tmp, avail > max ? (DWORD)max : avail, NULL, &ov) && GetLastError() != ERROR_IO_PENDING) return false;
+    if (!GetOverlappedResult(s->rd, &ov, &got, TRUE) || got == 0) return false;
     ps_add(s, tmp, got);
 #else
     if (s->fd < 0) return false;
@@ -12841,8 +12865,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     SECURITY_ATTRIBUTES sa;
     sa.nLength = sizeof(sa); sa.lpSecurityDescriptor = NULL; sa.bInheritHandle = TRUE;
     HANDLE rd = NULL, wr = NULL, in_rd = NULL, in_wr = NULL;
-    if (!CreatePipe(&rd, &wr, &sa, PROC_PIPE_SIZE)) { xfree(wapp); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
-    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    if (!proc_wait_pipe(&rd, &wr, &sa)) { xfree(wapp); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
     if (rw) {   /* the program's input: a pipe whose write end stays with us */
         if (!CreatePipe(&in_rd, &in_wr, &sa, 65536)) { CloseHandle(rd); CloseHandle(wr); xfree(wapp); xfree(wcl); xfree(wcwd); return ps_no_start("could not start the program"); }
         SetHandleInformation(in_wr, HANDLE_FLAG_INHERIT, 0);
@@ -13623,21 +13646,34 @@ static volatile sig_atomic_t g_sig_which = 0;   /* 0 none, 1 SIGINT, 2 SIGTERM, 
 static bool g_sig_installed = false;
 static const char* const g_sig_names[] = { "", "SIGINT", "SIGTERM", "CTRL_C", "CTRL_BREAK", "CLOSE", "STOP" };
 
+/* What wakes the event loop from outside the program's own thread: a stop request. Made when a loop first watches one. */
 #ifdef _WIN32
+static HANDLE g_ev_wake = NULL;
+static void ev_wake(void) { if (g_ev_wake) SetEvent(g_ev_wake); }
 static BOOL WINAPI sig_ctrl(DWORD t) {
     if (t == CTRL_CLOSE_EVENT || t == CTRL_LOGOFF_EVENT || t == CTRL_SHUTDOWN_EVENT) {
         if (!g_sig_which) g_sig_which = 5;
+        ev_wake();
         Sleep(4000);   /* the system ends the program when this returns: give it time to finish its work */
         return TRUE;
     }
     if (g_sig_which) return FALSE;   /* second request: the default action ends the program */
     g_sig_which = (t == CTRL_BREAK_EVENT) ? 4 : 3;
+    ev_wake();
     return TRUE;
 }
 #else
+static int g_ev_wake[2] = { -1, -1 };
+static void ev_wake(void) {   /* also called in a signal handler: write only */
+    int keep = errno;
+    char c = 1;
+    if (g_ev_wake[1] >= 0 && write(g_ev_wake[1], &c, 1) < 0) {}   /* full: it will wake anyway */
+    errno = keep;
+}
 static void sig_handler(int sig) {
     if (g_sig_which) { signal(sig, SIG_DFL); raise(sig); return; }
     g_sig_which = (sig == SIGINT) ? 1 : 2;
+    ev_wake();
 }
 #endif
 
@@ -14340,6 +14376,9 @@ HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
         if (c != NS_INVALID) {
             int cs = ns_alloc(false, 0, 2);
             if (cs < 0) { ns_closesock(c); return NS_FAILED(s->name, "too many open sockets (128)"); }
+#ifdef _WIN32
+            WSAEventSelect(c, NULL, 0);   /* it took over the listener's event, if the event loop watches that */
+#endif
             ns_tune(c);
 #ifdef TCP_NODELAY
             { int one = 1; setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one); }
@@ -14910,6 +14949,344 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
             return out;   /* nothing real to wait for, and a fake never really waits */
         }
         if (dl >= 0 && rt_mono_ms() >= dl) return out;
+    }
+}
+
+
+/* ---------------------------------------------------------------- the event loop (sys.events, event.fake(clock))
+   next(ms) sleeps in ONE system wait until something watched is ready, a timer is due or the time is up, and gives one event.Event.
+   A turn looks at every source without waiting (the sources take turns, so a busy one cannot starve the rest), and only when none is ready
+   it waits: Linux and macOS in poll, Windows in WaitForMultipleObjects. Readiness is always looked at again after a wait, so what woke it
+   never matters and a wake that finds nothing goes back to sleep. sys.events is one loop for the whole program; each fake has its own, moves its
+   clock instead of waiting, and may only watch fakes (as a real one only real things). */
+enum { EV_NET = 1, EV_PROC, EV_TIMER, EV_SIGNAL };
+typedef struct {
+    int kind;
+    int64_t id;
+    bool unknown;           /* the id was not open when it was given: reported once, so the program's next call says why */
+    bool told;              /* a program's end, or a stop request, was reported: it is reported once */
+    bool ready;             /* EV_NET, real: what the last look at the sockets said */
+    int64_t every, due;     /* EV_TIMER, in microseconds */
+    HuaVal* from;           /* a fake source: its capability, which must stay alive */
+} EvSrc;
+typedef struct { EvSrc* src; int n, room, at; int64_t timers; HuaVal* clock; } EvLoop;   /* clock: a fake's; NULL for the real loop */
+static EvLoop g_ev;
+
+HuaVal hua_sys_events(void) { return make_cap(CAP_EVENTS); }
+
+HuaVal hua_event_fake(HuaVal clock) {
+    if (clock.tag != HUA_CAP || !clock.as.cap->has_fake_ms) hua_fault("R814", "event.fake needs a fake clock: event.fake(time.fake_clock(0))");
+    HuaVal v = make_cap(CAP_EVENTS);
+    EvLoop* lp = (EvLoop*)xmalloc(sizeof *lp);
+    memset(lp, 0, sizeof *lp);
+    lp->clock = make_cap_box(clock);
+    v.as.cap->ptr = lp;
+    v.as.cap->is_fake = true;
+    return v;
+}
+
+static void ev_loop_gone(HuaCap* c) {
+    EvLoop* lp = (EvLoop*)c->ptr;
+    if (!lp) return;
+    c->ptr = NULL;
+    for (int i = 0; i < lp->n; i++) drop_cap_box(lp->src[i].from);
+    drop_cap_box(lp->clock);
+    xfree(lp->src);
+    xfree(lp);
+}
+
+static EvLoop* ev_loop(HuaVal cap) {
+    if (cap.tag != HUA_CAP || cap.as.cap->kind != CAP_EVENTS) hua_tag_fault("an event loop", cap);
+    return cap.as.cap->ptr ? (EvLoop*)cap.as.cap->ptr : &g_ev;
+}
+
+static EvSrc* ev_add(EvLoop* lp, int kind, int64_t id) {
+    if (lp->n == lp->room) {
+        int room = lp->room ? lp->room * 2 : 16;
+        size_t was = (size_t)lp->n * sizeof(EvSrc);
+        EvSrc* more = (EvSrc*)(lp->clock ? xmalloc((size_t)room * sizeof(EvSrc)) : malloc((size_t)room * sizeof(EvSrc)));   /* the real loop outlives every example */
+        if (!more) hua_fault("R809", "out of memory");
+        if (was) memcpy(more, lp->src, was);
+        if (lp->clock) xfree(lp->src); else free(lp->src);
+        lp->src = more;
+        lp->room = room;
+    }
+    EvSrc* s = &lp->src[lp->n++];
+    memset(s, 0, sizeof *s);
+    s->kind = kind;
+    s->id = id;
+    return s;
+}
+
+static EvSrc* ev_find(EvLoop* lp, int kind, int64_t id) {
+    for (int i = 0; i < lp->n; i++) if (lp->src[i].kind == kind && lp->src[i].id == id) return &lp->src[i];
+    return NULL;
+}
+
+static void ev_same_kind(EvLoop* lp, bool fake, const char* what) {
+    char why[160];
+    if (fake == (lp->clock != NULL)) return;
+    snprintf(why, sizeof why, fake ? "sys.events cannot watch a fake %s: use event.fake(clock)" : "event.fake cannot watch a real %s: use sys.events", what);
+    hua_fault("R814", why);
+}
+
+HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, ns_cap_fake(net), "network");
+    if (ev_find(lp, EV_NET, id.as.i)) return hua_nothing();
+    EvSrc* s = ev_add(lp, EV_NET, id.as.i);
+    s->unknown = !ns_get(net, id, NULL);
+    if (lp->clock) s->from = make_cap_box(net);
+    return hua_nothing();
+}
+
+HuaVal hua_event_watch_proc(HuaVal cap, HuaVal runner, HuaVal id) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, runner.tag == HUA_CAP && runner.as.cap->fake_procs != NULL, "runner");
+    if (ev_find(lp, EV_PROC, id.as.i)) return hua_nothing();
+    EvSrc* s = ev_add(lp, EV_PROC, id.as.i);
+    s->unknown = !ps_get(id);
+    if (lp->clock) s->from = make_cap_box(runner);
+    return hua_nothing();
+}
+
+HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch) {
+    EvLoop* lp = ev_loop(cap);
+    ev_same_kind(lp, watch.tag == HUA_CAP && watch.as.cap->is_fake, "stop signal");
+    if (!lp->clock) {
+        if (ev_find(lp, EV_SIGNAL, 0)) return hua_nothing();
+#ifdef _WIN32
+        if (!g_ev_wake) g_ev_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+#else
+        int fd[2];
+        if (g_ev_wake[0] < 0 && pipe(fd) == 0) {
+            for (int i = 0; i < 2; i++) { fcntl(fd[i], F_SETFD, FD_CLOEXEC); fcntl(fd[i], F_SETFL, fcntl(fd[i], F_GETFL) | O_NONBLOCK); }
+            g_ev_wake[0] = fd[0];
+            g_ev_wake[1] = fd[1];
+        }
+#endif
+    }
+    EvSrc* s = ev_add(lp, EV_SIGNAL, 0);
+    if (lp->clock) s->from = make_cap_box(watch);
+    return hua_nothing();
+}
+
+static int64_t ev_now(EvLoop* lp) { return lp->clock ? hua_clock_mono_us(*lp->clock) : rt_mono_us(); }
+
+/* Every `ms` from now on, until the program ends. One that was missed is not made up for: the next is due at the next multiple. */
+HuaVal hua_event_timer(HuaVal cap, HuaVal ms) {
+    EvLoop* lp = ev_loop(cap);
+    if (ms.as.i < 1 || ms.as.i > 1000LL * 60 * 60 * 24 * 366) hua_fault("R814", "a timer takes 1 millisecond to 366 days");
+    EvSrc* s = ev_add(lp, EV_TIMER, ++lp->timers);
+    s->every = ms.as.i * 1000;
+    s->due = ev_now(lp) + s->every;
+    return hua_int(s->id);
+}
+
+/* Is there something for the program to take from it now: a whole line, or anything once it has ended? */
+static bool ev_proc_output(PsSlot* p) {
+    if (p->fake) return !p->adopted && p->fakepos < p->fakelen;
+    if (p->adopted || p->len == 0) return false;
+    return p->state != 0 || p->len >= PS_BUF_CAP || memchr(p->buf, '\n', p->len) != NULL;
+}
+static bool ev_proc_ended(PsSlot* p) {
+    if (p->state != 0) return true;
+    return p->fake && !p->adopted && (!p->rw || p->in_closed);   /* a fake one ends when its output was taken */
+}
+
+/* Looks at every source without waiting. Drops what the program closed. */
+static void ev_look(EvLoop* lp) {
+    int keep = 0, at = 0;
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        bool gone = false;
+        if (s->kind == EV_NET) gone = !s->unknown && !ns_get_raw(s->id, NULL);
+        else if (s->kind == EV_PROC && !s->unknown) {
+            PsSlot* p = ps_get(hua_int(s->id));
+            if (p) ps_pump(p); else gone = true;
+        }
+        if (gone) { drop_cap_box(s->from); continue; }
+        if (i < lp->at) at++;
+        if (keep != i) lp->src[keep] = *s;
+        keep++;
+    }
+    lp->n = keep;
+    lp->at = at;
+    if (lp->clock) return;
+    ns_pollfd pf[NS_SLOTS];
+    EvSrc* who[NS_SLOTS];
+    int np = 0;
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        s->ready = false;
+        NsSlot* n = s->kind == EV_NET && !s->unknown ? ns_get_raw(s->id, NULL) : NULL;
+        if (!n || np == NS_SLOTS) continue;
+        memset(&pf[np], 0, sizeof pf[np]);
+        pf[np].fd = n->sock;
+        pf[np].events = n->pending ? POLLOUT : POLLIN;
+        who[np++] = s;
+    }
+    if (np > 0 && ns_poll(pf, np, 0) > 0)
+        for (int i = 0; i < np; i++) who[i]->ready = pf[i].revents != 0;
+}
+
+static bool ev_ready(EvLoop* lp, EvSrc* s, int64_t now) {
+    if (s->unknown) return true;
+    if (s->kind == EV_NET) return lp->clock ? ns_fake_ready(ns_get_raw(s->id, NULL)) : s->ready;
+    if (s->kind == EV_TIMER) return now >= s->due;
+    if (s->kind == EV_SIGNAL) return !s->told && (s->from ? sig_get(*s->from) : (int)g_sig_which) != 0;
+    PsSlot* p = ps_get(hua_int(s->id));
+    return ev_proc_output(p) || (!s->told && ev_proc_ended(p));
+}
+
+/* The event of a source that is ready, and what giving it changes. */
+static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
+    EvSrc* s = &lp->src[i];
+    HuaVal id = hua_int(s->id);
+    lp->at = i + 1;
+    if (s->kind == EV_TIMER) {
+        s->due += ((now - s->due) / s->every + 1) * s->every;
+        return hua_choice_named("event.Timer", 3, "id", 1, id);
+    }
+    if (s->kind == EV_SIGNAL) { s->told = true; return hua_choice_of("event.Stop", 5, 0); }
+    int kind = s->kind;
+    if (s->unknown) {
+        drop_cap_box(s->from);
+        memmove(s, s + 1, (size_t)(lp->n - i - 1) * sizeof *s);
+        lp->n--;
+        lp->at = i;
+    } else if (kind == EV_PROC && ev_proc_ended(ps_get(id))) s->told = true;
+    if (kind == EV_NET) return hua_choice_named("event.Net", 1, "id", 1, id);
+    return hua_choice_named("event.Proc", 2, "id", 1, id);
+}
+
+#ifdef HUA_EV_TRACE
+static long g_ev_wakes = 0;   /* tests: how often the system wait came back */
+static void ev_trace(void) { fprintf(stderr, "ev: wake %ld\n", ++g_ev_wakes); }
+#else
+#define ev_trace() ((void)0)
+#endif
+
+/* The one wait: until something watched may be ready, or `until` (microseconds on rt_mono_us; -1: no limit). */
+#ifdef _WIN32
+static void ev_wait(EvLoop* lp, int64_t until) {
+    static HANDLE tick = NULL, net = NULL, out = NULL;   /* a timer; one event for all sockets; one for all pipes */
+    HANDLE on[MAXIMUM_WAIT_OBJECTS];
+    DWORD n = 0;
+    bool unseen = false;   /* something here cannot be waited for: look again soon */
+    if (!net) { net = CreateEventW(NULL, TRUE, FALSE, NULL); out = CreateEventW(NULL, TRUE, FALSE, NULL); }
+    if (!tick) tick = CreateWaitableTimerExW(NULL, NULL, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, Windows 10 1803 */, TIMER_ALL_ACCESS);
+    if (!tick) tick = CreateWaitableTimerExW(NULL, NULL, 0, TIMER_ALL_ACCESS);
+    if (!net || !out || !tick) { Sleep(5); return; }
+    ResetEvent(net);
+    ResetEvent(out);
+    bool nets = false, outs = false;
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        if (s->kind == EV_NET) {
+            /* asked anew each time: the system then says at once what is ready already, so nothing is lost since the look */
+            NsSlot* k = ns_get_raw(s->id, NULL);
+            if (WSAEventSelect(k->sock, net, k->pending ? FD_CONNECT : FD_ACCEPT | FD_READ | FD_CLOSE) == 0) nets = true; else unseen = true;
+        } else if (s->kind == EV_PROC) {
+            PsSlot* p = ps_get(hua_int(s->id));
+            if (p->state == 0) { if (n < MAXIMUM_WAIT_OBJECTS - 4) on[n++] = p->proc; else unseen = true; }
+            if (p->rd && !p->told) {
+                char none;
+                p->told = (OVERLAPPED*)calloc(1, sizeof(OVERLAPPED));
+                if (!p->told) { unseen = true; continue; }
+                p->told->hEvent = out;
+                if (!ReadFile(p->rd, &none, 0, NULL, p->told) && GetLastError() != ERROR_IO_PENDING) { free(p->told); p->told = NULL; unseen = true; }
+            }
+            if (p->told) outs = true;
+        }
+    }
+    /* starting a read clears `out`, also when an earlier one had just ended: see for each whether it is over */
+    bool over = false;
+    for (int i = 0; outs && i < lp->n; i++) {
+        PsSlot* p = lp->src[i].kind == EV_PROC ? ps_get(hua_int(lp->src[i].id)) : NULL;
+        if (p && p->told && HasOverlappedIoCompleted(p->told)) { free(p->told); p->told = NULL; over = true; }
+    }
+    if (over) return;
+    if (nets) on[n++] = net;
+    if (outs) on[n++] = out;
+    if (g_ev_wake) on[n++] = g_ev_wake;
+    int64_t left = until < 0 ? -1 : until - rt_mono_us();
+    if (until >= 0 && left <= 0) return;
+    if (unseen && (left < 0 || left > 20000)) left = 20000;
+    if (left >= 0) {
+        LARGE_INTEGER t;
+        t.QuadPart = -left * 10;
+        SetWaitableTimer(tick, &t, 0, NULL, NULL, FALSE);
+        on[n++] = tick;
+    }
+    if (WaitForMultipleObjects(n, on, FALSE, INFINITE) == WAIT_FAILED) Sleep(5);
+    ev_trace();
+}
+#else
+static void ev_wait(EvLoop* lp, int64_t until) {
+    static struct pollfd* pf = NULL;
+    static int room = 0;
+    int n = 0;
+    bool unseen = false;   /* a program whose end the system cannot tell us: look again soon */
+    if (lp->n * 2 + 1 > room) {
+        room = lp->n * 2 + 32;
+        pf = (struct pollfd*)realloc(pf, (size_t)room * sizeof *pf);
+        if (!pf) hua_fault("R809", "out of memory");
+    }
+#define EV_FD(f, e) (pf[n].fd = (f), pf[n].events = (e), pf[n].revents = 0, n++)
+    for (int i = 0; i < lp->n; i++) {
+        EvSrc* s = &lp->src[i];
+        if (s->kind == EV_NET) {
+            NsSlot* k = ns_get_raw(s->id, NULL);
+            EV_FD(k->sock, k->pending ? POLLOUT : POLLIN);
+        } else if (s->kind == EV_PROC) {
+            PsSlot* p = ps_get(hua_int(s->id));
+            if (p->adopted) {
+                if (p->state == 0) { if (p->fd >= 0) EV_FD(p->fd, POLLIN); else unseen = true; }
+                continue;
+            }
+            if (p->fd >= 0) EV_FD(p->fd, POLLIN);
+            if (p->state != 0) continue;
+            if (p->end_fd == 0) {
+                int fd = ad_watch(p->pid);
+                if (fd == -2) return;   /* it has just ended: the next look finds it */
+                if (fd >= 0) fcntl(fd, F_SETFD, FD_CLOEXEC);
+                p->end_fd = fd < 0 ? -1 : fd + 1;
+            }
+            if (p->end_fd > 0) EV_FD(p->end_fd - 1, POLLIN); else unseen = true;
+        }
+    }
+    if (g_ev_wake[0] >= 0) EV_FD(g_ev_wake[0], POLLIN);
+#undef EV_FD
+    int64_t left = until < 0 ? -1 : until - rt_mono_us();
+    if (until >= 0 && left <= 0) return;
+    if (unseen && (left < 0 || left > 20000)) left = 20000;
+    poll(pf, (nfds_t)n, left < 0 ? -1 : left > 2000000000LL ? 2000000 : (int)((left + 999) / 1000));
+    ev_trace();
+    char junk[64];
+    while (g_ev_wake[0] >= 0 && read(g_ev_wake[0], junk, sizeof junk) > 0) {}
+}
+#endif
+
+HuaVal hua_event_next(HuaVal cap, HuaVal ms) {
+    EvLoop* lp = ev_loop(cap);
+    int64_t now = ev_now(lp);
+    int64_t until = ms.as.i < 0 ? -1 : now + (ms.as.i > 1000000000000LL ? 1000000000000LL : ms.as.i) * 1000;
+    for (;;) {
+        ev_look(lp);
+        now = ev_now(lp);
+        if (lp->at >= lp->n) lp->at = 0;
+        int64_t first = until;
+        for (int k = 0; k < lp->n; k++) {
+            int i = (lp->at + k) % lp->n;
+            if (ev_ready(lp, &lp->src[i], now)) return ev_give(lp, i, now);
+            if (lp->src[i].kind == EV_TIMER && (first < 0 || lp->src[i].due < first)) first = lp->src[i].due;
+        }
+        if (until >= 0 && now >= until) return hua_choice_of("event.Idle", 6, 0);
+        if (until < 0 && lp->n == 0) hua_fault("R814", "event.next(-1) would wait for ever: nothing is watched (or all of it was closed) and there is no timer");
+        if (!lp->clock) { ev_wait(lp, first); continue; }
+        if (first < 0) return hua_choice_of("event.Idle", 6, 0);   /* nothing outside a fake can make anything ready */
+        hua_clock_sleep(*lp->clock, (first - now + 999) / 1000);
     }
 }
 

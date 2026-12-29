@@ -1,0 +1,168 @@
+// sys.events / event.fake: one wait for sockets, programs, a stop request and timers. The fakes move a fake clock, so nothing here sleeps.
+use event
+use net
+use proc
+use signal
+use time
+
+rule name(e event.Event) Text
+    when e
+        event.Ui(t) => f"ui {t}"
+        event.Net(id) => f"net {id > 0}"
+        event.Proc(id) => f"proc {id > 0}"
+        event.Timer(id) => f"timer {id}"
+        event.Plugin(id, n) => f"plugin {id} {n}"
+        event.Stop => "stop"
+        event.Idle => "idle"
+    end
+end
+
+>> name(event.Ui("quit")) == "ui quit"
+>> name(event.Plugin(3, 7)) == "plugin 3 7"
+>> name(event.Stop) == "stop"
+>> event.Timer(2) == event.Timer(2)
+>> event.Timer(2) != event.Proc(2)
+>> Text(event.Net(4)) == "event.Net(4)"
+
+// two timers: which one, and when
+rule beats(n Int) [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    start = clock.mono_ms()
+    ev.timer(30)
+    ev.timer(50)
+    out = [Text]()
+    each i from 0..n
+        e = ev.next(-1)
+        out.add(f"{name(e)} at {clock.mono_ms() - start}")
+    end
+    out
+end
+
+>> beats(5) == ["timer 1 at 30", "timer 2 at 50", "timer 1 at 60", "timer 1 at 90", "timer 2 at 100"]
+
+// the time runs out first; 0 does not wait
+rule idle() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    start = clock.mono_ms()
+    ev.timer(100)
+    out = [name(ev.next(0)), name(ev.next(40))]
+    out.add(Text(clock.mono_ms() - start))
+    out.add(name(ev.next(60)))
+    out
+end
+
+>> idle() == ["idle", "idle", "40", "timer 1"]
+
+// a missed turn is not made up for, and the beat stays on its multiples
+rule missed() [Text]
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    start = clock.mono_ms()
+    ev.timer(10)
+    clock.sleep(35)
+    out = [name(ev.next(0)), name(ev.next(0)), name(ev.next(-1))]
+    out.add(Text(clock.mono_ms() - start))
+    out
+end
+
+>> missed() == ["timer 1", "idle", "timer 1", "40"]
+
+// a listener, then the connection; it stays ready until it is read, and a closed id is no longer watched
+rule talk() [Text] fails net.Error
+    n = net.fake()
+    ev = event.fake(time.fake_clock(0))
+    srv = n.listen("127.0.0.1:80")?
+    defer n.close(srv)
+    ev.watch_net(n, srv)
+    out = [name(ev.next(-1))]
+    a = n.connect("127.0.0.1:80", 0)?
+    defer n.close(a)
+    out.add(Text(ev.next(-1) == event.Net(srv)))
+    b = n.accept(srv, 0)?
+    defer n.close(b)
+    ev.watch_net(n, b)
+    ev.watch_net(n, b)
+    out.add(name(ev.next(5)))
+    n.write(a, "hello")?
+    out.add(Text(ev.next(-1) == event.Net(b)))
+    out.add(Text(ev.next(-1) == event.Net(b)))
+    out.add(n.read(b, 100, 0)?.as_text.or("?"))
+    out.add(name(ev.next(5)))
+    n.close(b)
+    out.add(name(ev.next(5)))
+    Pass(out)
+end
+
+>> talk() == Pass(["idle", "true", "idle", "true", "true", "hello", "idle", "idle"])
+
+// a program: its output, and its end once
+rule child() [Text]
+    r = proc.fake({"list": "one\ntwo\n", "quiet": ""})
+    ev = event.fake(time.fake_clock(0))
+    a = r.start("list", [Text](), "")
+    b = r.start("quiet", [Text](), "")
+    ev.watch_proc(r, a)
+    ev.watch_proc(r, b)
+    out = [Text(ev.next(-1) == event.Proc(a)), Text(ev.next(-1) == event.Proc(b))]
+    out.add(r.read_line(a).or("?"))
+    out.add(Text(ev.next(-1) == event.Proc(a)))
+    out.add(r.poll(a))
+    out.add(name(ev.next(-1)))
+    r.close(a)
+    r.close(b)
+    out
+end
+
+>> child() == ["true", "true", "one", "true", "two\n", "idle"]
+
+// a program that did not start (id 0) is reported once, so that `state` can say why
+rule not_started() [Text]
+    r = proc.fake({"a": ""})
+    ev = event.fake(time.fake_clock(0))
+    id = r.start("b", [Text](), "")
+    ev.watch_proc(r, id)
+    out = [Text(ev.next(-1) == event.Proc(0)), r.state(id)]
+    ev.timer(5)
+    out.add(name(ev.next(-1)))
+    r.close(id)
+    out
+end
+
+>> not_started() == ["true", "failed:no fake command matched", "timer 1"]
+
+// a stop request, once
+rule stopped() [Text]
+    w = signal.fake()
+    ev = event.fake(time.fake_clock(0))
+    ev.watch_signal(w)
+    out = [name(ev.next(-1))]
+    w.trigger("SIGTERM")
+    out.add(name(ev.next(-1)))
+    out.add(name(ev.next(-1)))
+    out
+end
+
+>> stopped() == ["idle", "stop", "idle"]
+
+// a source that is always ready does not starve the others
+rule fair() [Text] fails net.Error
+    n = net.fake()
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    srv = n.listen("127.0.0.1:80")?
+    defer n.close(srv)
+    a = n.connect("127.0.0.1:80", 0)?
+    defer n.close(a)
+    ev.watch_net(n, srv)
+    ev.timer(10)
+    out = [Text]()
+    each i from 0..4
+        out.add(name(ev.next(-1)))
+        clock.sleep(10)
+    end
+    Pass(out)
+end
+
+>> fair() == Pass(["net true", "timer 1", "net true", "timer 1"])

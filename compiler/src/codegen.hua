@@ -3550,12 +3550,21 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if fname == "signals"
                             return "hua_sys_signals()"
                         end
+                        if fname == "events"
+                            return "hua_sys_events()"
+                        end
                         if fname == "vars"
                             return "hua_sys_vars()"
                         end
                         if fname == "secrets"
                             return "hua_sys_secrets()"
                         end
+                    end
+                    if bname == "event" and fname in ["Stop", "Idle"] and not (bname in ctx.locals) and not ctx.mods.contains(bname)
+                        if fname == "Stop"
+                            return "hua_choice_of(\"event.Stop\", 5LL, 0LL)"
+                        end
+                        return "hua_choice_of(\"event.Idle\", 6LL, 0LL)"
                     end
                     if bname == "json" and fname == "Null" and not (bname in ctx.locals) and not ctx.mods.contains(bname)
                         return "hua_nothing()"
@@ -3988,6 +3997,19 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "signal" and mname == "fake" and args.len == 0
                                 return "hua_signal_fake()"
                             end
+                            if bname == "event" and mname == "fake" and args.len == 1
+                                return f"hua_event_fake({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "event" and mname == "Ui" and args.len == 1
+                                return f"hua_choice_named(\"event.Ui\", 0LL, \"text\", 1LL, {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "event" and mname in ["Net", "Proc", "Timer"] and args.len == 1
+                                ev_tag = ["Net", "Proc", "Timer"].index_of(mname).or(0) + 1
+                                return f"hua_choice_named(\"event.{mname}\", {ev_tag}LL, \"id\", 1LL, {_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "event" and mname == "Plugin" and args.len == 2
+                                return f"hua_choice_named(\"event.Plugin\", 4LL, \"id|count\", 2LL, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            end
                             if bname == "jobs" and mname == "fake" and args.len == 0
                                 return "hua_jobs_fake(hua_map_new())"
                             end
@@ -4146,6 +4168,14 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if ctx.prog.exprs[base_id].ty == "env.Env" and mname == "get" and args.len == 1
                         return f"hua_env_get({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if ctx.prog.exprs[base_id].ty == "event.Loop"
+                        if mname in ["next", "timer", "watch_signal"] and args.len == 1
+                            return f"hua_event_{mname}({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        if mname in ["watch_net", "watch_proc"] and args.len == 2
+                            return f"hua_event_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                        end
                     end
                     if ctx.prog.exprs[base_id].ty == "signal.Watch"
                         if mname in ["requested", "reason"] and args.len == 0
@@ -5805,7 +5835,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                         cond = f"w_{sid}.tag == HUA_OPT && !w_{sid}.as.opt.has"
                     else
                         rt_name = arm.pat_name
-                        if arm.pat_mod == "fs" or arm.pat_mod == "ai" or arm.pat_mod == "regex" or arm.pat_mod == "http" or arm.pat_mod == "net" or arm.pat_mod == "gzip"
+                        if arm.pat_mod == "fs" or arm.pat_mod == "ai" or arm.pat_mod == "regex" or arm.pat_mod == "http" or arm.pat_mod == "net" or arm.pat_mod == "gzip" or arm.pat_mod == "event"
                             rt_name = f"{arm.pat_mod}.{arm.pat_name}"
                         end
                         cond = f"w_{sid}.tag == HUA_DATA && strcmp(w_{sid}.as.d->name, \"{rt_name}\") == 0"

@@ -840,6 +840,32 @@
 
 ## FM Capabilities & Stdlib
 - `signal` (clean shutdown): `w = sys.signals` (`signal.Watch`; or `signal.fake()` -> `signal.Watch`) installs handlers for SIGINT and SIGTERM (Windows: Ctrl-C, Ctrl-Break, window close) only when evaluated; `w.requested()` -> `Bool` (sticky), `w.wait(ms)` -> `Bool` (`-1` = no limit), `w.reason()` -> `Text` (`""`, `SIGINT`, `SIGTERM`, `CTRL_C`, `CTRL_BREAK`, `CLOSE`, `STOP`), `w.trigger(name)` -> `Nothing` (how a fake gets a stop; on the real one the program asks itself). The first request only sets the flag; a second one while it is pending ends the program at once. A plugin takes `signal.Watch` and lists `signal` in `needs`.
+#### topic event
+## FM Core (Always Loaded)
+- **Syntax & Blocks:**
+  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
+  - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
+- **Types & Values:**
+  - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
+  - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
+- **Control Flow & Traps:**
+  - `if` is a statement, not a value. Value-returning rules must return on every path.
+  - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
+  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
+  - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
+  - Bind side-effect calls (`v = xs.pop()`) first.
+  - Inline rules: `xs.keep(x => x > n)`, `.map`, `.any`, `.all`, `xs.fold(0, (a, x) => a + x)`.
+  - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
+
+## FM Capabilities & Stdlib
+- `event` (one wait for sockets, programs, a stop request and timers): `ev = sys.events` (`event.Loop`) or `event.fake(clock)` -> `event.Loop` (watches fakes, moves the fake clock, never sleeps); `ev.watch_net(n, id)` -> `Nothing`, `ev.watch_proc(runner, id)` -> `Nothing`, `ev.watch_signal(w)` -> `Nothing`, `ev.timer(ms)` -> `Int` (repeats), `ev.next(ms)` -> `event.Event` (`-1` = no limit, `0` = do not wait).
+- Cases: `event.Net(id)`, `event.Proc(id)`, `event.Timer(id)`, `event.Stop`, `event.Idle` (time ran out), `event.Ui(text)`, `event.Plugin(id, count)`. Take what is there (`n.read`, `runner.poll`), or the same event comes again; a failure is the value of that call.
 #### topic dialogs
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**

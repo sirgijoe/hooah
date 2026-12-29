@@ -1,0 +1,45 @@
+# One event loop (Dec 2026), Windows twin of run.sh. Usage: run.ps1 [seconds of idling, default 3]
+param([int]$Secs = 3)
+$ErrorActionPreference = "Continue"
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
+Set-Location -LiteralPath $Root
+$Hua = Join-Path $Root "hua.cmd"
+$D = Join-Path $Root "compiler\tests\events"
+$T = Join-Path $Root "build\events_win"
+if (Test-Path -LiteralPath $T) { Remove-Item -LiteralPath $T -Recurse -Force }
+New-Item -ItemType Directory -Force $T | Out-Null
+$fail = 0; $n = 0
+function Ok($good, $what) { $script:n++; if (-not $good) { Write-Host "FAIL events (Windows): ${what}: $((($script:out) | Where-Object { $_ -notmatch '^ok ' } | Select-Object -First 6) -join ' | ')"; $script:fail = 1 } }
+function Run($exe, [string]$line) { $script:out = @(& cmd /c "`"$exe`" $line 2>&1" | ForEach-Object { "$_" }); $script:rc = $LASTEXITCODE }
+function Oks($count, $what) { Ok ($rc -eq 0 -and @($out | Where-Object { $_ -match '^ok ' }).Count -eq $count -and -not ($out -match '^FAIL')) $what }
+
+Run $Hua "run `"$D\clock_us.hua`""; Ok ($out -contains "clock_us ok") "clock_us"
+$Live = Join-Path $T "live.exe"
+Run $Hua "build `"$D\live.hua`" -o `"$Live`""; Ok ($rc -eq 0) "live.hua builds"
+Run $Live "mixed live.exe"; Oks 23 "a socket, a child and a timer in one wait"
+Run $Live "many live.exe"; Oks 1 "40 connections and 12 children"
+
+# idle: no processor time at all
+$p = Start-Process -FilePath $Live -ArgumentList "idle", "live.exe", ($Secs * 1000 + 3000) -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"
+$null = $p.Handle
+for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
+Start-Sleep -Milliseconds 300
+$p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds
+Start-Sleep -Seconds $Secs
+$p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds
+[void]$p.WaitForExit(20000)
+$out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode
+Oks 1 "idle"
+Ok ($b - $a -lt 1) "idle for $Secs s took $($b - $a) ms of processor time"
+
+$Break = Join-Path $Root "build\signal_win\send_break.exe"   # made by the signal_win suite, which runs earlier
+if (Test-Path -LiteralPath $Break) { Run $Break "`"$Live`" clean `"$T\ready.txt`""; Ok ($out -contains "OK clean" -and ($out -match '^ok a stop request wakes the wait \(CTRL_BREAK\)')) "Ctrl-Break wakes the wait" }
+else { Write-Host "SKIP events: Ctrl-Break (run the signal_win suite first)" }
+
+Run $Hua "build `"$D\faults.hua`" -o `"$T\faults.exe`""
+$i = 0
+foreach ($want in "would wait for ever", "would wait for ever", "cannot watch a fake network", "cannot watch a real network", "1 millisecond to 366 days", "needs a fake clock") {
+    Run "$T\faults.exe" "$i"; Ok (($out -join "`n").Contains("fault[R814]") -and ($out -join "`n").Contains($want)) "faults $i"; $i++
+}
+if ($fail -eq 0) { Write-Host "PASS events ($n checks)" }
+exit $fail

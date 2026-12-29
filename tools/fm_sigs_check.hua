@@ -271,6 +271,24 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "dialogs:exts"
         return "[\"txt\"]"
     end
+    if key == "event:clock"
+        return "time.fake_clock(0)"
+    end
+    if key == "event:n"
+        return "net.fake()"
+    end
+    if key == "event:runner"
+        return "proc.fake({\"a\": \"\"})"
+    end
+    if key == "event:w"
+        return "signal.fake()"
+    end
+    if key == "event:u"
+        return "ui.fake([])"
+    end
+    if key == "event:ms" or key == "event:id"
+        return "1"
+    end
     if key == "hash:kind"
         return "\"sha256\""
     end
@@ -372,6 +390,9 @@ rule _receiver(chunk Text, obj Text) [Text]
     if key == "signal:w"
         return ["w", "w signal.Watch"]
     end
+    if key == "event:ev"
+        return ["ev", "ev event.Loop"]
+    end
     if key == "dialogs:d"
         return ["d", "d dialogs.Picker"]
     end
@@ -397,7 +418,7 @@ rule _chunk_use(chunk Text) [Text]
     if chunk == "proc"
         return ["proc", "jobs"]
     end
-    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "net", "signal", "dialogs", "hash", "math", "bits", "ai", "gzip", "env", "keyring", "ui", "fs", "io"]
+    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "net", "signal", "event", "dialogs", "hash", "math", "bits", "ai", "gzip", "env", "keyring", "ui", "fs", "io"]
         return [chunk]
     end
     if chunk == "fsstream"
@@ -645,7 +666,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     ]
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
-        "proc", "jobs", "net", "signal", "dialogs", "hash", "math", "bits",
+        "proc", "jobs", "net", "signal", "event", "dialogs", "hash", "math", "bits",
         "gzip", "env", "keyring", "ai", "ui", "io", "fs"
     ]
     disp_mods = [Text]()
@@ -996,7 +1017,7 @@ rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out i
     b_meths = [Text]()
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
-        "proc", "jobs", "net", "signal", "dialogs", "hash", "math", "bits",
+        "proc", "jobs", "net", "signal", "event", "dialogs", "hash", "math", "bits",
         "gzip", "env", "keyring", "ai", "ui", "io", "fs"
     ]
     total_b = 0

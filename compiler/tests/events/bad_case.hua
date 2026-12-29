@@ -1,0 +1,9 @@
+// A case the event type does not have.
+use event
+
+rule main(sys)
+    when sys.events.next(0)
+        event.Click(id) => sys.print(id)
+        _ => sys.print("other")
+    end
+end

@@ -1042,7 +1042,7 @@ rule _merged(a Text, b Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "env", "keyring"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -1086,6 +1086,8 @@ rule _std_mod_fns(m Text) [Text]
         fns = ["fake", "BadAddress", "Unreachable", "TimedOut", "Closed", "Failed"]
     else if m == "signal"
         fns = ["fake"]
+    else if m == "event"
+        fns = ["fake", "Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle"]
     else if m == "env" or m == "keyring"
         fns = ["fake"]
     else if m == "dialogs"
@@ -1452,7 +1454,7 @@ rule _when_missing(env Env, head_ty Text, arms [ast.ArmNode]) Text
     if variants.len > 0
         return _missing_of(names, variants)
     end
-    if head_ty == "json.Value"
+    if head_ty in ["json.Value", "event.Event"]
         return _missing_of(names, _stdlib_variants(head_ty))
     end
     ""
@@ -2458,6 +2460,7 @@ rule _recv_kind(bt Text) Text
         "jobs.Runner" => return "jobs"
         "net.Net" => return "net"
         "signal.Watch" => return "signal"
+        "event.Loop" => return "event"
         "env.Env" => return "env"
         "keyring.Keyring" => return "keyring"
         "ui.Ui" => return "ui"
@@ -2629,6 +2632,17 @@ rule _builtin_sig(kind Text, name Text) Text
         "signal.reason" => return "-"
         "signal.wait" => return "I"
         "signal.trigger" => return "T"
+        "event.next" => return "I"
+        "event.timer" => return "I"
+        "event.watch_net" => return "NN,I"
+        "event.watch_proc" => return "PR,I"
+        "event.watch_signal" => return "SW"
+        "mod:event.fake" => return "CK"
+        "mod:event.Ui" => return "T"
+        "mod:event.Net" => return "I"
+        "mod:event.Proc" => return "I"
+        "mod:event.Timer" => return "I"
+        "mod:event.Plugin" => return "I,I"
         "env.get" => return "T"
         "mod:env.fake" => return "TM"
         "mod:keyring.fake" => return "-"
@@ -2840,6 +2854,10 @@ rule _cls_name(c Text) Text
         "CR" => return "a list of rows"
         "DT" => return "time.DateTime"
         "HS" => return "hash.State"
+        "NN" => return "net.Net"
+        "PR" => return "proc.Runner"
+        "SW" => return "signal.Watch"
+        "CK" => return "time.Clock"
         "ER" => return "an error value (Text, a record or a choice)"
         "B" => return "Bool"
         "JL" => return "[json.Value]"
@@ -2899,6 +2917,10 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
             return not (_elem_type(aty) in ["Int", "Float", "Text", "Bool"])
         "DT" => return aty == "time.DateTime"
         "HS" => return aty == "hash.State"
+        "NN" => return aty == "net.Net"
+        "PR" => return aty == "proc.Runner"
+        "SW" => return aty == "signal.Watch"
+        "CK" => return aty == "time.Clock"
         "ER" => return not (_plain_type(aty) and aty != "Text")
         "B" => return aty == "Bool"
         "JL" => return _value_fits(aty, "[json.Value]")
@@ -5720,6 +5742,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "net.Net"
                     else if fname == "signals"
                         ty = "signal.Watch"
+                    else if fname == "events"
+                        ty = "event.Loop"
                     else if fname == "vars"
                         ty = "env.Env"
                     else if fname == "secrets"
@@ -5780,6 +5804,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                 else if bt == "StdMod:json" and fname == "Null"
                     ty = "json.Value"
+                else if bt == "StdMod:event" and fname in ["Stop", "Idle"]
+                    ty = "event.Event"
                 else if bt.starts_with("StdMod:")
                     ty = "Method"
                 else if bt == "json.Value"
@@ -6716,6 +6742,19 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "net.Error"
                     else if bt == "StdMod:signal" and mname == "fake"
                         ty = "signal.Watch"
+                    else if bt == "StdMod:event" and mname == "fake"
+                        ty = "event.Loop"
+                    else if bt == "StdMod:event" and mname in ["Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle"]
+                        if mname in ["Stop", "Idle"]
+                            prog.errors.add(f"line {ln}: `event.{mname}` holds no value; write it without parentheses")
+                        end
+                        ty = "event.Event"
+                    else if bt == "event.Loop" and mname == "next"
+                        ty = "event.Event"
+                    else if bt == "event.Loop" and mname == "timer"
+                        ty = "Int"
+                    else if bt == "event.Loop" and mname in ["watch_net", "watch_proc", "watch_signal"]
+                        ty = "Nothing"
                     else if bt == "StdMod:env" and mname == "fake"
                         ty = "env.Env"
                     else if bt == "StdMod:keyring" and mname == "fake"
@@ -7724,6 +7763,9 @@ rule _stdlib_variants(ty Text) [Text]
     if ty == "gzip.Error"
         return ["BadData", "TooBig"]
     end
+    if ty == "event.Event"
+        return ["Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle"]
+    end
     if ty == "json.Value"
         return ["Null", "Bool", "Int", "Float", "Text", "List", "Map"]
     end
@@ -7746,6 +7788,12 @@ rule _stdlib_variant_field_ty(pmod Text, name Text) Text
     end
     if pmod in ["fs", "ai", "regex", "http", "net", "gzip"]
         return "Text"
+    end
+    if pmod == "event"
+        if name == "Ui"
+            return "Text"
+        end
+        return "Int"
     end
     "?"
 end
@@ -7812,6 +7860,8 @@ rule _check_arm_names(prog ast.ProgramAst, env Env, arms [ast.ArmNode]) ast.Prog
             known = arm.pat_name in _stdlib_variants("net.Error")
         else if arm.pat_mod == "gzip"
             known = arm.pat_name in _stdlib_variants("gzip.Error")
+        else if arm.pat_mod == "event"
+            known = arm.pat_name in _stdlib_variants("event.Event")
         else if arm.pat_mod == "json"
             known = arm.pat_name in _stdlib_variants("json.Value")
         else if env.mods.contains(arm.pat_mod)
@@ -8039,6 +8089,18 @@ rule _pattern_arity(env Env, arm ast.ArmNode) Int
     end
     if arm.pat_mod == "gzip"
         if arm.pat_name in ["BadData", "TooBig"]
+            return 1
+        end
+        return -1
+    end
+    if arm.pat_mod == "event"
+        if arm.pat_name in ["Stop", "Idle"]
+            return 0
+        end
+        if arm.pat_name == "Plugin"
+            return 2
+        end
+        if arm.pat_name in _stdlib_variants("event.Event")
             return 1
         end
         return -1
@@ -8631,7 +8693,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                                 arm_env.names[pb] = _result_binder_ty(prog, env, head, arm.pat_name)
                             else if arm_mod == ""
                                 arm_env.names[pb] = _variant_field_ty(env, arm.pat_name, pbi)
-                            else if arm_mod in ["json", "fs", "ai", "regex", "http", "net", "gzip"] and not env.mods.contains(arm_mod)
+                            else if arm_mod in ["json", "fs", "ai", "regex", "http", "net", "gzip", "event"] and not env.mods.contains(arm_mod)
                                 arm_env.names[pb] = _stdlib_variant_field_ty(arm_mod, arm.pat_name)
                             else if env.mods.contains(arm_mod)
                                 arm_env.names[pb] = _mod_variant_field_ty(env, arm_mod, arm.pat_name, pbi)
@@ -8869,7 +8931,7 @@ end
 
 // The types of Hooah's own libraries a Cell may hold. A type that is not here, not a record or choice made of these, and not a scalar is
 // refused, so that a new kind of handle is never let in by default.
-CELL_PLAIN = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "NativeError", "json.Value", "hash.State", "fs.Info", "http.Response", "proc.Result", "time.DateTime", "net.Datagram", "ai.Error", "csv.Error", "fs.Error", "gzip.Error", "http.Error", "json.Error", "net.Error", "regex.Error"]
+CELL_PLAIN = ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "NativeError", "json.Value", "hash.State", "fs.Info", "http.Response", "proc.Result", "time.DateTime", "net.Datagram", "ai.Error", "csv.Error", "event.Event", "fs.Error", "gzip.Error", "http.Error", "json.Error", "net.Error", "regex.Error"]
 
 // Why a Cell cannot hold a value of type `t`; "" when it can. It holds plain data only, which is what keeps cells from ever pointing at
 // each other: the runtime frees by counting, and a circle would never be freed. A plugin handle is refused too: it is closed, not replaced.
@@ -12494,6 +12556,12 @@ rule builtin_signatures() [Text]
         "`n.peer(id)` -> `Text`",
         "`n.close(id)` -> `Nothing`",
         "`signal.fake()` -> `signal.Watch`",
+        "`event.fake(clock)` -> `event.Loop`",
+        "`ev.next(ms)` -> `event.Event`",
+        "`ev.timer(ms)` -> `Int`",
+        "`ev.watch_net(n, id)` -> `Nothing`",
+        "`ev.watch_proc(runner, id)` -> `Nothing`",
+        "`ev.watch_signal(w)` -> `Nothing`",
         "`w.requested()` -> `Bool`",
         "`w.wait(ms)` -> `Bool`",
         "`w.reason()` -> `Text`",

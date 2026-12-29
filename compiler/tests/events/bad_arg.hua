@@ -1,0 +1,5 @@
+// watch_net takes the network and one id.
+rule main(sys)
+    ev = sys.events
+    ev.watch_net(sys.proc, 1)
+end

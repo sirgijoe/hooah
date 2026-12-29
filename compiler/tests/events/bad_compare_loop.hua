@@ -1,0 +1,4 @@
+// A loop is a capability.
+rule main(sys)
+    sys.print(sys.events == sys.events)
+end
