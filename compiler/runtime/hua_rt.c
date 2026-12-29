@@ -3445,9 +3445,9 @@ static void rt_restore_console_cp(void) {
 static void rt_on_xfsz(int sig) { (void)sig; }
 #endif
 
-static void tmp_cleanup(void);
+static void tmp_at_exit(void);
 void hua_sys_init(int argc, char** argv) {
-    atexit(tmp_cleanup);   /* first in, so it runs last: files are closed by then */
+    atexit(tmp_at_exit);   /* first in, so it runs last: files are closed by then */
     hua_stack_init();
     g_argc = argc;
     g_argv = argv;
@@ -19155,6 +19155,10 @@ static HuaVal ffs_set_rights(HuaVal cap, HuaVal path, bool runnable) {
 typedef struct { char* path; } TmpItem;
 static TmpItem* g_tmp = NULL;
 static size_t g_tmp_n = 0, g_tmp_cap = 0;
+/* what removes the temporary files, set when the first one is made. Reached only through this pointer, so on Windows, where unused
+   code is dropped at the link, a program that makes none goes without it (about 6.6 KB); volatile, or the compiler sees its one value and calls it directly. */
+static void (*volatile g_tmp_end)(void) = NULL;
+static void tmp_at_exit(void) { if (g_tmp_end) g_tmp_end(); }
 
 static bool tmp_same(const char* a, const char* b) {
 #ifdef _WIN32
@@ -19250,6 +19254,7 @@ static void tmp_note(const char* path) {
     if (!p) hua_fault("R809", "out of memory");
     strcpy(p, path);
     g_tmp[g_tmp_n++].path = p;
+    g_tmp_end = tmp_cleanup;
 }
 
 static int tmp_make_folder(const CfAt* at) {

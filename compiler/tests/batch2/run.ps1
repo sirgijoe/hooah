@@ -92,6 +92,12 @@ foreach ($how in @(@("end", 0), @("exit", 3), @("fault", 1))) {
 }
 $env:TMP = $oldTmp
 }
+# a program that makes no temporary file is linked without the code that removes them (6.6 KB in every program, and `rec` 8% slower)
+$n++; [IO.File]::WriteAllText("$T\small.hua", "rule main(sys)`n    sys.print(`"hi`")`nend`n")
+$o = Invoke-Hua "build `"$T\small.hua`" -OutExe `"$T\small.exe`""; if ($rc -ne 0) { Write-Bad "build small.hua: $o" }
+$has = { param($exe) [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)).Contains("SetFileInformationByHandle") }
+if (& $has "$T\small.exe") { Write-Bad "a program with no temporary file carries the code that removes them" }
+if (-not (& $has "$T\te.exe")) { Write-Bad "temps.exe has no SetFileInformationByHandle: the check above looks for the wrong name" }
 if ($env:HUA_BIG -eq "1") {
     $n++; $o = Invoke-Hua "build `"$D\big_file.hua`" -OutExe `"$T\big.exe`""; if ($rc -ne 0) { Write-Bad "build big_file.hua: $o" }
     $o = Invoke-Peak "$T\big.exe" "$T\big.bin"
