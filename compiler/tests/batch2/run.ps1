@@ -67,6 +67,31 @@ if ($o -ne "story: same|1700000000000|far time: right") { Write-Bad "times: $o" 
 $n++; $o = Invoke-Hua "build `"$D\space.hua`" -OutExe `"$T\sp.exe`""; if ($rc -ne 0) { Write-Bad "build space.hua: $o" }
 $o = "$(& "$T\sp.exe" $T)"; $w = $o.Split(" "); $free = ([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($T))).AvailableFreeSpace
 if (-not $o.EndsWith(" true true") -or [Math]::Abs([double]$w[0] - $free) -gt $free * 0.05) { Write-Bad "space: $o, the system says $free free" }
+# 1.9: temporary files: the steps on a real disk; made for their owner only; a program that ends, exits or faults leaves none behind
+$n++; $o = Invoke-Hua "build `"$D\temps.hua`" -OutExe `"$T\te.exe`""
+if ($rc -ne 0) { Write-Bad "build temps.hua: $o" } else {
+New-Item -ItemType Directory -Force "$T\te", "$T\te_tmp" | Out-Null
+$left = { (@(Get-ChildItem -LiteralPath "$T\te", "$T\te_tmp" -Force -Name) | Sort-Object) -join " " }
+$o = @(& "$T\te.exe" "$T\te" steps 2>&1) -join "|"
+if ($o -ne "[true, true, true, true, true, true, true, true, true, true] true|4 true true NotFound a" -or (& $left) -ne "kept.png mine.txt") { Write-Bad "temps steps: $o left $(& $left)" }
+$oldTmp = $env:TMP; $env:TMP = "$T\te_tmp"
+$si = New-Object System.Diagnostics.ProcessStartInfo("$T\te.exe", "`"$T\te`" hold")
+$si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true
+$p = [System.Diagnostics.Process]::Start($si); $paths = @(1..4 | ForEach-Object { $p.StandardOutput.ReadLine() }); $me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$n++; foreach ($q in $paths) {
+    $acl = Get-Acl -LiteralPath $q; $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
+    if (-not $acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or $rules[0].IdentityReference -ne $me) { Write-Bad "temps: $q may be used by others: $($acl.AccessToString)" }
+}
+if (-not "$($paths[1])".StartsWith("$T\te_tmp\hua-test-")) { Write-Bad "temps: not in TMP: $($paths -join '|')" }
+else { Set-Content -LiteralPath "$($paths[1])\read_only.txt" -Value x; Set-ItemProperty -LiteralPath "$($paths[1])\read_only.txt" -Name IsReadOnly -Value $true }
+$p.StandardInput.WriteLine(""); $p.StandardInput.Close(); $p.WaitForExit()
+if ($p.ExitCode -ne 0 -or (& $left) -ne "kept.png mine.txt") { Write-Bad "temps hold: exit $($p.ExitCode), left $(& $left)" }
+foreach ($how in @(@("end", 0), @("exit", 3), @("fault", 1))) {
+    $n++; $o = @(& cmd /c "`"$T\te.exe`" `"$T\te`" $($how[0]) 2>&1 <nul" | ForEach-Object { "$_" }); $c = $LASTEXITCODE
+    if ($c -ne $how[1] -or $o.Count -lt 4 -or (& $left) -ne "kept.png mine.txt") { Write-Bad "temps $($how[0]): exit $c, $($o -join '|'), left $(& $left)" }
+}
+$env:TMP = $oldTmp
+}
 if ($env:HUA_BIG -eq "1") {
     $n++; $o = Invoke-Hua "build `"$D\big_file.hua`" -OutExe `"$T\big.exe`""; if ($rc -ne 0) { Write-Bad "build big_file.hua: $o" }
     $o = Invoke-Peak "$T\big.exe" "$T\big.bin"

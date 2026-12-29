@@ -199,6 +199,9 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "fsstream:max" or key == "net:max"
         return "64"
     end
+    if key == "fs:name"
+        return "\"a.txt\""
+    end
     if key == "fs:size"
         return "1000"
     end

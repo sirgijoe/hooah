@@ -58,6 +58,26 @@ sh "$HS" run "$T/tl.hua" "$T/tl.d" >"$T/o" 2>&1; grep -q '^1300000000000$' "$T/o
 ok; sh "$HS" build $D/space.hua -o "$T/sp" >"$T/o" 2>&1 || bad "build space.hua: $(flat "$T/o")"
 "$T/sp" "$T" >"$T/o" 2>&1; set -- $(cat "$T/o"); df=$(df -Pk "$T" | awk 'NR==2 {print $4 * 1024}')
 [ "$3 $4" = "true true" ] && awk -v a="${1:-0}" -v b="$df" 'BEGIN { d = a > b ? a - b : b - a; exit !(d <= b * 0.05) }' || bad "space: $(flat "$T/o"), df says $df free"
+# 1.9: temporary files: the steps on a real disk; made for their owner only; a program that ends, exits or faults leaves none behind
+ok; sh "$HS" build $D/temps.hua -o "$T/te" >"$T/o" 2>&1 || bad "build temps.hua: $(flat "$T/o")"
+mkdir "$T/te.d" "$T/te.out" "$T/te.tmp"; "$T/te" "$T/te.d" steps >"$T/o" 2>&1
+[ "$(cat "$T/o")" = "[true, true, true, true, true, true, true, true, true, true] true
+4 true true NotFound a" ] && [ "$(ls -A "$T/te.d" | tr '\n' ' ')" = "kept.png mine.txt " ] || bad "temps steps: $(flat "$T/o") left $(ls -A "$T/te.d" | tr '\n' ' ')"
+rights() { if [ "$(uname)" = Darwin ]; then stat -f %Lp "$1"; else stat -c %a "$1"; fi; }
+echo keep >"$T/te.out/keep"; mkfifo "$T/te.in"
+(umask 0; cd "$T" && TMPDIR="$T/te.tmp" "$T/te" "$T/te.d" hold <"$T/te.in" >"$T/o2" 2>&1) & pid=$!
+exec 9>"$T/te.in"; i=0; while [ "$(wc -l <"$T/o2" 2>/dev/null || echo 0)" -lt 4 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+ok; while IFS= read -r p; do want=600; [ -d "$p" ] && want=700; [ "$(rights "$p")" = $want ] || bad "temps: $p has the rights $(rights "$p"), want $want"; done <"$T/o2"
+g=$(sed -n 2p "$T/o2"); case $g in "$T/te.tmp/hua-test-"*) ln -s "$T/te.out" "$g/link" ;; *) bad "temps: not in TMPDIR: $(flat "$T/o2")" ;; esac
+echo >&9; exec 9>&-; wait $pid || bad "temps hold: $(flat "$T/o2")"
+[ -z "$(ls -A "$T/te.tmp")" ] || bad "temps hold left $(ls -A "$T/te.tmp")"
+[ -f "$T/te.out/keep" ] || bad "temps: the removal went through a link"
+for how in end exit fault; do
+  ok; TMPDIR="$T/te.tmp" "$T/te" "$T/te.d" $how >"$T/o" 2>&1 </dev/null; rc=$?
+  case $how$rc in end0|exit3|fault1) ;; *) bad "temps $how: exit $rc: $(flat "$T/o")" ;; esac
+  [ "$(grep -c "$T/te" "$T/o")" -ge 4 ] || bad "temps $how printed $(flat "$T/o")"
+  [ -z "$(ls -A "$T/te.tmp")" ] && [ "$(ls -A "$T/te.d" | tr '\n' ' ')" = "kept.png mine.txt " ] || bad "temps $how left $(ls -A "$T/te.tmp" "$T/te.d" | tr '\n' ' ')"
+done
 if [ "${HUA_BIG:-0}" = 1 ]; then
   ok; sh "$HS" build $D/big_file.hua -o "$T/big" >"$T/o" 2>&1 || bad "build big_file.hua: $(flat "$T/o")"
   peak "$T/big" "$T/big.bin"

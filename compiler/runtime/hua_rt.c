@@ -3445,7 +3445,9 @@ static void rt_restore_console_cp(void) {
 static void rt_on_xfsz(int sig) { (void)sig; }
 #endif
 
+static void tmp_cleanup(void);
 void hua_sys_init(int argc, char** argv) {
+    atexit(tmp_cleanup);   /* first in, so it runs last: files are closed by then */
     hua_stack_init();
     g_argc = argc;
     g_argv = argv;
@@ -19145,6 +19147,301 @@ static HuaVal ffs_set_rights(HuaVal cap, HuaVal path, bool runnable) {
     else r = fs_notfound(path);
     xfree(c.p);
     return r;
+}
+
+/* ---- temporary files and folders (files.temp_file, temp_folder, remove_temp). The real ones made in this run are remembered, and what is still
+   there goes at the end of the program: the last line, sys.exit or a fault. The handler is set in hua_sys_init, so it runs after the ones that
+   close files and end programs. */
+typedef struct { char* path; } TmpItem;
+static TmpItem* g_tmp = NULL;
+static size_t g_tmp_n = 0, g_tmp_cap = 0;
+
+static bool tmp_same(const char* a, const char* b) {
+#ifdef _WIN32
+    for (; *a && *b; a++, b++) if (*a != *b && !(CF_SEP(*a) && CF_SEP(*b))) return false;
+    return *a == *b;
+#else
+    return strcmp(a, b) == 0;
+#endif
+}
+
+/* a name with 16 more characters before its extension, or NULL for one that is not allowed */
+static char* tmp_name(const char* name, const char* add) {
+    size_t n = strlen(name);
+    if (n < 1 || n > 64 || name[0] == '.' || name[n - 1] == '.') return NULL;
+    for (size_t i = 0; i < n; i++) {
+        char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')) return NULL;
+    }
+    const char* dot = strrchr(name, '.');
+    size_t stem = dot ? (size_t)(dot - name) : n;
+    char* o = (char*)xmalloc(n + strlen(add) + 2);
+    memcpy(o, name, stem);
+    o[stem] = '-';
+    strcpy(o + stem + 1, add);
+    strcat(o, name + stem);
+    return o;
+}
+
+/* what is at the place goes, a folder with all it holds; a link goes itself, never what it names. Not there: fine. */
+static int cf_remove_all(const CfAt* a) {
+    CfSt st;
+    cf_stat(a, &st);
+    if (!st.there) return 0;
+    if (st.dir && !st.link) {
+        HuaVal names = hua_list_new();
+        Dh in = DH_NONE;
+        if (cf_list(a, &names) == 0 && cf_dir(a->dir, a->name, &in) == 0) {
+            for (int64_t i = 0; i < names.as.l->len; i++) {
+                CfAt k = { in, (char*)names.as.l->items[i].as.t, false, false };
+                (void)cf_remove_all(&k);   /* what stays makes the folder's own removal fail */
+            }
+            dh_close(in);
+        }
+    }
+    int r = cf_unlink(a);
+#ifdef _WIN32
+    if (r != 0) {   /* a read-only file: Windows does not remove it until that mark is gone */
+        HANDLE h = cf_nt(a->dir, a->name, FILE_WRITE_ATTRIBUTES, 1, 0, true, NULL);
+        if (h != DH_NONE) {
+            FILE_BASIC_INFO bi;
+            memset(&bi, 0, sizeof bi);
+            bi.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+            BOOL ok = SetFileInformationByHandle(h, FileBasicInfo, &bi, sizeof bi);
+            CloseHandle(h);
+            if (ok) r = cf_unlink(a);
+        }
+    }
+#endif
+    return r;
+}
+
+/* the path of a temporary thing: its folder is opened as it was when it was made, the last name is never followed */
+static int tmp_remove(const char* path) {
+    size_t b = strlen(path);
+    while (b > 0 && !CF_SEP(path[b - 1])) b--;
+    char* dir = (char*)xmalloc(b + 1);
+    memcpy(dir, path, b);
+    dir[b] = '\0';
+    CfAt at = { cf_open_folder(dir), (char*)path + b, false, false };
+    xfree(dir);
+    if (at.dir == DH_NONE) return errno == ENOENT || errno == ENOTDIR ? 0 : -1;
+    int r = cf_remove_all(&at);
+    dh_close(at.dir);
+    return r;
+}
+
+static void tmp_cleanup(void) {
+    while (g_tmp_n > 0) {
+        g_tmp_n--;   /* before the work: whatever goes wrong there is not tried again */
+        (void)tmp_remove(g_tmp[g_tmp_n].path);
+    }
+}
+
+static void tmp_note(const char* path) {
+    if (g_tmp_n == g_tmp_cap) {
+        size_t cap = g_tmp_cap ? g_tmp_cap * 2 : 16;
+        TmpItem* more = (TmpItem*)realloc(g_tmp, cap * sizeof(TmpItem));
+        if (!more) hua_fault("R809", "out of memory");
+        g_tmp = more;
+        g_tmp_cap = cap;
+    }
+    char* p = (char*)malloc(strlen(path) + 1);
+    if (!p) hua_fault("R809", "out of memory");
+    strcpy(p, path);
+    g_tmp[g_tmp_n++].path = p;
+}
+
+static int tmp_make_folder(const CfAt* at) {
+#ifdef _WIN32
+    CfOwn own;
+    if (!cf_own(&own, true)) { errno = EACCES; return -1; }
+    HANDLE h = cf_nt(at->dir, at->name, FILE_READ_ATTRIBUTES, 2, CF_NT_DIR, false, &own.sd);   /* FAT drops the access list */
+    cf_own_free(&own);
+    if (h == DH_NONE) return -1;
+    CloseHandle(h);
+    return 0;
+#else
+    if (mkdirat(at->dir, at->name, 0700) != 0) return -1;
+    (void)cf_private(at);   /* also what the folder above hands down on macOS; a disk without rights has none to give */
+    return 0;
+#endif
+}
+
+/* made under another name for its owner only, then it takes the name if nothing has it: the same steps as write_private */
+static int tmp_make_file(const CfAt* at, uint64_t rnd) {
+    CfAt tmp;
+    char name[40];
+    snprintf(name, sizeof name, ".hua-%016llx.tmp", (unsigned long long)rnd);
+    memset(&tmp, 0, sizeof tmp);
+    tmp.name = xstrdup(name);
+    char* sub = NULL;
+    Dh up = DH_NONE;
+    FILE* f = cf_dir(at->dir, ".", &tmp.dir) == 0 ? cf_new_private(&tmp, &sub, &up) : NULL;
+    int e = errno, r = -1;
+    if (f) {
+        fclose(f);
+        r = cf_rename(&tmp, at, false);
+        e = errno;
+        if (r != 0) (void)cf_unlink(&tmp);
+    }
+    if (sub) {
+        CfAt box = { up, sub, false, false };
+        (void)cf_unlink(&box);
+        cf_done(&box);
+    }
+    cf_done(&tmp);
+    if (!f && e == ENOTSUP) {   /* a disk without access rights: a plain file */
+        f = cf_fopen(at, CF_NEW, 0600);
+        e = errno;
+        if (f) { fclose(f); r = 0; }
+    }
+    errno = e;
+    return r;
+}
+
+/* the system's folder for temporary files, with a separator at the end */
+static char* tmp_system(void) {
+#ifdef _WIN32
+    wchar_t w[MAX_PATH + 2];
+    DWORD n = GetTempPathW(MAX_PATH + 1, w);
+    if (n == 0 || n > MAX_PATH + 1) return NULL;
+    char* u = rt_utf8_malloc(w);
+    if (!u) return NULL;
+    char* o = ffs_cat3(u, u[0] && !CF_SEP(u[strlen(u) - 1]) ? "\\" : "", "");
+    free(u);
+    return o;
+#else
+    const char* t = getenv("TMPDIR");
+    struct stat st;
+    if (!t || t[0] != '/' || stat(t, &st) != 0 || !S_ISDIR(st.st_mode)) t = "/tmp";
+    return ffs_cat3(t, t[strlen(t) - 1] == '/' ? "" : "/", "");
+#endif
+}
+
+static HuaVal ffs_temp(HuaVal cap, HuaVal name, bool folder) {
+    HuaVal* mpp = cap.as.cap->fake_files;
+    HuaVal sm = ffs_stamps(*mpp), o = hua_map_get(sm, hua_text("//temp"));
+    int64_t k = (o.as.opt.has ? o.as.opt.inner->as.i : 0) + 1;
+    char add[32];
+    snprintf(add, sizeof add, "%06lld", (long long)k);
+    char* nm = tmp_name(name.as.t, add);
+    if (!nm) { hua_drop(sm); return fs_badpath(name); }
+    HuaVal path = cap.as.cap->limited ? hua_text(nm) : hua_text_cat(hua_text("/tmp/"), hua_text(nm));
+    xfree(nm);
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) { hua_drop(sm); return fs_denied(name); }
+    if (!cap.as.cap->limited) ffs_mkdirs(mpp, "/tmp", true);
+    else if (full.as.t[0] == '/') path = full;   /* below an absolute folder: the whole path, as on a real disk */
+    HuaVal r = folder ? ffs_make_dir(mpp, full.as.t, name) : ffs_write(mpp, full.as.t, hua_bytes_n("", 0), name);
+    hua_drop(sm);
+    if (!r.as.res.ok) return r;
+    FfsPath c = ffs_canon(*mpp, full.as.t, false);
+    char* mark = ffs_cat3("//temp:", c.p, "");
+    sm = ffs_stamps(*mpp);
+    hua_map_set(&sm, hua_text("//temp"), hua_int(k));
+    hua_map_set(&sm, hua_text(mark), hua_int(1));
+    hua_map_set(mpp, hua_text(""), sm);
+    hua_drop(sm);
+    xfree(mark);
+    xfree(c.p);
+    return hua_pass(path);
+}
+
+static HuaVal ffs_remove_temp(HuaVal cap, HuaVal path) {
+    HuaVal* mpp = cap.as.cap->fake_files;
+    bool den = false;
+    HuaVal full = cap_join(cap, path.as.t, &den);
+    if (den) return fs_denied(path);
+    FfsPath c = ffs_canon(*mpp, full.as.t, false);
+    char* mark = ffs_cat3("//temp:", c.p, "");
+    HuaVal sm = ffs_stamps(*mpp);
+    bool ours = !c.bad && hua_map_contains(sm, hua_text(mark));
+    hua_drop(sm);
+    xfree(mark);
+    if (ours) {
+        char* pre = ffs_marker(c.p);
+        size_t pl = strlen(pre);
+        HuaVal keys = hua_list_new();
+        MAP_FLAT((*mpp).as.m);
+        for (int64_t i = 0; i < (*mpp).as.m->len; i++) {
+            const char* k = (*mpp).as.m->entries[i].key.as.t;
+            if (k && k[0] && (strcmp(k, c.p) == 0 || strncmp(k, pre, pl) == 0)) hua_list_add(&keys, hua_text(k));
+        }
+        for (int64_t i = 0; i < keys.as.l->len; i++) {
+            const char* k = keys.as.l->items[i].as.t;
+            fw_renamed(mpp, k, NULL);
+            hua_map_remove(mpp, hua_text(k));
+            ffs_set_stamp(mpp, k, 0);
+        }
+        xfree(pre);
+    }
+    xfree(c.p);
+    return ours ? hua_pass(hua_nothing()) : fs_denied(path);
+}
+
+#define TMP_WHY "cannot make a temporary file or folder"
+static HuaVal tmp_new(HuaVal cap, HuaVal name, bool folder) {
+    if (CF_READ_ONLY(cap)) return fs_denied(name);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return ffs_temp(cap, name, folder);
+    char* dir = cap_confined(cap) ? NULL : tmp_system();
+    if (!dir && !cap_confined(cap)) return fs_failed(name, TMP_WHY);
+    HuaVal r = fs_failed(name, TMP_WHY);
+    for (int turn = 0; turn < 8; turn++) {
+        uint64_t rnd[2];
+        char add[20];
+        if (!os_random_bytes(rnd, sizeof rnd)) break;
+        snprintf(add, sizeof add, "%016llx", (unsigned long long)rnd[0]);
+        char* nm = tmp_name(name.as.t, add);
+        if (!nm) { r = fs_badpath(name); break; }
+        CfAt at;
+        int rc;
+        if (dir) {
+            memset(&at, 0, sizeof at);
+            at.name = xstrdup(nm);
+            at.dir = cf_open_folder(dir);
+            rc = at.dir == DH_NONE ? CF_BAD : 0;
+        } else rc = cf_find(cap, nm, CF_SELF, &at);
+        if (rc == 0) rc = folder ? tmp_make_folder(&at) : tmp_make_file(&at, rnd[1]);
+        int e = errno;
+        bool again = rc == CF_BAD && e == EEXIST;
+        if (rc == 0) {
+            HuaVal p = hua_text(nm);
+            if (dir) p = hua_text_cat(hua_text(dir), p);
+            else {
+                HuaVal whole = cf_realpath(cap, p);
+                if (whole.as.res.ok) p = *whole.as.res.val;
+                else { (void)cf_remove_all(&at); rc = CF_BAD; r = whole; }
+            }
+            if (rc == 0) { tmp_note(p.as.t); r = hua_pass(p); }
+        } else if (rc == CF_OUT || (!dir && e == ELOOP)) r = fs_denied(name);
+        else if (e == ENOENT || e == ENOTDIR) r = fs_notfound(name);
+        else if (e == ENOSPC) r = fs_failed(name, "the disk is full");
+        cf_done(&at);
+        xfree(nm);
+        if (!again) break;
+    }
+    xfree(dir);
+    return r;
+}
+
+HuaVal hua_cap_temp_file(HuaVal cap, HuaVal name) { return tmp_new(cap, name, false); }
+HuaVal hua_cap_temp_folder(HuaVal cap, HuaVal name) { return tmp_new(cap, name, true); }
+
+HuaVal hua_cap_remove_temp(HuaVal cap, HuaVal path) {
+    if (CF_READ_ONLY(cap)) return fs_denied(path);
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return ffs_remove_temp(cap, path);
+    size_t i = g_tmp_n;
+    while (i > 0 && !tmp_same(g_tmp[i - 1].path, path.as.t)) i--;
+    if (i == 0) return fs_denied(path);   /* only what this run made: there is no call that removes just any folder with all in it */
+    if (cap_confined(cap)) {
+        CfAt at;
+        int rc = cf_find(cap, path.as.t, CF_SELF, &at);
+        cf_done(&at);
+        if (rc == CF_OUT) return fs_denied(path);
+    }
+    return tmp_remove(g_tmp[i - 1].path) == 0 ? hua_pass(hua_nothing()) : fs_failed(path, "cannot remove (in use or protected)");
 }
 
 /* free (to this user) and total bytes of the disk that holds the place; -1 with errno set */

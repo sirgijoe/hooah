@@ -1,0 +1,133 @@
+// 1.9: files.temp_file, temp_folder and remove_temp. The examples run on a fake; run.sh and run.ps1 run `temps <empty folder> <how it ends>`.
+use fs
+
+rule _why(e fs.Error) Text
+    when e
+        fs.NotFound(p) => f"NotFound {p}"
+        fs.Denied(p) => f"Denied {p}"
+        fs.BadPath(p) => f"BadPath {p}"
+        fs.Failed(p, why) => f"Failed {p}: {why}"
+    end
+end
+
+rule _file(files fs.Files, name Text) Text
+    when files.temp_file(name)
+        Pass(p) => p
+        Fail(e) => _why(e)
+    end
+end
+
+rule _folder(files fs.Files, name Text) Text
+    when files.temp_folder(name)
+        Pass(p) => p
+        Fail(e) => _why(e)
+    end
+end
+
+rule _drop(files fs.Files, p Text) Text
+    when files.remove_temp(p)
+        Pass(_) => "ok"
+        Fail(e) => _why(e)
+    end
+end
+
+>> _file(fs.fake({}), "frame.png") == "/tmp/frame-000001.png"
+>> _folder(fs.fake({}), "work") == "/tmp/work-000001"
+>> _file(fs.fake({}), "a.tar.gz") == "/tmp/a.tar-000001.gz"
+>> _file(fs.fake({"d/x": ""}).within("d"), "a.txt") == "a-000001.txt"
+>> _file(fs.fake({"/d/x": ""}).within("/d"), "a.txt") == "/d/a-000001.txt"
+
+BAD = ["", ".x", "x.", "a/b", "a b", "../a", "a\\b", "c:d"]
+
+rule _refused(files fs.Files) Bool
+    each n from BAD
+        if _file(files, n) != f"BadPath {n}" or _folder(files, n) != f"BadPath {n}"
+            return false
+        end
+    end
+    _file(files, "x".repeat(65)).starts_with("BadPath") and _file(files, "x".repeat(64)).contains("xxx-")
+end
+
+>> _refused(fs.fake({}))
+
+// the same steps on a fake and on a real disk
+rule steps(files fs.Files) [Bool] fails fs.Error
+    out = [Bool]()
+    a = files.temp_file("frame.png")?
+    b = files.temp_file("frame.png")?
+    out.add(a != b and a.ends_with(".png") and a.contains("frame-"))
+    out.add(files.info(a)?.size == 0 and not files.info(a)?.is_folder)
+    files.write(a, "text")?
+    out.add(files.read(a)? == "text")
+    d = files.temp_folder("work")?
+    out.add(files.info(d)?.is_folder and files.list(d)?.len == 0)
+    files.make_dir(d + "/in/deep")?
+    files.write(d + "/in/deep/x.txt", "x")?
+    files.write(d + "/y.txt", "y")?
+    // only what these calls made can be removed this way
+    out.add(_drop(files, d + "/y.txt") == f"Denied {d}/y.txt")
+    files.write("mine.txt", "m")?
+    out.add(_drop(files, "mine.txt") == "Denied mine.txt" and files.exists("mine.txt"))
+    out.add(_drop(files, d) == "ok" and files.info(d).is_fail)
+    out.add(_drop(files, d) == "ok")
+    // one that was moved away stays
+    files.replace(a, "kept.png")?
+    out.add(_drop(files, a) == "ok" and files.read("kept.png")? == "text")
+    out.add(_drop(files, b) == "ok" and not files.exists(b))
+    Pass(out)
+end
+
+>> steps(fs.fake({})).or([]) == [true, true, true, true, true, true, true, true, true, true]
+
+>> _file(fs.fake({}, 0), "a") == "/tmp/a-000001"
+
+rule _boom(xs [Int], i Int) Int
+    xs[i]
+end
+
+rule main(sys) fails fs.Error
+    if sys.args.len < 2
+        return Pass(Nothing)
+    end
+    d = sys.args[0]
+    box = sys.files.within(d)
+    if sys.args[1] == "steps"
+        all = steps(box)?
+        sys.print(f"{all} {_refused(box)}")
+        t = box.temp_file("in.txt")?
+        n = box.list(".")?.len
+        kept = _drop(sys.files, d + "/kept.png")
+        none = _file(sys.files.within(d + "/none"), "a")
+        sys.print(f"{n} {t.contains("in-")} {kept.starts_with("Denied")} {none}")
+        return Pass(Nothing)
+    end
+    // two in the system's folder and two in d, one of them full and with a file still open (a fault and sys.exit run no `defer`); then the program ends
+    f = sys.files.temp_file("hua-test.txt")?
+    g = sys.files.temp_folder("hua-test")?
+    h = box.temp_folder("full")?
+    k = box.temp_file("open.bin")?
+    sys.files.make_dir(g + "/a/b")?
+    sys.files.write(g + "/a/b/c.txt", "c")?
+    w = sys.files.open_write(h + "/open.txt")?
+    defer sys.files.close(w)
+    sys.files.write_chunk(w, "still open")?
+    r = sys.files.open(k)?
+    defer sys.files.close(r)
+    each p from [f, g, h, k]
+        sys.print(p)
+    end
+    if sys.args.len > 2
+        _ = sys.files.read(sys.args[2])?
+    end
+    if sys.args[1] == "fault"
+        sys.print(f"{_boom([1], 5)}")
+    end
+    if sys.args[1] == "exit"
+        sys.exit(3)
+    end
+    if sys.args[1] == "hold"
+        _ = sys.read_line()
+    end
+    sys.print(f"{w > 0 and r > 0}")
+    Pass(Nothing)
+end

@@ -56,7 +56,7 @@ done
 # Stage 1 (A1/A2): fm --brief, fm --topic, fm <file> --brief, outline --project, impact
 n=$((n+1)); sz_brief=$("$H" fm --brief 2>&1 | wc -c); [ "$sz_brief" -le 2400 ] || { echo "FAIL fm --brief is $sz_brief bytes, limit 2400"; bad=1; }   # 2250 -> 2400 for 1-line tool index in core_brief
 n=$((n+1)); "$H" fm --topic fs,json >"$T/tp" 2>&1; grep -Fq -- '- `fs`:' "$T/tp" && grep -Fq -- '- `json`:' "$T/tp" && ! grep -Fq -- '- `http`:' "$T/tp" || { echo "FAIL fm --topic fs,json mismatch"; bad=1; }
-n=$((n+1)); sz_fb=$(HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm examples/reference/01-filetool/filetool.hua --brief 2>&1 | wc -c); [ "$sz_fb" -le 6150 ] || { echo "FAIL fm filetool.hua --brief is $sz_fb bytes, limit 6150"; bad=1; }
+n=$((n+1)); sz_fb=$(HUA_PLUGIN_ROOT="$ROOT/plugins" "$H" fm examples/reference/01-filetool/filetool.hua --brief 2>&1 | wc -c); [ "$sz_fb" -le 6200 ] || { echo "FAIL fm filetool.hua --brief is $sz_fb bytes, limit 6200"; bad=1; }   # 6150 -> 6200 for the temporary files of `fs`
 n=$((n+1)); "$H" outline compiler/tests/multi_app.hua --project >"$T/op" 2>&1; grep -Fq '=== multi_core ===' "$T/op" && grep -Fq 'rule score(t Task) Int' "$T/op" || { echo "FAIL outline --project"; bad=1; }
 n=$((n+1)); "$H" impact compiler/tests/multi_app.hua score >"$T/im" 2>&1; grep -Fq 'DEF multi_core.hua:' "$T/im" && grep -Fq 'REF multi_app.hua:' "$T/im" || { echo "FAIL impact score"; bad=1; }
 # (B2) an unknown topic is an error that names the valid ones; `fm --list` shows every topic with its size and a description (group 16)

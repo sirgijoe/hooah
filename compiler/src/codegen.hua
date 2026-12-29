@@ -4176,7 +4176,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if mname == "close" and args.len == 1
                             return f"hua_cap_close_file({be}, {_emit_expr(ctx, args[0])})"
                         end
-                        if mname in ["open_write", "open_update", "seek_end", "pos"] and args.len == 1
+                        if mname in ["open_write", "open_update", "seek_end", "pos", "temp_file", "temp_folder", "remove_temp"] and args.len == 1
                             return f"hua_cap_{mname}({be}, {_emit_expr(ctx, args[0])})"
                         end
                         if mname in ["read_into", "write_from"] and args.len == 4

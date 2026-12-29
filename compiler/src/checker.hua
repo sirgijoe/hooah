@@ -2790,6 +2790,9 @@ rule _fs_sig(name Text) Text
         "make_private" => return "T"
         "set_modified" => return "T,I"
         "space" => return "T"
+        "temp_file" => return "T"
+        "temp_folder" => return "T"
+        "remove_temp" => return "T"
         "make_runnable" => return "T"
         "within" => return "T"
         "append" => return "T,T"
@@ -4215,7 +4218,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return false
     end
     if cty == "fs.Files"
-        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "open_write", "open_update", "write_chunk", "seek", "seek_end", "write_from", "set_modified"]
+        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "open_write", "open_update", "write_chunk", "seek", "seek_end", "write_from", "set_modified", "temp_file", "temp_folder", "remove_temp"]
     end
     if cty == "time.Clock"
         return m == "sleep"
@@ -6784,6 +6787,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text?!fs.Error"
                     else if bt in ["fs.Files", "fs.Read"] and mname == "close"
                         ty = "Nothing"
+                    else if bt == "fs.Files" and mname in ["temp_file", "temp_folder"]
+                        ty = "Text!fs.Error"
+                    else if bt == "fs.Files" and mname == "remove_temp"
+                        ty = "Nothing!fs.Error"
                     else if bt == "fs.Files" and mname in ["open_write", "open_update"]
                         ty = "Int!fs.Error"
                     else if bt == "fs.Files" and mname in ["write_chunk", "write_from"]
@@ -12448,6 +12455,9 @@ rule builtin_signatures() [Text]
         "`files.write_new(p, data)` -> `Nothing fails fs.Error`",
         "`files.make_private(p)` -> `Nothing fails fs.Error`",
         "`files.set_modified(p, ms)` -> `Nothing fails fs.Error`",
+        "`files.temp_file(name)` -> `Text fails fs.Error`",
+        "`files.temp_folder(name)` -> `Text fails fs.Error`",
+        "`files.remove_temp(p)` -> `Nothing fails fs.Error`",
         "`files.make_runnable(p)` -> `Nothing fails fs.Error`",
         "`files.exists(p)` -> `Bool`",
         "`files.list(dir)` -> `[Text] fails fs.Error`",
