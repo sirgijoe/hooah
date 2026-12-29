@@ -2,6 +2,8 @@
 //   mixed   a key, a connection, a child's line and a timer, all from one ev.next(-1) (plan row C01); then the window is closed from outside
 //   idle    a window nobody touches, for as many ms as the last argument says
 //   step    how long u.step(ms) really takes
+//   drag    a 10 ms timer while the window is held in a drag for as many ms as the last argument says (Windows): how late is the worst beat
+//   flood   sizes, pointer moves and characters from outside while the program paints and opens and closes second windows (Windows)
 //   child   says a line and ends
 use event
 use proc
@@ -93,6 +95,78 @@ rule steps(out io.Out, u ui.Ui, clock time.Clock)
     end
 end
 
+rule drag(out io.Out, ev event.Loop, r proc.Runner, clock time.Clock, sender Text, ms Int)
+    s = r.start(sender, ["drag", Text(ms)], "")
+    ev.watch_proc(r, s)
+    _ = ev.timer(10)
+    t0 = clock.mono_us()
+    beats = 0
+    worst = 0
+    over = 0
+    while r.state(s) == "running"
+        when ev.next(-1)
+            event.Timer(_) =>
+                beats += 1
+                late = clock.mono_us() - t0 - beats * 10000
+                worst = worst.max(late)
+                if late > 20000
+                    over += 1
+                end
+                beats += late div 10000
+            _ => Nothing
+        end
+    end
+    say(out, r.state(s) == "done:0", f"the window was in the drag all the time ({r.state(s)})")
+    say(out, over == 0 and beats * 10 > ms - 500, f"no beat is over 20 ms late in {beats} (worst {worst} us, {over} over)")
+    r.close(s)
+end
+
+rule flood(out io.Out, u ui.Ui, r proc.Runner, sender Text)
+    s = r.start(sender, ["flood", "4000"], "")
+    letters = [Text]()
+    sizes = 0
+    w = 200
+    h = 120
+    n = 0
+    quiet = 0
+    while quiet < 20
+        t = u.step(5)
+        if t.starts_with("text:")
+            letters.add(t.after("text:"))
+        else if t.starts_with("resize:")
+            wh = t.after("resize:").split(",")
+            w = Int(wh[0]).or(0)
+            h = Int(wh[1]).or(0)
+            sizes += 1
+        end
+        if t == "" and r.state(s) != "running"
+            quiet += 1
+        end
+        n += 1
+        u.clear(n * 77 % 16777216)
+        u.box(5, 5, w - 10, h - 10, 6, 255)
+        u.present()
+        if n % 40 == 0
+            id = u.win_open("second", 100 + n % 50, 80)
+            _ = u.target(id)
+            u.clear(65280)
+            u.present()
+            _ = u.target(0)
+            _ = u.geometry()
+            u.win_close(id)
+        end
+    end
+    r.close(s)
+    inorder = 0
+    each i from 1..letters.len
+        if letters[i] > letters[i - 1]
+            inorder += 1
+        end
+    end
+    say(out, letters.len == 2000 and inorder == 1999, f"{letters.len} of 2000 characters, {inorder + 1} in order")
+    say(out, sizes > 50, f"{sizes} sizes over {n} pictures")
+end
+
 rule main(sys) fails net.Error
     part = sys.args[0]
     if part == "child"
@@ -106,6 +180,10 @@ rule main(sys) fails net.Error
     end
     u.clear(255)
     u.present()
+    if part == "flood"
+        flood(sys.out, u, sys.proc, path.join(sys.app_dir(), sys.args[2]))
+        return Pass(Nothing)
+    end
     if part == "step"
         steps(sys.out, u, sys.clock)
         return Pass(Nothing)
@@ -114,6 +192,10 @@ rule main(sys) fails net.Error
     ev.watch_ui(u)
     if part == "mixed"
         return mixed(sys.out, u, ev, sys.net, sys.proc, path.join(sys.app_dir(), sys.args[1]), path.join(sys.app_dir(), sys.args[2]))
+    end
+    if part == "drag"
+        drag(sys.out, ev, sys.proc, sys.clock, path.join(sys.app_dir(), sys.args[2]), Int(sys.args[3]).or(1000))
+        return Pass(Nothing)
     end
     calm = 0
     while calm < 3

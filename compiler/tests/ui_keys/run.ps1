@@ -17,7 +17,8 @@ try {
     $rt = Join-Path $Root "compiler\runtime"
     foreach ($t in @(@("ui_px_logic", (Join-Path $Root "compiler\tests\ui_px_logic.c")), @("win_keys", (Join-Path $Here "win_keys.c")))) {
         $exe = Join-Path $Tmp "$($t[0]).exe"
-        $log = cmd /c "${EnvCmd}cl /nologo /O1 /std:c11 /I `"$rt`" `"$($t[1])`" `"$rt\hua_rt.c`" /Fe:`"$exe`" /Fo:`"$Tmp\\`" user32.lib"
+        $with = if ($t[0] -eq "win_keys") { "" } else { "`"$rt\hua_rt.c`"" }     # win_keys.c takes the runtime in itself
+        $log = cmd /c "${EnvCmd}cl /nologo /O1 /std:c11 /I `"$rt`" `"$($t[1])`" $with /Fe:`"$exe`" /Fo:`"$Tmp\\`" user32.lib"
         if ($LASTEXITCODE -ne 0) { $log; Write-Host "FAIL $($t[0]) did not build"; $rc = 1; continue }
         $a = if ($Layouts -and $t[0] -eq "win_keys") { "layouts" } else { "all" }
         $p = Start-Process -FilePath $exe -ArgumentList $a -PassThru -NoNewWindow -RedirectStandardOutput "$Tmp\out.txt"

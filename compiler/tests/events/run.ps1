@@ -53,6 +53,10 @@ $LiveUi = Join-Path $T "live_ui.exe"
 Run $Hua "build `"$D\live_ui.hua`" -o `"$LiveUi`""; Ok ($rc -eq 0) "live_ui.hua builds"
 Run $LiveUi "mixed live_ui.exe send.exe"; Oks 7 "a key, a socket, a child and a timer in one wait"
 Run $LiveUi "step x x"; Oks 5 "u.step"
+Run $LiveUi "drag live_ui.exe send.exe $($Secs * 1000)"; Oks 2 "a drag does not stop the program"
+Write-Host ("     " + ($out -join "; "))
+Run $LiveUi "flood live_ui.exe send.exe"; Oks 2 "the window thread under load"
+Write-Host ("     " + ($out -join "; "))
 $p = Start-Process -FilePath $LiveUi -ArgumentList "idle", "x", "x", ($Secs * 1000 + 3000) -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"
 $null = $p.Handle
 for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }

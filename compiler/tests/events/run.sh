@@ -30,6 +30,11 @@ i=0; for want in "would wait for ever" "would wait for ever" "cannot watch a fak
   "$T/faults" $i >"$T/o" 2>&1; n=$((n+1)); grep -Fq "fault[R814]" "$T/o" && grep -Fq "$want" "$T/o" || bad "faults $i: $(cat "$T/o")"; i=$((i+1))
 done
 
+# what the window thread of Windows shares with the program, under the thread sanitizer
+if [ "$(uname)" = Linux ] && printf 'int main(void){return 0;}' >"$T/t.c" && cc -fsanitize=thread "$T/t.c" -o "$T/t" 2>/dev/null && "$T/t" 2>/dev/null; then
+  cc -std=gnu11 -O1 -g -w -fsanitize=thread -DHUA_PX_THREAD_TEST -I compiler/runtime $D/ring_race.c -o "$T/ring" -lm -ldl -lpthread >"$T/o" 2>&1 && timeout 120 "$T/ring" >"$T/o" 2>&1
+  rc=$?; n=$((n+1)); [ $rc -eq 0 ] && ! grep -q Sanitizer "$T/o" || bad "ring_race (status $rc): $(head -c 900 "$T/o")"
+else echo "SKIP events: ring_race (no thread sanitizer here)"; fi
 
 # with a real window, on a private X server
 window() {

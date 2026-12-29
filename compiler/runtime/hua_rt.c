@@ -7730,21 +7730,52 @@ static int g_px_head = 0, g_px_tail = 0;
 static int g_px_cur_mods = 0;              /* mods of the event ui.step popped last: what ui.mods() answers */
 static int g_px_fake_mods = 0;             /* what events pushed without explicit mods carry (ui.fake_mods) */
 
+/* On Windows a thread of the runtime owns the windows, so that dragging one never stops the program (see "the window
+   thread"). It and the program share, under this lock: this ring, the held keys, the pointer positions, the front
+   pictures and the last geometry. The thread calls nothing else of the runtime: no Hooah value, no xmalloc, no fault. */
+#ifdef _WIN32
+static CRITICAL_SECTION g_px_cs;
+static DWORD g_px_tid = 0;                 /* the window thread, 0 = none was needed yet */
+static HANDLE g_px_new = NULL;             /* set when the thread has something for the program; ui_pump resets it */
+static void px_lock(void) { if (g_px_tid) EnterCriticalSection(&g_px_cs); }
+static void px_unlock(void) { if (g_px_tid) LeaveCriticalSection(&g_px_cs); }
+static void px_news(void) { if (g_px_new) SetEvent(g_px_new); }
+static bool g_px_fake;
+#elif defined(HUA_PX_THREAD_TEST)          /* compiler/tests/events/ring_race.c, under the thread sanitizer */
+#include <pthread.h>
+static pthread_mutex_t g_px_cs;
+static void px_lock(void) { pthread_mutex_lock(&g_px_cs); }
+static void px_unlock(void) { pthread_mutex_unlock(&g_px_cs); }
+static void px_news(void) {}
+#else
+static void px_lock(void) {}
+static void px_unlock(void) {}
+static void px_news(void) {}
+#endif
+
 void hua_px_event_push_m(const char* ev, int mods) {
     if (!ev) return;
     size_t n = strlen(ev);
     if (n >= PX_EV_LEN) return;
+#ifdef _WIN32
+    if (g_px_fake && g_px_tid && GetCurrentThreadId() == g_px_tid) return;      /* a real window's events are not the fake's */
+#endif
+    px_lock();
     int nxt = (g_px_tail + 1) % PX_EV_SLOTS;
-    if (nxt == g_px_head) return;
-    memcpy(g_px_ev[g_px_tail], ev, n + 1);
-    g_px_evm[g_px_tail] = mods & 7;
-    g_px_tail = nxt;
+    if (nxt != g_px_head) {
+        memcpy(g_px_ev[g_px_tail], ev, n + 1);
+        g_px_evm[g_px_tail] = mods & 7;
+        g_px_tail = nxt;
+        px_news();
+    }
+    px_unlock();
 }
 
 void hua_px_event_push(const char* ev) { hua_px_event_push_m(ev, g_px_fake_mods); }
 
 void hua_px_event_put_latest(const char* prefix, const char* ev, int mods) {
     size_t pl = strlen(prefix);
+    px_lock();
     int w = g_px_head;                       /* write index of the kept events, stable order */
     for (int r = g_px_head; r != g_px_tail; r = (r + 1) % PX_EV_SLOTS) {
         if (strncmp(g_px_ev[r], prefix, pl) == 0) continue;
@@ -7753,6 +7784,7 @@ void hua_px_event_put_latest(const char* prefix, const char* ev, int mods) {
     }
     g_px_tail = w;
     hua_px_event_push_m(ev, mods);
+    px_unlock();
 }
 
 /* Dragging a sizing edge or corner (hit 10 left, 11 right, 12 top, 13 top-left, 14 top-right, 15 bottom, 16 bottom-left,
@@ -7768,11 +7800,15 @@ void hua_px_size_rect(int hit, int l, int t, int r, int b, int dx, int dy, int m
 }
 
 int hua_px_event_pop(char* out, size_t cap) {
-    if (g_px_head == g_px_tail) return 0;
-    snprintf(out, cap, "%s", g_px_ev[g_px_head]);
-    g_px_cur_mods = g_px_evm[g_px_head];
-    g_px_head = (g_px_head + 1) % PX_EV_SLOTS;
-    return 1;
+    px_lock();
+    bool any = g_px_head != g_px_tail;
+    if (any) {
+        snprintf(out, cap, "%s", g_px_ev[g_px_head]);
+        g_px_cur_mods = g_px_evm[g_px_head];
+        g_px_head = (g_px_head + 1) % PX_EV_SLOTS;
+    }
+    px_unlock();
+    return any;
 }
 
 int hua_px_last_mods(void) { return g_px_cur_mods; }
@@ -7797,7 +7833,12 @@ int hua_px_dclick_note(PxClick* c, int x, int y, int64_t now_ms, int max_ms, int
 
 void hua_px_dclick_reset(PxClick* c) { memset(c, 0, sizeof(*c)); }
 
-int64_t hua_px_event_count(void) { return (g_px_tail - g_px_head + PX_EV_SLOTS) % PX_EV_SLOTS; }
+int64_t hua_px_event_count(void) {
+    px_lock();
+    int64_t n = (g_px_tail - g_px_head + PX_EV_SLOTS) % PX_EV_SLOTS;
+    px_unlock();
+    return n;
+}
 
 /* Put a saved window rectangle r = {x, y, w, h} back where a person can reach it. screens = work areas, 4 integers
    (x, y, w, h) per screen, the main screen first. Rules: no screens known = nothing changes. Size is at least 320 x 240.
@@ -7961,8 +8002,10 @@ void hua_px_keys_release(int win, int mods) {
 /* the window is gone: its keys are forgotten without events (win < 0 = every window's) */
 void hua_px_keys_forget(int win) {
     int w = 0;
+    px_lock();
     for (int i = 0; i < g_px_held_n; i++) if (win >= 0 && g_px_held[i].win != win) g_px_held[w++] = g_px_held[i];
     g_px_held_n = w;
+    px_unlock();
 }
 
 /* what ui.fake says about an event no real window sends: 1 and the reason, or 0 when a real window can send it */
@@ -8830,12 +8873,79 @@ static SwWin* sw_cur(void) {
 }
 
 #ifdef _WIN32
+/* ---- the window thread
+   Windows stops the thread that owns a window while a person drags it or holds its menu open. So the runtime makes one
+   thread, at the first ui.open, that owns every window: it handles the messages, queues the event texts and shows the
+   front picture. The program draws in g_sw, which is its own; be_present copies that to the front picture. What the thread
+   notes of a window (its size, that it was closed) the program takes over in ui_pump, so for a program nothing moves while
+   it works. Window calls that belong to the owning thread go there with win_call, never with the lock held. */
 static HWND g_ui_hwnd = NULL;
+typedef struct {
+    int id;                 /* what its events say: 0 = the main window */
+    bool live, gone;        /* it can be resized; a person closed it and the program has not taken note yet */
+    int w, h;               /* the size it has now */
+    uint32_t* front;        /* the picture shown last: fw * fh pixels */
+    int fw, fh;
+    size_t room;
+    uint32_t bg;
+} WinT;
+static WinT g_wt[PX_MAXWIN + 1];
+static HWND g_px_helper = NULL;
+#define WM_HUA_CALL (WM_APP + 7)
+
+/* what a window procedure leaves to Windows may be a drag that lasts for minutes: never with the lock held */
+static LRESULT win_def(HWND h, UINT m, WPARAM w, LPARAM l) {
+    px_unlock();
+    LRESULT r = DefWindowProcW(h, m, w, l);
+    px_lock();
+    return r;
+}
+static LRESULT CALLBACK win_helper_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_HUA_CALL) return ((LRESULT (*)(void*))w)((void*)l);
+    return DefWindowProcW(h, m, w, l);
+}
+static DWORD WINAPI win_thread(LPVOID ready) {
+    WNDCLASSW wc = {0};
+    MSG msg;
+    wc.lpfnWndProc = win_helper_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpszClassName = L"HooahUIHelper";
+    RegisterClassW(&wc);
+    g_px_helper = CreateWindowExW(0, L"HooahUIHelper", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, wc.hInstance, NULL);
+    SetEvent((HANDLE)ready);
+    if (!g_px_helper) return 1;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    return 0;
+}
+static bool win_thread_start(void) {
+    static bool tried = false;
+    if (tried) return g_px_helper != NULL;
+    tried = true;
+    HANDLE ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    g_px_new = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ready || !g_px_new) return false;
+    InitializeCriticalSection(&g_px_cs);
+    DWORD tid = 0;
+    HANDLE th = CreateThread(NULL, 0, win_thread, ready, CREATE_SUSPENDED, &tid);
+    if (th) {
+        g_px_tid = tid;                 /* from here on the lock works */
+        ResumeThread(th);
+        WaitForSingleObject(ready, INFINITE);
+        CloseHandle(th);
+    }
+    CloseHandle(ready);
+    return g_px_helper != NULL;
+}
+static LRESULT win_call(LRESULT (*fn)(void*), void* arg) { return SendMessageW(g_px_helper, WM_HUA_CALL, (WPARAM)fn, (LPARAM)arg); }
 static int g_rs_hit = 0;                        /* sizing edge being dragged by us (10..17) or 0 */
 static RECT g_rs_rect;
 static POINT g_rs_pt;
 static int g_ui_resizable = 0;
 static PxMove g_px_mv;
+static int g_px_mvm = 0;                        /* the modifier keys of the last pointer move */
 static PxClick g_px_dc;
 static bool g_px_tracking = false;
 static wchar_t g_ui_hi = 0;
@@ -8875,16 +8985,18 @@ static wchar_t* ui_utf8_to_wide(const char* s) {
 /* Clipboard text goes out as one or more "paste:<utf8>" events of at most 200 bytes each,
    cut at character boundaries, so a long paste still fits the 256-byte event slots. */
 static void ui_push_clipboard(int id) {
-    if (!OpenClipboard(g_ui_hwnd)) return;
+    bool got = false;
+    for (int i = 0; i < 6 && !got; i++) { if (i) Sleep(10); got = OpenClipboard(g_ui_hwnd); }   /* the program may just be using it */
+    if (!got) return;
     HANDLE h = GetClipboardData(CF_UNICODETEXT);
     if (h) {
         const wchar_t* w = (const wchar_t*)GlobalLock(h);
         if (w) {
             int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
             if (n > 1) {
-                char* u = (char*)xmalloc((size_t)n);
-                WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
-                size_t len = (size_t)n - 1, pos = 0;
+                char* u = (char*)malloc((size_t)n);
+                if (u) WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
+                size_t len = u ? (size_t)n - 1 : 0, pos = 0;
                 while (pos < len) {
                     size_t take = (len - pos > 200) ? 200 : (len - pos);
                     while (take > 0 && pos + take < len && (((unsigned char)u[pos + take]) & 0xC0) == 0x80) take--;
@@ -8896,7 +9008,7 @@ static void ui_push_clipboard(int id) {
                     ui_push_w(id, ev);
                     pos += take;
                 }
-                xfree(u);
+                free(u);
             }
             GlobalUnlock(h);
         }
@@ -9020,36 +9132,68 @@ static int ui_dpi_percent(HWND hwnd) {
     return (int)((dpi * 100) / 96);
 }
 
-/* copies a window's picture to the screen */
-static void win_blit(HDC hdc, int idx) {
-    SwWin* s = &g_sw[idx];
+static void win_pixels(HDC hdc, const uint32_t* px, int w, int h, int row) {
     BITMAPINFO bi;
-    if (!s->open || s->w < 1 || s->h < 1) return;
     memset(&bi, 0, sizeof(bi));
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    bi.bmiHeader.biWidth = s->cw;
-    bi.bmiHeader.biHeight = -s->h;           /* top-down */
+    bi.bmiHeader.biWidth = row;
+    bi.bmiHeader.biHeight = -h;           /* top-down */
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
-    SetDIBitsToDevice(hdc, 0, 0, (DWORD)s->w, (DWORD)s->h, 0, 0, 0, (UINT)s->h, s->px, &bi, DIB_RGB_COLORS);
+    SetDIBitsToDevice(hdc, 0, 0, (DWORD)w, (DWORD)h, 0, 0, 0, (UINT)h, px, &bi, DIB_RGB_COLORS);
 }
 static HWND win_of(int idx);
+/* the program's picture is finished: keep a copy for the window thread and show it */
 static void be_present(int idx) {
+    SwWin* s = &g_sw[idx];
+    WinT* t = &g_wt[idx];
+    if (!s->open || s->w < 1 || s->h < 1) return;
+    size_t need = (size_t)s->w * (size_t)s->h;
+    px_lock();
     HWND h = win_of(idx);
-    if (!h) return;
-    HDC hdc = GetDC(h);
-    win_blit(hdc, idx);
+    if (need > t->room) {
+        uint32_t* more = (uint32_t*)malloc(need * sizeof(uint32_t));
+        if (more) { free(t->front); t->front = more; t->room = need; }
+    }
+    if (need <= t->room) {
+        for (int y = 0; y < s->h; y++) memcpy(t->front + (size_t)y * s->w, s->px + (size_t)y * s->cw, (size_t)s->w * sizeof(uint32_t));
+        t->fw = s->w; t->fh = s->h; t->bg = s->bg;
+    }
+    px_unlock();
+    HDC hdc = h ? GetDC(h) : NULL;
+    if (!hdc) return;
+    win_pixels(hdc, s->px, s->w, s->h, s->cw);
     ReleaseDC(h, hdc);
 }
-/* the surface follows the window; the kept picture is shown at once, so the window is never a black box while the program catches up */
+
+/* ---- on the window thread, with the lock held */
+/* the front picture, and the last clear colour where the window is larger: never a black box while the program catches up */
+static void win_show(HDC hdc, int idx) {
+    WinT* t = &g_wt[idx];
+    if (!t->live) return;
+    int fw = t->front ? t->fw : 0, fh = t->front ? t->fh : 0;
+    if (fw > 0 && fh > 0) win_pixels(hdc, t->front, fw, fh, fw);
+    if (t->w <= fw && t->h <= fh) return;
+    HBRUSH br = CreateSolidBrush(RGB((t->bg >> 16) & 255, (t->bg >> 8) & 255, t->bg & 255));
+    RECT right = { fw, 0, t->w, t->h }, below = { 0, fh, fw < t->w ? fw : t->w, t->h };
+    if (t->w > fw) FillRect(hdc, &right, br);
+    if (t->h > fh) FillRect(hdc, &below, br);
+    DeleteObject(br);
+}
 static bool win_resized(int idx, int nw, int nh) {
-    SwWin* s = &g_sw[idx];
-    if (nw <= 0 || nh <= 0 || (nw == s->w && nh == s->h)) return false;
-    sw_set_size(s, nw, nh);
-    if (s->w != nw || s->h != nh) return false;
-    be_present(idx);
+    WinT* t = &g_wt[idx];
+    if (nw <= 0 || nh <= 0 || (nw == t->w && nh == t->h)) return false;
+    t->w = nw; t->h = nh;
+    HWND h = win_of(idx);
+    HDC hdc = GetDC(h);
+    win_show(hdc, idx);
+    ReleaseDC(h, hdc);
     return true;
+}
+static void win_t_free(int idx) {
+    free(g_wt[idx].front);
+    memset(&g_wt[idx], 0, sizeof(WinT));
 }
 
 static void ui_close_all_wins(void);
@@ -9062,17 +9206,19 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             for (UINT i = 0; i < cnt; i++) {
                 UINT need = DragQueryFileW(hd, i, NULL, 0);
                 if (need == 0) continue;
-                wchar_t* w = (wchar_t*)xmalloc(((size_t)need + 1) * sizeof(wchar_t));
+                wchar_t* w = (wchar_t*)malloc(((size_t)need + 1) * sizeof(wchar_t));
+                if (!w) continue;
                 DragQueryFileW(hd, i, w, need + 1);
                 int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
                 if (k > 1) {
-                    char* ev = (char*)xmalloc((size_t)k + 8);
+                    char* ev = (char*)malloc((size_t)k + 8);
+                    if (!ev) { free(w); continue; }
                     memcpy(ev, "drop:", 5);
                     WideCharToMultiByte(CP_UTF8, 0, w, -1, ev + 5, k, NULL, NULL);
                     ui_push_event(ev);
-                    xfree(ev);
+                    free(ev);
                 }
-                xfree(w);
+                free(w);
             }
             DragFinish(hd);
             return 0;
@@ -9090,7 +9236,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                     if (hit) return hit;
                 }
             }
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
         }
         case WM_MOUSEMOVE: {
             char buf[64];
@@ -9111,6 +9257,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                 if (TrackMouseEvent(&te)) g_px_tracking = true;
             }
             if (hua_px_move_note(&g_px_mv, x, y, (wp & MK_LBUTTON) != 0, (int64_t)GetTickCount64(), buf, sizeof(buf))) ui_push_event(buf);
+            g_px_mvm = ui_mods_live();
             return 0;
         }
         case WM_MOUSELEAVE: {
@@ -9162,7 +9309,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         }
         case WM_SIZE: {
             px_win_note(hwnd);
-            if (!g_sw[0].open || wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
+            if (!g_wt[0].live || wp == SIZE_MINIMIZED) return win_def(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
             if (win_resized(0, nw, nh)) {
                 char buf[48];
@@ -9181,13 +9328,13 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                 SetCapture(hwnd);
                 return 0;
             }
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
         case WM_CAPTURECHANGED:
             g_rs_hit = 0;
             return 0;
         case WM_CANCELMODE:
             if (g_rs_hit) { g_rs_hit = 0; if (GetCapture() == hwnd) ReleaseCapture(); }
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
         case 0x02E0: { /* WM_DPICHANGED */
             if (g_ui_resizable) {
                 char buf[32];
@@ -9201,7 +9348,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
-            win_blit(hdc, 0);
+            win_show(hdc, 0);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -9214,13 +9361,14 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             g_ui_hwnd = NULL;
             return 0;
         case WM_DESTROY:
-            ui_push_event("quit");
             g_ui_hwnd = NULL;
+            win_t_free(0);
+            g_wt[0].gone = true;
             ui_close_all_wins();   /* closing the main window closes every second window with it */
-            sw_free_win(0);
+            ui_push_event("quit");
             return 0;
         default:
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
     }
 }
 
@@ -9234,27 +9382,33 @@ static bool g_w2_registered = false;
 
 static HWND win_of(int idx) { return idx == 0 ? g_ui_hwnd : g_whwnd[idx - 1]; }
 
-static void ui_win_free(int slot) {
-    sw_free_win(slot + 1);
+static void ui_win_free(int slot) {       /* on the window thread */
+    win_t_free(slot + 1);
     g_whwnd[slot] = NULL;
     memset(&g_wmv[slot], 0, sizeof(PxMove));
     memset(&g_wdc[slot], 0, sizeof(PxClick));
     g_wtrack[slot] = false;
 }
 
-static void px_real_win_close(int slot) {
+static LRESULT win_do_close(void* arg) {
+    int slot = *(int*)arg;
+    px_lock();
     HWND h = g_whwnd[slot];
-    hua_px_keys_forget(g_px_wslot[slot]);
+    hua_px_keys_forget(g_wt[slot + 1].id);
     g_whwnd[slot] = NULL;           /* its WM_DESTROY finds no slot and does nothing */
     if (h) DestroyWindow(h);
     ui_win_free(slot);
+    px_unlock();
+    return 0;
+}
+
+static void px_real_win_close(int slot) {
+    win_call(win_do_close, &slot);
+    sw_free_win(slot + 1);
 }
 
 static void ui_close_all_wins(void) {
-    px_target_select(0);
-    for (int i = 0; i < PX_MAXWIN; i++) {
-        if (g_px_wslot[i]) { px_real_win_close(i); g_px_wslot[i] = 0; }
-    }
+    for (int i = 0; i < PX_MAXWIN; i++) if (g_whwnd[i]) win_do_close(&i);
 }
 
 static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -9269,6 +9423,7 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
                 if (TrackMouseEvent(&te)) g_wtrack[slot] = true;
             }
             if (hua_px_move_note(&g_wmv[slot], x, y, (wp & MK_LBUTTON) != 0, (int64_t)GetTickCount64(), buf, sizeof(buf))) ui_push_w(id, buf);
+            g_px_mvm = ui_mods_live();
             return 0;
         }
         case WM_MOUSELEAVE:
@@ -9307,9 +9462,9 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
             return 0;
         }
         case WM_SIZE: {
-            if (wp == SIZE_MINIMIZED) return DefWindowProcW(hwnd, msg, wp, lp);
+            if (wp == SIZE_MINIMIZED) return win_def(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
-            if (g_sw[slot + 1].open && win_resized(slot + 1, nw, nh)) {
+            if (g_wt[slot + 1].live && win_resized(slot + 1, nw, nh)) {
                 char pre[24], ev[64];
                 snprintf(pre, sizeof(pre), "w%d:resize:", id);
                 snprintf(ev, sizeof(ev), "w%d:resize:%d,%d", id, nw, nh);
@@ -9320,7 +9475,7 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC hdc = BeginPaint(hwnd, &ps);
-            win_blit(hdc, slot + 1);
+            win_show(hdc, slot + 1);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -9329,38 +9484,44 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
         case WM_CLOSE:
             hua_px_keys_release(id, ui_mods_live());
             ui_push_w(id, "close");
-            g_px_wslot[slot] = 0;           /* the id is gone: ui.target(id) answers false from now on */
             g_whwnd[slot] = NULL;
             DestroyWindow(hwnd);
             ui_win_free(slot);
+            g_wt[slot + 1].gone = true;
             return 0;
         default:
-            return DefWindowProcW(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
     }
 }
 
 static LRESULT CALLBACK hua_ui_wndproc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     int slot = -1;
-    for (int i = 0; i < PX_MAXWIN; i++) if (g_whwnd[i] == hwnd && g_px_wslot[i]) { slot = i; break; }
-    if (slot < 0) return DefWindowProcW(hwnd, msg, wp, lp);
-    int id = g_px_wslot[slot], keep = g_px_tgt;
-    if (keep) px_target_select(0);
-    LRESULT r = ui_key_msg(id, hwnd, msg, wp, lp) ? 0 : ui_win2_proc(slot, id, hwnd, msg, wp, lp);
-    if (keep && px_wslot(keep) >= 0) px_target_select(keep);
+    LRESULT r;
+    px_lock();
+    for (int i = 0; i < PX_MAXWIN; i++) if (g_whwnd[i] == hwnd) { slot = i; break; }
+    if (slot < 0) r = win_def(hwnd, msg, wp, lp);
+    else {
+        int id = g_wt[slot + 1].id;
+        r = ui_key_msg(id, hwnd, msg, wp, lp) ? 0 : ui_win2_proc(slot, id, hwnd, msg, wp, lp);
+        if (g_wmv[slot].pend) px_news();        /* a position that falls due by itself: the program's wait must know */
+    }
+    px_unlock();
     return r;
 }
 
 static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
-    int keep = g_px_tgt;
-    if (keep) px_target_select(0);
+    px_lock();
     LRESULT r = ui_key_msg(0, hwnd, msg, wp, lp) ? 0 : ui_wndproc_main(hwnd, msg, wp, lp);
-    if (keep && px_wslot(keep) >= 0) px_target_select(keep);
+    if (g_px_mv.pend) px_news();
+    px_unlock();
     return r;
 }
 
-static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h) {
-    (void)id;
-    if (!g_ui_hwnd) return false;           /* a second window needs the main one */
+typedef struct { int slot, id, w, h; const wchar_t* title; } WinOpen;
+static LRESULT win_do_open2(void* arg) {
+    WinOpen* o = (WinOpen*)arg;
+    int slot = o->slot;
+    if (!g_ui_hwnd) return 0;               /* a second window needs the main one */
     HINSTANCE hi = GetModuleHandleW(NULL);
     if (!g_w2_registered) {
         WNDCLASSW wc = {0};
@@ -9368,37 +9529,87 @@ static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t 
         wc.hInstance = hi;
         wc.lpszClassName = L"HooahUIClass2";
         wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-        if (!RegisterClassW(&wc)) return false;
+        if (!RegisterClassW(&wc)) return 0;
         g_w2_registered = true;
     }
-    RECT rc = {0, 0, (LONG)w, (LONG)h};
+    RECT rc = {0, 0, o->w, o->h};
     AdjustWindowRect(&rc, WS_OVERLAPPEDWINDOW, FALSE);
-    wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
-    g_px_wslot[slot] = id;                  /* so messages during creation find a slot, and ui_close_all_wins sees it */
-    HWND hw = CreateWindowExW(0, L"HooahUIClass2", wt, WS_OVERLAPPEDWINDOW,
+    HWND hw = CreateWindowExW(0, L"HooahUIClass2", o->title, WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
-    xfree(wt);
-    if (!hw) { g_px_wslot[slot] = 0; return false; }
-    SwWin* sf = &g_sw[slot + 1];
-    memset(sf, 0, sizeof(*sf));
-    sf->bg = 0x202020;
-    if (!sw_surface(sf, (int)w, (int)h)) {
-        DestroyWindow(hw);
-        g_px_wslot[slot] = 0;
-        return false;
-    }
-    sf->open = true;
-    memset(&g_wmv[slot], 0, sizeof(PxMove));
-    memset(&g_wdc[slot], 0, sizeof(PxClick));
-    g_wtrack[slot] = false;
+    if (!hw) return 0;
+    px_lock();
+    ui_win_free(slot);
+    WinT* t = &g_wt[slot + 1];
+    t->id = o->id; t->w = o->w; t->h = o->h; t->bg = 0x202020; t->live = true;
     g_whwnd[slot] = hw;
+    px_unlock();
     ShowWindow(hw, SW_SHOWNOACTIVATE);   /* a pop-out must not steal the main window's focus */
     UpdateWindow(hw);
+    return 1;
+}
+
+static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h) {
+    SwWin* sf = &g_sw[slot + 1];
+    if (!g_sw[0].open) return false;
+    sw_free_win(slot + 1);
+    sf->bg = 0x202020;
+    if (!sw_surface(sf, (int)w, (int)h)) return false;
+    wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
+    WinOpen o = { slot, id, (int)w, (int)h, wt };
+    bool ok = win_call(win_do_open2, &o) != 0;
+    xfree(wt);
+    if (!ok) { sw_free_win(slot + 1); return false; }
+    sf->open = true;
     return true;
+}
+
+static LRESULT win_do_open(void* arg) {
+    WinOpen* o = (WinOpen*)arg;
+    HINSTANCE hi = GetModuleHandleW(NULL);
+    WNDCLASSW wc = {0};
+    wc.lpfnWndProc = hua_ui_wndproc;
+    wc.hInstance = hi;
+    wc.lpszClassName = L"HooahUIClass";
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    RegisterClassW(&wc);
+    RECT rc = {0, 0, o->w, o->h};
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    if (g_ui_resizable) style = WS_OVERLAPPEDWINDOW;
+    AdjustWindowRect(&rc, style, FALSE);
+    px_lock();
+    g_px_head = g_px_tail = 0;
+    hua_px_move_reset(&g_px_mv);
+    hua_px_dclick_reset(&g_px_dc);
+    hua_px_keys_forget(-1);
+    g_px_tracking = false;
+    g_ui_hi = 0;
+    g_px_have = false;
+    g_px_max = false;
+    g_rs_hit = 0;
+    win_t_free(0);
+    px_unlock();
+    HWND hw = CreateWindowExW(0, L"HooahUIClass", o->title, style | WS_VISIBLE,
+        CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
+    if (!hw) return 0;
+    px_lock();
+    g_ui_hwnd = hw;
+    g_wt[0].w = o->w; g_wt[0].h = o->h; g_wt[0].bg = 0x202020; g_wt[0].live = true;
+    px_win_note(hw);
+    px_unlock();
+    DragAcceptFiles(hw, TRUE);
+    ShowWindow(hw, SW_SHOW);
+    UpdateWindow(hw);
+    if (g_ui_resizable) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "scale:%d", ui_dpi_percent(hw));
+        ui_push_event(buf);
+    }
+    return 1;
 }
 
 void hua_ui_resizable(void) { g_ui_resizable = 1; }
 
+static void ui_pump(void);
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     if (g_px_fake) return hua_bool(false);          /* the fake window never opens a real one */
     if (g_ui_resizable) {
@@ -9408,51 +9619,19 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
         SetDpiCtxFn fn = u ? (SetDpiCtxFn)(void*)GetProcAddress(u, "SetProcessDpiAwarenessContext") : NULL;
         if (fn) fn((HANDLE)(intptr_t)-4);
     }
-    HINSTANCE hi = GetModuleHandleW(NULL);
-    WNDCLASSW wc = {0};
-    wc.lpfnWndProc = hua_ui_wndproc;
-    wc.hInstance = hi;
-    wc.lpszClassName = L"HooahUIClass";
-    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-    RegisterClassW(&wc);
-
-    RECT rc = {0, 0, (LONG)w, (LONG)h};
-    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    if (g_ui_resizable) style = WS_OVERLAPPEDWINDOW;
-    AdjustWindowRect(&rc, style, FALSE);
-    wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
+    if (w < 1 || h < 1 || w > 16384 || h > 16384 || !win_thread_start()) return hua_bool(false);
+    ui_pump();                                      /* a window closed since the last step makes room */
+    if (g_sw[0].open) return hua_bool(false);
     sw_free_win(0);
-    g_px_head = g_px_tail = 0;
-    hua_px_move_reset(&g_px_mv);
-    hua_px_dclick_reset(&g_px_dc);
-    g_px_cur_mods = 0;
-    hua_px_keys_forget(-1);
-    g_px_tracking = false;
-    g_ui_hi = 0;
-    g_px_have = false;
-    g_px_max = false;
-    g_ui_hwnd = CreateWindowExW(0, L"HooahUIClass", wt, style | WS_VISIBLE,
-        CW_USEDEFAULT, CW_USEDEFAULT, rc.right - rc.left, rc.bottom - rc.top, NULL, NULL, hi, NULL);
-    xfree(wt);
-    if (!g_ui_hwnd) return hua_bool(false);
-
     g_sw[0].bg = 0x202020;
-    if (!sw_surface(&g_sw[0], (int)w, (int)h)) {
-        DestroyWindow(g_ui_hwnd);
-        g_ui_hwnd = NULL;
-        return hua_bool(false);
-    }
+    if (!sw_surface(&g_sw[0], (int)w, (int)h)) return hua_bool(false);
+    g_px_cur_mods = 0;
+    wchar_t* wt = ui_utf8_to_wide(title.tag == HUA_TEXT ? title.as.t : "Hooah");
+    WinOpen o = { 0, 0, (int)w, (int)h, wt };
+    bool ok = win_call(win_do_open, &o) != 0;
+    xfree(wt);
+    if (!ok) { sw_free_win(0); return hua_bool(false); }
     g_sw[0].open = true;
-    g_rs_hit = 0;
-    px_win_note(g_ui_hwnd);
-    DragAcceptFiles(g_ui_hwnd, TRUE);
-    ShowWindow(g_ui_hwnd, SW_SHOW);
-    UpdateWindow(g_ui_hwnd);
-    if (g_ui_resizable) {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "scale:%d", ui_dpi_percent(g_ui_hwnd));
-        ui_push_event(buf);
-    }
     return hua_bool(true);
 }
 
@@ -9473,31 +9652,59 @@ static HANDLE rt_tick_in(int64_t us) {
     return tick;
 }
 
-static bool ui_is_open(void) { return g_ui_hwnd != NULL; }
+/* the window of this program that has the keyboard: the window thread's, or a console program's own */
+static HWND ui_active_window(void) {
+    GUITHREADINFO gi;
+    memset(&gi, 0, sizeof gi);
+    gi.cbSize = sizeof gi;
+    if (g_px_tid && GetGUIThreadInfo(g_px_tid, &gi)) return gi.hwndActive;
+    return GetActiveWindow();
+}
+
+static bool ui_is_open(void) { return g_sw[0].open; }
+/* takes over what the window thread noted since the last time: closed windows and new sizes */
 static void ui_pump(void) {
-    MSG msg;
-    while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+    bool gone[PX_MAXWIN + 1];
+    int w[PX_MAXWIN + 1], h[PX_MAXWIN + 1];
+    if (!g_px_tid) return;
+    px_lock();
+    ResetEvent(g_px_new);
+    for (int i = 0; i <= PX_MAXWIN; i++) {
+        gone[i] = g_wt[i].gone || (i > 0 && g_wt[0].gone);
+        w[i] = g_wt[i].live ? g_wt[i].w : 0; h[i] = g_wt[i].h;
+    }
+    for (int i = 0; i <= PX_MAXWIN; i++) g_wt[i].gone = false;
+    px_unlock();
+    for (int i = PX_MAXWIN; i >= 0; i--) {
+        SwWin* s = &g_sw[i];
+        if (!s->open) continue;
+        if (gone[i]) {
+            if (i == 0 || g_px_tgt == g_px_wslot[i - 1]) px_target_select(0);
+            if (i > 0) g_px_wslot[i - 1] = 0;           /* the id is gone: ui.target(id) answers false from now on */
+            sw_free_win(i);
+        } else if (w[i] > 0 && (w[i] != s->w || h[i] != s->h)) sw_set_size(s, w[i], h[i]);
     }
 }
 static int64_t ui_due_us(void) {
+    px_lock();
     int64_t now = (int64_t)GetTickCount64(), d = ui_move_due(&g_px_mv, now, ui_tick_due());
-    for (int i = 0; i < PX_MAXWIN; i++) if (g_px_wslot[i] && g_whwnd[i]) d = ui_move_due(&g_wmv[i], now, d);
+    for (int i = 0; i < PX_MAXWIN; i++) if (g_whwnd[i]) d = ui_move_due(&g_wmv[i], now, d);
+    px_unlock();
     return d;
 }
 static void ui_wait(int64_t us) {
-    HANDLE t = rt_tick_in(us);
-    if (t) MsgWaitForMultipleObjectsEx(1, &t, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-    else MsgWaitForMultipleObjectsEx(0, NULL, (DWORD)((us + 999) / 1000), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    HANDLE on[2] = { g_px_new, rt_tick_in(us) };
+    WaitForMultipleObjects(on[1] ? 2 : 1, on, FALSE, on[1] ? INFINITE : (DWORD)((us + 999) / 1000));
 }
 
 /* the next event of a window that was just pumped; false when there is none */
 static bool ui_take(char ev[PX_EV_LEN]) {
-    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) ui_push_event(ev);
+    px_lock();
+    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) px_push_win(0, ev, g_px_mvm);
     for (int i = 0; i < PX_MAXWIN; i++) {
-        if (g_px_wslot[i] && g_whwnd[i] && hua_px_event_count() == 0 && hua_px_move_flush(&g_wmv[i], (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) ui_push_w(g_px_wslot[i], ev);
+        if (g_whwnd[i] && hua_px_event_count() == 0 && hua_px_move_flush(&g_wmv[i], (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) px_push_win(g_wt[i + 1].id, ev, g_px_mvm);
     }
+    px_unlock();
     if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
     if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) { strcpy(ev, "tick"); return true; }
     return false;
@@ -9608,9 +9815,12 @@ static int64_t px_real_screens(int64_t* out, int64_t cap) {
    maximized); still answers after the window has closed; [] when no window was ever opened */
 HuaVal hua_ui_geometry(void) {
     if (g_px_fake) { int64_t v[5]; for (int i = 0; i < 5; i++) v[i] = g_px_fgeo[i]; return px_int_list(v, 5); }
+    px_lock();
     if (g_ui_hwnd) px_win_note(g_ui_hwnd);
-    if (!g_px_have) return hua_list_new();
+    bool have = g_px_have;
     int64_t v[5] = { g_px_norm[0], g_px_norm[1], g_px_norm[2], g_px_norm[3], g_px_max ? 1 : 0 };
+    px_unlock();
+    if (!have) return hua_list_new();
     return px_int_list(v, 5);
 }
 
@@ -9624,12 +9834,16 @@ HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) 
         g_px_fgeo[4] = maximized ? 1 : 0;
         return hua_bool(true);
     }
-    if (!g_ui_hwnd) return hua_bool(false);
-    if (IsIconic(g_ui_hwnd) || IsZoomed(g_ui_hwnd)) ShowWindow(g_ui_hwnd, SW_RESTORE);
-    SetWindowPos(g_ui_hwnd, NULL, (int)r[0], (int)r[1], (int)r[2], (int)r[3], SWP_NOZORDER | SWP_NOACTIVATE);
-    if (maximized) ShowWindow(g_ui_hwnd, SW_MAXIMIZE);
-    px_win_note(g_ui_hwnd);
+    HWND hw = g_sw[0].open ? g_ui_hwnd : NULL;
+    if (!hw) return hua_bool(false);
+    if (IsIconic(hw) || IsZoomed(hw)) ShowWindow(hw, SW_RESTORE);
+    SetWindowPos(hw, NULL, (int)r[0], (int)r[1], (int)r[2], (int)r[3], SWP_NOZORDER | SWP_NOACTIVATE);
+    if (maximized) ShowWindow(hw, SW_MAXIMIZE);
+    px_lock();
+    px_win_note(hw);
     if (maximized) g_px_max = true;
+    px_unlock();
+    ui_pump();
     return hua_bool(true);
 }
 
@@ -15060,6 +15274,7 @@ static void ev_wait(EvLoop* lp, int64_t until) {
     if (nets) on[n++] = net;
     if (outs) on[n++] = out;
     if (g_ev_wake) on[n++] = g_ev_wake;
+    if (g_px_new && ev_find(lp, EV_UI, 0)) on[n++] = g_px_new;
     int64_t left = until < 0 ? -1 : until - rt_mono_us();
     if (until >= 0 && left <= 0) return;
     if (unseen && (left < 0 || left > 20000)) left = 20000;
@@ -15068,8 +15283,7 @@ static void ev_wait(EvLoop* lp, int64_t until) {
         if (!t) { Sleep(5); return; }
         on[n++] = t;
     }
-    if (ev_find(lp, EV_UI, 0) ? MsgWaitForMultipleObjectsEx(n, on, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_FAILED
-                              : WaitForMultipleObjects(n, on, FALSE, INFINITE) == WAIT_FAILED) Sleep(5);
+    if (WaitForMultipleObjects(n, on, FALSE, INFINITE) == WAIT_FAILED) Sleep(5);
     ev_trace();
 }
 #else
@@ -21402,7 +21616,7 @@ static int dlg_run_file(HuaVal title, HuaVal exts, const char* deflt, int save, 
     file[0] = 0;
     if (deflt && deflt[0]) { wchar_t* wd = fs_wide(deflt); wcsncpy(file, wd, DLG_BUF - 2); file[DLG_BUF - 2] = 0; xfree(wd); }
     ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = GetActiveWindow();
+    ofn.hwndOwner = ui_active_window();
     ofn.lpstrFilter = filter;
     ofn.nFilterIndex = 1;
     ofn.lpstrFile = file;
@@ -21743,7 +21957,7 @@ HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title) {
     HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     BROWSEINFOW bi;
     memset(&bi, 0, sizeof(bi));
-    bi.hwndOwner = GetActiveWindow();
+    bi.hwndOwner = ui_active_window();
     bi.lpszTitle = wt;
     bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
     LPITEMIDLIST pidl = SHBrowseForFolderW(&bi);
