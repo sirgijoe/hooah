@@ -742,7 +742,7 @@ rule _parse_unary(p Parser) ExprParse
     _parse_postfix(p)
 end
 
-rule _try_skip_type_args(p Parser) Parser
+rule _try_skip_type_args(p Parser, strict Bool) Parser
     if not (_tok(p).kind == "OP" and _tok(p).val == "<")
         return p
     end
@@ -768,7 +768,9 @@ rule _try_skip_type_args(p Parser) Parser
                     nxt_idx = scan + 1
                     if nxt_idx < p.tokens.len and p.tokens[nxt_idx].kind == "("
                         if bad_line > 0
-                            p = _err(p, bad_line, f"`{bad_val}` cannot appear inside `<...>`; a type argument holds only type names, `[ ]`, `{{ }}`, `:`, `,`, `.` and `?`")
+                            if strict
+                                p = _err(p, bad_line, f"`{bad_val}` cannot appear inside `<...>`; a type argument holds only type names, `[ ]`, `{{ }}`, `:`, `,`, `.` and `?`")
+                            end
                             return p
                         end
                         p.pos = nxt_idx
@@ -790,8 +792,17 @@ rule _try_skip_type_args(p Parser) Parser
     p
 end
 
-// Type arguments `<T>` follow only these names (json.parse<T>, csv.recs<T>, x.ask<T>); anywhere else `<` is less-than.
+// Type arguments `<T>` follow `json.parse<T>`, `csv.recs<T>`, `x.ask<T>`, or any generic rule call `foo<T>(...)` / `mod.foo<T>(...)`.
 rule _generic_callee(p Parser, id Int) Bool
+    when _expr_at(p, id).kind
+        ast.EField(_, nm) => return true
+        ast.EIdent(_) => return true
+        _ => return false
+    end
+    false
+end
+
+rule _builtin_generic_callee(p Parser, id Int) Bool
     when _expr_at(p, id).kind
         ast.EField(_, nm) => return nm in ["parse", "recs", "ask"]
         _ => return false
@@ -821,7 +832,7 @@ rule _postfix_on(base ExprParse) ExprParse
         end
         if _tok(p).kind == "OP" and _tok(p).val == "<" and _generic_callee(p, cur)
             old_pos = p.pos
-            p2 = _try_skip_type_args(p)
+            p2 = _try_skip_type_args(p, _builtin_generic_callee(p, cur))
             p.prog = p2.prog
             if p2.pos > old_pos
                 parts_t = [Text]()
@@ -2355,6 +2366,37 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
     end
     name = nt.val
     p = _bump(p)
+    tparams = [Text]()
+    if _tok(p).kind == "OP" and _tok(p).val == "<"
+        p = _bump(p)
+        while _tok(p).kind != "EOF" and _tok(p).kind != "NL"
+            if _tok(p).kind == "OP" and _tok(p).val == ">"
+                break
+            end
+            tpt = _tok(p)
+            if tpt.kind != "IDENT"
+                p = _err(p, tpt.line, f"expected type parameter name in `rule {name}<...>`, found `{tpt.val}`")
+                break
+            end
+            tparams.add(tpt.val)
+            p = _bump(p)
+            if _tok(p).kind == ","
+                p = _bump(p)
+            else
+                break
+            end
+        end
+        if _tok(p).kind == "OP" and _tok(p).val == ">"
+            p = _bump(p)
+        else
+            p = _err(p, t.line, f"expected `>` to close type parameters on `rule {name}`")
+            return _skip_line(p)
+        end
+        if tparams.len == 0
+            p = _err(p, t.line, f"empty type parameter list `<>` on `rule {name}`")
+            return _skip_line(p)
+        end
+    end
     if _tok(p).kind != "("
         p = _err(p, t.line, f"expected `(` after `rule {name}`")
         return _skip_line(p)
@@ -2435,7 +2477,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
             p = _err(p, t.line, f"`native rule {name}` is a signature only: nothing may follow it on the line")
             p = _skip_line(p)
         end
-        p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, [Int](), t.line, t.line))
+        p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, [Int](), t.line, t.line, tparams))
         p.prog.natives.add(f"rule {name}")
         return p
     end
@@ -2505,7 +2547,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
     else
         p = _err(p, t.line, f"expected `end` for `rule {name}`{_missing_end_hint(p)}")
     end
-    p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, blk.stmts, t.line, end_ln))
+    p.prog.rules.add(ast.RuleDecl(name, params, ret_ty, err_ty, blk.stmts, t.line, end_ln, tparams))
     p
 end
 

@@ -2278,7 +2278,7 @@ rule _fn_arg_rule(prog ast.ProgramAst, env Env, aid Int) ast.RuleDecl?
         each p from rt.params
             ps.add(ast.ParamDecl("", p))
         end
-        return Hold(ast.RuleDecl("", ps, rt.ret, rt.err, [Int](), 0, 0))
+        return Hold(ast.RuleDecl("", ps, rt.ret, rt.err, [Int](), 0, 0, [Text]()))
     end
     Absent
 end
@@ -6898,22 +6898,28 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if env.rules.contains(cname)
                         rd = env.rules[cname]
-                        named_sig = _named_sig(cname, rd.params)
-                        if args.len != rd.params.len
-                            prog.errors.add(f"line {ln}: rule `{cname}` takes {rd.params.len} args, found {args.len}")
+                        if rd.tparams.len > 0
+                            mr_res = _check_generic_call(prog, env, id, callee, args, arg_names, rd, prog, "", ln)
+                            prog = mr_res.prog
+                            ty = mr_res.ty
                         else
-                            each ai from 0..args.len
-                                aty = prog.exprs[args[ai]].ty
-                                pty = rd.params[ai].ty
-                                if not _type_compat(aty, pty)
-                                    prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{cname}` expects {pty}, found {aty}{_hold_hint(aty, pty)}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
+                            named_sig = _named_sig(cname, rd.params)
+                            if args.len != rd.params.len
+                                prog.errors.add(f"line {ln}: rule `{cname}` takes {rd.params.len} args, found {args.len}")
+                            else
+                                each ai from 0..args.len
+                                    aty = prog.exprs[args[ai]].ty
+                                    pty = rd.params[ai].ty
+                                    if not _type_compat(aty, pty)
+                                        prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{cname}` expects {pty}, found {aty}{_hold_hint(aty, pty)}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
+                                    end
                                 end
                             end
-                        end
-                        if rd.err_ty != ""
-                            ty = f"{rd.ret_ty}!{rd.err_ty}"
-                        else
-                            ty = rd.ret_ty
+                            if rd.err_ty != ""
+                                ty = f"{rd.ret_ty}!{rd.err_ty}"
+                            else
+                                ty = rd.ret_ty
+                            end
                         end
                     else if env.datas.contains(cname)
                         dd = env.datas[cname]
@@ -7191,25 +7197,32 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             matched = false
                             each mr from mp.rules
                                 if mr.name == mname
-                                    named_sig = _named_sig(f"{mname_mod}.{mname}", mr.params)
-                                    if args.len != mr.params.len
-                                        prog.errors.add(f"line {ln}: rule `{mname_mod}.{mname}` takes {mr.params.len} args, found {args.len}")
+                                    if mr.tparams.len > 0
+                                        mr_res = _check_generic_call(prog, env, id, callee, args, arg_names, mr, mp, mname_mod, ln)
+                                        prog = mr_res.prog
+                                        ty = mr_res.ty
+                                        matched = true
                                     else
-                                        each ai from 0..args.len
-                                            aty = prog.exprs[args[ai]].ty
-                                            pty = _qualify_ty(mname_mod, mp, mr.params[ai].ty)
-                                            if not _type_compat(aty, pty)
-                                                prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}{_hold_hint(aty, pty)}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
+                                        named_sig = _named_sig(f"{mname_mod}.{mname}", mr.params)
+                                        if args.len != mr.params.len
+                                            prog.errors.add(f"line {ln}: rule `{mname_mod}.{mname}` takes {mr.params.len} args, found {args.len}")
+                                        else
+                                            each ai from 0..args.len
+                                                aty = prog.exprs[args[ai]].ty
+                                                pty = _qualify_ty(mname_mod, mp, mr.params[ai].ty)
+                                                if not _type_compat(aty, pty)
+                                                    prog.errors.add(f"line {ln}: argument `{mr.params[ai].name}` of `{mname_mod}.{mname}` expects {pty}, found {aty}{_hold_hint(aty, pty)}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
+                                                end
                                             end
                                         end
+                                        // the module writes its own types bare; from here they read `mod.Type`, so a local type of the same name stays a different type
+                                        if mr.err_ty != ""
+                                            ty = _qualify_ty(mname_mod, mp, f"{mr.ret_ty}!{mr.err_ty}")
+                                        else
+                                            ty = _qualify_ty(mname_mod, mp, mr.ret_ty)
+                                        end
+                                        matched = true
                                     end
-                                    // the module writes its own types bare; from here they read `mod.Type`, so a local type of the same name stays a different type
-                                    if mr.err_ty != ""
-                                        ty = _qualify_ty(mname_mod, mp, f"{mr.ret_ty}!{mr.err_ty}")
-                                    else
-                                        ty = _qualify_ty(mname_mod, mp, mr.ret_ty)
-                                    end
-                                    matched = true
                                 end
                             end
                             each md from mp.datas
@@ -9345,6 +9358,609 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
     prog
 end
 
+// ---- Generic rule monomorphization ----
+
+data UnifyRes
+    subs {Text: Text}
+    errs [Text]
+end
+
+data CloneExprRes
+    prog ast.ProgramAst
+    id Int
+end
+
+data CloneStmtRes
+    prog ast.ProgramAst
+    id Int
+end
+
+data CloneStmtsRes
+    prog ast.ProgramAst
+    ids [Int]
+end
+
+data MonoCallRes
+    prog ast.ProgramAst
+    ty Text
+end
+
+rule _split_top_type_args(s Text) [Text]
+    out = [Text]()
+    cur = ""
+    depth = 0
+    each ch from s.chars
+        if ch in ["[", "{", "<", "("]
+            depth += 1
+            cur += ch
+        else if ch in ["]", "}", ">", ")"]
+            depth -= 1
+            cur += ch
+        else if ch == "," and depth == 0
+            out.add(cur.trim)
+            cur = ""
+        else
+            cur += ch
+        end
+    end
+    if cur.trim != ""
+        out.add(cur.trim)
+    end
+    out
+end
+
+rule _top_colon(s Text) Int
+    depth = 0
+    idx = 0
+    each ch from s.chars
+        if ch in ["[", "{", "<", "("]
+            depth += 1
+        else if ch in ["]", "}", ">", ")"]
+            depth -= 1
+        else if ch == ":" and depth == 0
+            return idx
+        end
+        idx += 1
+    end
+    -1
+end
+
+rule _subst_ty(ty Text, subs {Text: Text}) Text
+    t = ty.trim
+    if t == "" or subs.len == 0
+        return t
+    end
+    if subs.contains(t)
+        return subs[t]
+    end
+    if t.ends_with("?")
+        return _subst_ty(t[0..(t.len - 1)], subs) + "?"
+    end
+    bi = _top_bang(t)
+    if bi > 0
+        return _subst_ty(t[0..bi], subs) + "!" + _subst_ty(t[(bi + 1)..t.len], subs)
+    end
+    if t.starts_with("[") and t.ends_with("]")
+        return "[" + _subst_ty(t[1..(t.len - 1)], subs) + "]"
+    end
+    if t.starts_with("{") and t.ends_with("}")
+        inner = t[1..(t.len - 1)]
+        ci = _top_colon(inner)
+        if ci > 0
+            return "{" + _subst_ty(inner[0..ci], subs) + ": " + _subst_ty(inner[(ci + 1)..inner.len], subs) + "}"
+        end
+        return "{" + _subst_ty(inner, subs) + "}"
+    end
+    if t.starts_with("Cell<") and t.ends_with(">")
+        return "Cell<" + _subst_ty(t[5..(t.len - 1)], subs) + ">"
+    end
+    t
+end
+
+rule _unify_ty(pat Text, actual Text, tparams [Text], ur UnifyRes, ln Int, rname Text) UnifyRes
+    p = pat.trim
+    a = actual.trim
+    if a == "" or a == "?" or a == "Option?" or a == "??" or p == ""
+        return ur
+    end
+    if p in tparams
+        if ur.subs.contains(p)
+            prev = ur.subs[p]
+            if prev != a and not _type_compat(a, prev)
+                if _type_compat(prev, a)
+                    ur.subs[p] = a
+                else
+                    ur.errs.add(f"line {ln}: type parameter `{p}` of `{rname}` cannot be both `{prev}` and `{a}`")
+                end
+            end
+        else
+            ur.subs[p] = a
+        end
+        return ur
+    end
+    if p.ends_with("?")
+        if a.ends_with("?")
+            return _unify_ty(p[0..(p.len - 1)], a[0..(a.len - 1)], tparams, ur, ln, rname)
+        end
+        if a != "Absent"
+            return _unify_ty(p[0..(p.len - 1)], a, tparams, ur, ln, rname)
+        end
+        return ur
+    end
+    if p.starts_with("[") and p.ends_with("]") and a.starts_with("[") and a.ends_with("]")
+        return _unify_ty(p[1..(p.len - 1)], a[1..(a.len - 1)], tparams, ur, ln, rname)
+    end
+    if p.starts_with("{") and p.ends_with("}") and a.starts_with("{") and a.ends_with("}")
+        pi = p[1..(p.len - 1)]
+        ai = a[1..(a.len - 1)]
+        pci = _top_colon(pi)
+        aci = _top_colon(ai)
+        if pci > 0 and aci > 0
+            ur = _unify_ty(pi[0..pci], ai[0..aci], tparams, ur, ln, rname)
+            return _unify_ty(pi[(pci + 1)..pi.len], ai[(aci + 1)..ai.len], tparams, ur, ln, rname)
+        end
+        if pci < 0 and aci < 0
+            return _unify_ty(pi, ai, tparams, ur, ln, rname)
+        end
+        return ur
+    end
+    if p.starts_with("Cell<") and p.ends_with(">") and a.starts_with("Cell<") and a.ends_with(">")
+        return _unify_ty(p[5..(p.len - 1)], a[5..(a.len - 1)], tparams, ur, ln, rname)
+    end
+    pbi = _top_bang(p)
+    abi = _top_bang(a)
+    if pbi > 0 and abi > 0
+        ur = _unify_ty(p[0..pbi], a[0..abi], tparams, ur, ln, rname)
+        return _unify_ty(p[(pbi + 1)..p.len], a[(abi + 1)..a.len], tparams, ur, ln, rname)
+    end
+    ur
+end
+
+rule _mangle_ty(ty Text) Text
+    out = ""
+    each ch from ty.chars
+        if ch.is_letters or ch.is_digits or ch == "_"
+            out += ch
+        else if ch == "["
+            out += "L_"
+        else if ch == "]"
+            out += "_R"
+        else if ch == "{"
+            out += "M_"
+        else if ch == "}"
+            out += "_E"
+        else if ch == ":"
+            out += "_C_"
+        else if ch == "?"
+            out += "_Q"
+        else if ch == "!"
+            out += "_B_"
+        else if ch == "."
+            out += "_D_"
+        else if ch == "<"
+            out += "_A_"
+        else if ch == ">"
+            out += "_Z"
+        end
+    end
+    out
+end
+
+rule _mono_name(src_mod Text, rname Text, tparams [Text], subs {Text: Text}) Text
+    parts = [Text]()
+    each tp from tparams
+        parts.add(_mangle_ty(subs[tp]))
+    end
+    pre = ""
+    if src_mod != ""
+        pre = f"{src_mod}__G_"
+    end
+    f"{pre}{rname}__M_{parts.join("__")}"
+end
+
+rule _prog_has_rule(prog ast.ProgramAst, nm Text) Bool
+    each r from prog.rules
+        if r.name == nm
+            return true
+        end
+    end
+    false
+end
+
+rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Text}, in_ty Bool) CloneExprRes
+    if id < 0 or id >= src.exprs.len
+        return CloneExprRes(dst, id)
+    end
+    nd = src.exprs[id]
+    ln = nd.line
+    when nd.kind
+        ast.EInt(v) =>
+            dst.exprs.add(ast.ExprNode(ast.EInt(v), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EFloat(v) =>
+            dst.exprs.add(ast.ExprNode(ast.EFloat(v), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EBool(v) =>
+            dst.exprs.add(ast.ExprNode(ast.EBool(v), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EStr(v) =>
+            dst.exprs.add(ast.ExprNode(ast.EStr(v), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.ENothing =>
+            dst.exprs.add(ast.ExprNode(ast.ENothing, ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.ETodo =>
+            dst.exprs.add(ast.ExprNode(ast.ETodo, ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EBytesData(b) =>
+            dst.exprs.add(ast.ExprNode(ast.EBytesData(b), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EIdent(nm) =>
+            if in_ty and subs.contains(nm)
+                rep = subs[nm]
+                if rep.contains(".") and not rep.starts_with("[") and not rep.starts_with("{")
+                    dot_i = rep.index_of(".").or(-1)
+                    if dot_i > 0
+                        dst.exprs.add(ast.ExprNode(ast.EIdent(rep[0..dot_i]), ln, ""))
+                        bid = dst.exprs.len - 1
+                        dst.exprs.add(ast.ExprNode(ast.EField(bid, rep[(dot_i + 1)..rep.len]), ln, ""))
+                        return CloneExprRes(dst, dst.exprs.len - 1)
+                    end
+                end
+                dst.exprs.add(ast.ExprNode(ast.EIdent(rep), ln, ""))
+                return CloneExprRes(dst, dst.exprs.len - 1)
+            end
+            dst.exprs.add(ast.ExprNode(ast.EIdent(nm), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EFStr(lits, parts) =>
+            nparts = [Int]()
+            each pid from parts
+                cr = _clone_expr(src, dst, pid, subs, false)
+                dst = cr.prog
+                nparts.add(cr.id)
+            end
+            dst.exprs.add(ast.ExprNode(ast.EFStr(lits, nparts), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EList(items) =>
+            nitems = [Int]()
+            each iid from items
+                cr = _clone_expr(src, dst, iid, subs, in_ty)
+                dst = cr.prog
+                nitems.add(cr.id)
+            end
+            dst.exprs.add(ast.ExprNode(ast.EList(nitems), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.ESet(items) =>
+            nitems = [Int]()
+            each iid from items
+                cr = _clone_expr(src, dst, iid, subs, in_ty)
+                dst = cr.prog
+                nitems.add(cr.id)
+            end
+            dst.exprs.add(ast.ExprNode(ast.ESet(nitems), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EMap(ks, vs) =>
+            nks = [Int]()
+            nvs = [Int]()
+            each ki from 0..ks.len
+                ck = _clone_expr(src, dst, ks[ki], subs, in_ty)
+                dst = ck.prog
+                nks.add(ck.id)
+                cv = _clone_expr(src, dst, vs[ki], subs, in_ty)
+                dst = cv.prog
+                nvs.add(cv.id)
+            end
+            dst.exprs.add(ast.ExprNode(ast.EMap(nks, nvs), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.ECall(cal, cargs, anames) =>
+            cal_ty = false
+            if cargs.len == 0 and cal >= 0 and cal < src.exprs.len
+                when src.exprs[cal].kind
+                    ast.EList(_) => cal_ty = true
+                    ast.EMap(_, _) => cal_ty = true
+                    ast.ESet(_) => cal_ty = true
+                    _ => _ = 0
+                end
+            end
+            cc = _clone_expr(src, dst, cal, subs, cal_ty)
+            dst = cc.prog
+            nargs = [Int]()
+            each aid from cargs
+                ca = _clone_expr(src, dst, aid, subs, false)
+                dst = ca.prog
+                nargs.add(ca.id)
+            end
+            nanames = [Text]()
+            each ai from 0..anames.len
+                if ai == cargs.len and anames[ai] != ""
+                    tparts = _split_top_type_args(anames[ai])
+                    sparts = [Text]()
+                    each tp2 from tparts
+                        sparts.add(_subst_ty(tp2, subs))
+                    end
+                    nanames.add(sparts.join(","))
+                else
+                    nanames.add(anames[ai])
+                end
+            end
+            dst.exprs.add(ast.ExprNode(ast.ECall(cc.id, nargs, nanames), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EField(b, nm) =>
+            cb = _clone_expr(src, dst, b, subs, false)
+            dst = cb.prog
+            dst.exprs.add(ast.ExprNode(ast.EField(cb.id, nm), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EIndex(b, ix) =>
+            cb = _clone_expr(src, dst, b, subs, false)
+            dst = cb.prog
+            ci = _clone_expr(src, dst, ix, subs, false)
+            dst = ci.prog
+            dst.exprs.add(ast.ExprNode(ast.EIndex(cb.id, ci.id), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.ESlice(b, st_i, en_i) =>
+            cb = _clone_expr(src, dst, b, subs, false)
+            dst = cb.prog
+            cs = _clone_expr(src, dst, st_i, subs, false)
+            dst = cs.prog
+            ce = _clone_expr(src, dst, en_i, subs, false)
+            dst = ce.prog
+            dst.exprs.add(ast.ExprNode(ast.ESlice(cb.id, cs.id, ce.id), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EUnary(op, rhs) =>
+            cr = _clone_expr(src, dst, rhs, subs, false)
+            dst = cr.prog
+            dst.exprs.add(ast.ExprNode(ast.EUnary(op, cr.id), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.ETry(inn) =>
+            ci = _clone_expr(src, dst, inn, subs, false)
+            dst = ci.prog
+            dst.exprs.add(ast.ExprNode(ast.ETry(ci.id), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EBinary(op, lhs, rhs) =>
+            cl = _clone_expr(src, dst, lhs, subs, false)
+            dst = cl.prog
+            cr = _clone_expr(src, dst, rhs, subs, false)
+            dst = cr.prog
+            dst.exprs.add(ast.ExprNode(ast.EBinary(op, cl.id, cr.id), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EChain(ops, exs) =>
+            nexs = [Int]()
+            each eid from exs
+                ce = _clone_expr(src, dst, eid, subs, false)
+                dst = ce.prog
+                nexs.add(ce.id)
+            end
+            dst.exprs.add(ast.ExprNode(ast.EChain(ops, nexs), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.ERange(lo, hi) =>
+            cl = _clone_expr(src, dst, lo, subs, false)
+            dst = cl.prog
+            ch = _clone_expr(src, dst, hi, subs, false)
+            dst = ch.prog
+            dst.exprs.add(ast.ExprNode(ast.ERange(cl.id, ch.id), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EInline(ips, bdy, caps) =>
+            nips = [ast.ParamDecl]()
+            each ip from ips
+                nips.add(ast.ParamDecl(ip.name, _subst_ty(ip.ty, subs)))
+            end
+            cb = _clone_expr(src, dst, bdy, subs, false)
+            dst = cb.prog
+            dst.exprs.add(ast.ExprNode(ast.EInline(nips, cb.id, [ast.ParamDecl]()), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+        ast.EClosure(fnm, caps) =>
+            ncaps = [Int]()
+            each cid from caps
+                cc = _clone_expr(src, dst, cid, subs, false)
+                dst = cc.prog
+                ncaps.add(cc.id)
+            end
+            dst.exprs.add(ast.ExprNode(ast.EClosure(fnm, ncaps), ln, ""))
+            return CloneExprRes(dst, dst.exprs.len - 1)
+    end
+    CloneExprRes(dst, id)
+end
+
+rule _clone_stmts(src ast.ProgramAst, dst ast.ProgramAst, ids [Int], subs {Text: Text}) CloneStmtsRes
+    out = [Int]()
+    each sid from ids
+        cs = _clone_stmt(src, dst, sid, subs)
+        dst = cs.prog
+        out.add(cs.id)
+    end
+    CloneStmtsRes(dst, out)
+end
+
+rule _clone_stmt(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Text}) CloneStmtRes
+    if id < 0 or id >= src.stmts.len
+        return CloneStmtRes(dst, id)
+    end
+    st = src.stmts[id]
+    ln = st.line
+    when st.kind
+        ast.SAssign(tgt, op, val) =>
+            ct = _clone_expr(src, dst, tgt, subs, false)
+            dst = ct.prog
+            cv = _clone_expr(src, dst, val, subs, false)
+            dst = cv.prog
+            dst.stmts.add(ast.StmtNode(ast.SAssign(ct.id, op, cv.id), ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SExpr(ex) =>
+            ce = _clone_expr(src, dst, ex, subs, false)
+            dst = ce.prog
+            dst.stmts.add(ast.StmtNode(ast.SExpr(ce.id), ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SReturn(ex) =>
+            ce = _clone_expr(src, dst, ex, subs, false)
+            dst = ce.prog
+            dst.stmts.add(ast.StmtNode(ast.SReturn(ce.id), ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SBreak =>
+            dst.stmts.add(ast.StmtNode(ast.SBreak, ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SContinue =>
+            dst.stmts.add(ast.StmtNode(ast.SContinue, ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SIf(conds, branches, else_b) =>
+            nconds = [Int]()
+            each cid from conds
+                cc = _clone_expr(src, dst, cid, subs, false)
+                dst = cc.prog
+                nconds.add(cc.id)
+            end
+            nbranches = [[Int]]()
+            each br from branches
+                cb = _clone_stmts(src, dst, br, subs)
+                dst = cb.prog
+                nbranches.add(cb.ids)
+            end
+            cel = _clone_stmts(src, dst, else_b, subs)
+            dst = cel.prog
+            dst.stmts.add(ast.StmtNode(ast.SIf(nconds, nbranches, cel.ids), ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SWhile(cond, bdy) =>
+            cc = _clone_expr(src, dst, cond, subs, false)
+            dst = cc.prog
+            cb = _clone_stmts(src, dst, bdy, subs)
+            dst = cb.prog
+            dst.stmts.add(ast.StmtNode(ast.SWhile(cc.id, cb.ids), ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SEach(vn, it, bdy) =>
+            ci = _clone_expr(src, dst, it, subs, false)
+            dst = ci.prog
+            cb = _clone_stmts(src, dst, bdy, subs)
+            dst = cb.prog
+            dst.stmts.add(ast.StmtNode(ast.SEach(vn, ci.id, cb.ids), ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SWhen(hd, arms) =>
+            ch = _clone_expr(src, dst, hd, subs, false)
+            dst = ch.prog
+            narms = [ast.ArmNode]()
+            each arm from arms
+                cb = _clone_stmts(src, dst, arm.body, subs)
+                dst = cb.prog
+                narms.add(ast.ArmNode(arm.pat_mod, arm.pat_name, arm.pat_binds, cb.ids, arm.line, arm.pat_hi, arm.pat_subs))
+            end
+            dst.stmts.add(ast.StmtNode(ast.SWhen(ch.id, narms), ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+        ast.SDefer(call_id, ign) =>
+            cc = _clone_expr(src, dst, call_id, subs, false)
+            dst = cc.prog
+            dst.stmts.add(ast.StmtNode(ast.SDefer(cc.id, ign), ln))
+            return CloneStmtRes(dst, dst.stmts.len - 1)
+    end
+    CloneStmtRes(dst, id)
+end
+
+rule _mono_instantiate(src ast.ProgramAst, dst ast.ProgramAst, rd ast.RuleDecl, mname Text, subs {Text: Text}, src_mod Text) ast.ProgramAst
+    if _prog_has_rule(dst, mname)
+        return dst
+    end
+    nps = [ast.ParamDecl]()
+    each pm from rd.params
+        pty = _subst_ty(pm.ty, subs)
+        if src_mod != ""
+            pty = _qualify_ty(src_mod, src, pty)
+        end
+        nps.add(ast.ParamDecl(pm.name, pty))
+    end
+    nret = _subst_ty(rd.ret_ty, subs)
+    nerr = _subst_ty(rd.err_ty, subs)
+    if src_mod != ""
+        nret = _qualify_ty(src_mod, src, nret)
+        if nerr != ""
+            nerr = _qualify_ty(src_mod, src, nerr)
+        end
+    end
+    cb = _clone_stmts(src, dst, rd.body, subs)
+    dst = cb.prog
+    dst.rules.add(ast.RuleDecl(mname, nps, nret, nerr, cb.ids, rd.line, rd.end_line, [Text]()))
+    dst
+end
+
+rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, args [Int], arg_names [Text], rd ast.RuleDecl, src ast.ProgramAst, src_mod Text, ln Int) MonoCallRes
+    dname = rd.name
+    if src_mod != ""
+        dname = f"{src_mod}.{rd.name}"
+    end
+    if args.len != rd.params.len
+        prog.errors.add(f"line {ln}: rule `{dname}` takes {rd.params.len} args, found {args.len}")
+        return MonoCallRes(prog, "?")
+    end
+    ur = UnifyRes({Text: Text}(), [Text]())
+    if arg_names.len > args.len and arg_names[args.len] != ""
+        targs = _split_top_type_args(arg_names[args.len])
+        if targs.len != rd.tparams.len
+            prog.errors.add(f"line {ln}: rule `{dname}` expects {rd.tparams.len} type arg(s), found {targs.len}")
+            return MonoCallRes(prog, "?")
+        end
+        each ti from 0..rd.tparams.len
+            uw = _unknown_type_name(env, targs[ti])
+            if uw != ""
+                prog.errors.add(f"line {ln}: {_unknown_type_msg(env, uw, f"in type argument of `{dname}`")}")
+                return MonoCallRes(prog, "?")
+            end
+            ur.subs[rd.tparams[ti]] = targs[ti]
+        end
+    else
+        each ai from 0..args.len
+            aty = prog.exprs[args[ai]].ty
+            pty = rd.params[ai].ty
+            if src_mod != ""
+                pty = _qualify_ty(src_mod, src, pty)
+            end
+            ur = _unify_ty(pty, aty, rd.tparams, ur, ln, dname)
+        end
+        each ue from ur.errs
+            prog.errors.add(ue)
+        end
+        if ur.errs.len > 0
+            return MonoCallRes(prog, "?")
+        end
+    end
+    each tp from rd.tparams
+        if not ur.subs.contains(tp)
+            prog.errors.add(f"line {ln}: cannot infer type parameter `{tp}` of `{dname}`; write `{dname}<Type>(...)`")
+            return MonoCallRes(prog, "?")
+        end
+    end
+    each ai from 0..args.len
+        aty = prog.exprs[args[ai]].ty
+        pty = _subst_ty(rd.params[ai].ty, ur.subs)
+        if src_mod != ""
+            pty = _qualify_ty(src_mod, src, pty)
+        end
+        if not _type_compat(aty, pty)
+            prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{dname}` expects {pty}, found {aty}{_hold_hint(aty, pty)}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
+        end
+    end
+    mname = _mono_name(src_mod, rd.name, rd.tparams, ur.subs)
+    prog = _mono_instantiate(src, prog, rd, mname, ur.subs, src_mod)
+    // Rewrite callee to the concrete monomorphized rule in `prog` and strip trailing type_arg from arg_names.
+    prog.exprs[callee] = ast.ExprNode(ast.EIdent(mname), prog.exprs[callee].line, "")
+    clean_an = [Text]()
+    each ai from 0..args.len
+        if ai < arg_names.len
+            clean_an.add(arg_names[ai])
+        else
+            clean_an.add("")
+        end
+    end
+    prog.exprs[call_id] = ast.ExprNode(ast.ECall(callee, args, clean_an), prog.exprs[call_id].line, "")
+    rty = _subst_ty(rd.ret_ty, ur.subs)
+    ety = _subst_ty(rd.err_ty, ur.subs)
+    if src_mod != ""
+        rty = _qualify_ty(src_mod, src, rty)
+        if ety != ""
+            ety = _qualify_ty(src_mod, src, ety)
+        end
+    end
+    if ety != ""
+        return MonoCallRes(prog, f"{rty}!{ety}")
+    end
+    MonoCallRes(prog, rty)
+end
+
 rule _build_env(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}) Env
     names = {Text: Text}()
     rules = {Text: ast.RuleDecl}()
@@ -10459,23 +11075,30 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         end
     end
     each ur from prog.rules
+        dsubs = {Text: Text}()
+        each tp_u from ur.tparams
+            dsubs[tp_u] = "Int"
+        end
         each up from ur.params
-            uw3 = _unknown_type_name(env, up.ty)
+            upty = _subst_ty(up.ty, dsubs)
+            uw3 = _unknown_type_name(env, upty)
             if uw3 != ""
                 uwhere3 = f"in parameter `{up.name}` of rule `{ur.name}`"
                 prog.errors.add(f"line {ur.line}: {_unknown_type_msg(env, uw3, uwhere3)}")
             end
-            prog = _type_errs(prog, env, ur.line, up.ty, f" (parameter `{up.name}` of rule `{ur.name}`)")
+            prog = _type_errs(prog, env, ur.line, upty, f" (parameter `{up.name}` of rule `{ur.name}`)")
         end
-        uw4 = _unknown_type_name(env, ur.ret_ty)
+        urty = _subst_ty(ur.ret_ty, dsubs)
+        uety = _subst_ty(ur.err_ty, dsubs)
+        uw4 = _unknown_type_name(env, urty)
         if uw4 == ""
-            uw4 = _unknown_type_name(env, ur.err_ty)
+            uw4 = _unknown_type_name(env, uety)
         end
         if uw4 != ""
             uwhere4 = f"in the result of rule `{ur.name}`"
             prog.errors.add(f"line {ur.line}: {_unknown_type_msg(env, uw4, uwhere4)}")
         end
-        prog = _type_errs(prog, env, ur.line, f"{ur.ret_ty}!{ur.err_ty}", f" (result of rule `{ur.name}`)")
+        prog = _type_errs(prog, env, ur.line, f"{urty}!{uety}", f" (result of rule `{ur.name}`)")
     end
 
     // a variant is found by its name alone, so a name may be declared once
@@ -10532,7 +11155,31 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         end
     end
 
-    each r from prog.rules
+    ridx = 0
+    done_tests = false
+    while ridx < prog.rules.len or not done_tests
+        if ridx >= prog.rules.len
+            done_tests = true
+            each t from prog.tests
+                n_before_t = prog.errors.len
+                prog = _check_expr(prog, env, t.expr_id, "Bool")
+                // an error found in a `>>` example says so (they are type-checked by `check` and `build` too, never run there)
+                each ei from n_before_t..prog.errors.len
+                    prog.errors[ei] = prog.errors[ei] + " (in a `>>` example)"
+                end
+                tty = prog.exprs[t.expr_id].ty
+                if tty != "Bool" and tty != "?" and tty != ""
+                    prog.errors.add(f"line {t.line}: a `>>` example must be a Bool (`>> expr == expected` or `>> rule(args).is_fail`), found {tty}")
+                end
+            end
+            continue
+        end
+        r = prog.rules[ridx]
+        ridx += 1
+        if r.tparams.len > 0
+            continue
+        end
+        env.rules[r.name] = r
         if f"rule {r.name}" in prog.natives
             prog = _check_native_rule(prog, env, r)
             continue
@@ -10654,19 +11301,6 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             if eff_ret.contains("!")
                 prog = _check_tail_block(prog, r.body, r.name, eff_ret)
             end
-        end
-    end
-
-    each t from prog.tests
-        n_before_t = prog.errors.len
-        prog = _check_expr(prog, env, t.expr_id, "Bool")
-        // an error found in a `>>` example says so (they are type-checked by `check` and `build` too, never run there)
-        each ei from n_before_t..prog.errors.len
-            prog.errors[ei] = prog.errors[ei] + " (in a `>>` example)"
-        end
-        tty = prog.exprs[t.expr_id].ty
-        if tty != "Bool" and tty != "?" and tty != ""
-            prog.errors.add(f"line {t.line}: a `>>` example must be a Bool (`>> expr == expected` or `>> rule(args).is_fail`), found {tty}")
         end
     end
 

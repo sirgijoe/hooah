@@ -351,7 +351,11 @@ rule _rule_sig(r ast.RuleDecl) Text
             ps.add(pm.name)
         end
     end
-    out = f"rule {r.name}({ps.join(", ")})"
+    tp = ""
+    if r.tparams.len > 0
+        tp = f"<{r.tparams.join(", ")}>"
+    end
+    out = f"rule {r.name}{tp}({ps.join(", ")})"
     if r.ret_ty != "" and r.ret_ty != "Nothing"
         out += f" {r.ret_ty}"
     end

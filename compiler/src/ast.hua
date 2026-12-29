@@ -43,6 +43,7 @@ data RuleDecl
     body [Int]
     line Int
     end_line Int
+    tparams [Text]
 end
 
 data TestCase
@@ -213,13 +214,17 @@ rule wire_write(m Text) Text
 end
 
 // `name(a Int, b Text)`: a rule's signature as the patch report names it (A8).
->> sig_text(RuleDecl("f", [ParamDecl("a", "Int"), ParamDecl("b", "Text")], "Int", "", [Int](), 1, 3)) == "f(a Int, b Text)"
+>> sig_text(RuleDecl("f", [ParamDecl("a", "Int"), ParamDecl("b", "Text")], "Int", "", [Int](), 1, 3, [Text]())) == "f(a Int, b Text)"
 rule sig_text(r RuleDecl) Text
     parts = [Text]()
     each p from r.params
         parts.add(p.name + " " + show_types(p.ty))
     end
-    r.name + "(" + parts.join(", ") + ")"
+    tp = ""
+    if r.tparams.len > 0
+        tp = f"<{r.tparams.join(", ")}>"
+    end
+    r.name + tp + "(" + parts.join(", ") + ")"
 end
 
 // ---- L2: rule types. A type is text everywhere, and many places look at its edges for `?`, `!`, `[..]` and `{K: V}`. So a rule type is one opaque
@@ -249,7 +254,7 @@ rule rule_ty(params [Text], ret Text, err Text) Text
 end
 
 // The rule type of the declared rule `r`.
->> decl_rule_ty(RuleDecl("f", [ParamDecl("a", "Int"), ParamDecl("b", "Text")], "Int", "Text", [Int](), 1, 3)) == "rule(=Int^Text|Int|Text)"
+>> decl_rule_ty(RuleDecl("f", [ParamDecl("a", "Int"), ParamDecl("b", "Text")], "Int", "Text", [Int](), 1, 3, [Text]())) == "rule(=Int^Text|Int|Text)"
 rule decl_rule_ty(r RuleDecl) Text
     ps = [Text]()
     each p from r.params

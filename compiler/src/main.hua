@@ -1961,7 +1961,7 @@ end
 // Returns "" when signatures differ, the rule has 0 params, or the old body calls itself recursively.
 rule _build_prev_rule_src(old_src Text, old_prog ast.ProgramAst, new_prog ast.ProgramAst, rule_name Text) Text
     found_old = false
-    old_r = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0)
+    old_r = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0, [Text]())
     each ro from old_prog.rules
         if ro.name == rule_name
             old_r = ro
@@ -1973,7 +1973,7 @@ rule _build_prev_rule_src(old_src Text, old_prog ast.ProgramAst, new_prog ast.Pr
         return ""
     end
     found_new = false
-    new_r = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0)
+    new_r = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0, [Text]())
     each rn from new_prog.rules
         if rn.name == rule_name
             new_r = rn

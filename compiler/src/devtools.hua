@@ -929,7 +929,7 @@ rule rule_context(bundle ast.ModuleBundle, entry_src Text, fm Text, plugin_fms T
         return Fail(with_hint(f"type `{target}` not found in {tmod}", target, item_names(entry.prog)))
     end
 
-    target_rule = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0)
+    target_rule = ast.RuleDecl("", [ast.ParamDecl](), "", "", [Int](), 0, 0, [Text]())
     found_rule = false
     each r from entry.prog.rules
         if r.name == target

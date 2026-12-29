@@ -3808,7 +3808,7 @@ rule _lift_module(prog ast.ProgramAst, ids [Int]) ast.ProgramAst
                 end
                 sid = prog.stmts.len
                 prog.stmts.add(ast.StmtNode(ast.SExpr(body), node.line))
-                prog.rules.add(ast.RuleDecl(name, params, rt.ret, rt.err, [sid], node.line, -1))
+                prog.rules.add(ast.RuleDecl(name, params, rt.ret, rt.err, [sid], node.line, -1, [Text]()))
                 if caps.len == 0
                     prog.exprs[id].kind = ast.EIdent(name)
                 else
@@ -3858,6 +3858,9 @@ rule _eb_thunks(m ast.LoadedModule, body Bool, typed Bool) Text
     end
     // `.fold` over Ints with an Int rule loops over its unboxed C function: one thunk for each rule that can be used so
     each r from m.prog.rules
+        if r.tparams.len > 0
+            continue
+        end
         if _folds_ints(m.prog, r)
             as_c = [Text]()
             each i from 0..r.params.len - 2
@@ -7230,6 +7233,9 @@ end
 rule _eb_protos(m ast.LoadedModule, typed Bool, sc Text) Text
     out = ""
     each r from m.prog.rules
+        if r.tparams.len > 0
+            continue
+        end
         ps = [Text]()
         each pm from r.params
             if pm.name != "sys"
@@ -7270,6 +7276,9 @@ end
 rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: Text}, mode Text, typed Bool, sc Text, verify Bool) Text
     out = ""
     each r from m.prog.rules
+        if r.tparams.len > 0
+            continue
+        end
         if f"rule {r.name}" in m.prog.natives
             out += _emit_native_glue(mods, origins, m, r, sc)
             continue
