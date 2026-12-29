@@ -42,8 +42,8 @@ fresh
 [ $rc -eq 1 ] && grep -q 'refused, `Part` is already used in models.hua' "$T/o.txt" && same || bad "R4 type clash (rc $rc): $(tr '\n' '|' <"$T/o.txt")"
 "$H" rename "$T/p/models.hua" Item.cots price >"$T/o.txt" 2>&1; rc=$?
 [ $rc -eq 3 ] && grep -qx 'did you mean `cost`?' "$T/o.txt" || bad "R4 unknown field (rc $rc): $(tr '\n' '|' <"$T/o.txt")"
-# R5 compile check: a rename that passes the name checks but breaks the project (a variant name report.hua also declares) is refused, nothing written
-"$H" rename "$T/p/models.hua" Tool Low >"$T/o.txt" 2>&1; rc=$?
+# R5 compile check: a rename that passes the name checks but breaks the project (a built-in name as a variant) is refused, nothing written
+"$H" rename "$T/p/models.hua" Tool Absent >"$T/o.txt" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -q 'would not compile' "$T/o.txt" && grep -q 'nothing was written' "$T/o.txt" && same || bad "R5 compile check (rc $rc): $(tr '\n' '|' <"$T/o.txt")"
 "$H" rename "$T/p/pricing.hua" make Hold >"$T/o.txt" 2>&1; rc=$?
 [ $rc -eq 1 ] && grep -q "would not compile" "$T/o.txt" && same || bad "R5 rule rename to a built-in name (rc $rc): $(tr '\n' '|' <"$T/o.txt")"

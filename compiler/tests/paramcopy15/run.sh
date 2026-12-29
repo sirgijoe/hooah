@@ -15,9 +15,10 @@ one "$D/plan.hua" 1 'plan.hua: line 7: `plan` is a copy here, the caller'"'"'s m
 # P2
 one "$D/plan_more.hua" 4 'line 9: `xs` is a copy here, the caller'"'"'s list is unchanged and `xs` is not read again, so this change is lost; make the change on the value this rule returns, or return `xs`'
 grep -Fq 'line 16: `xs` is a copy here' "$T/o" && grep -Fq 'line 23: `seen` is a copy here, the caller'"'"'s map is unchanged' "$T/o" && grep -Fq 'line 30: `b` is a copy here, the caller'"'"'s record is unchanged' "$T/o" || bad "P2 messages: $(tr '\n' '|' <"$T/o" | head -c 600)"
-# P3
+# P3 no error; the changed-and-only-read ones (head_after, sum_after, new_count, drain) warn, the returned, passed-on and local ones do not
 sh "$HS" check "$D/plan_ok.hua" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 0 ] && ! grep -q 'warning' "$T/o" || bad "P3 plan_ok.hua warned (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 400)"
+w=$(sed -n 's/.*: line \([0-9]*\): warning: .*is a copy here.*/\1/p' "$T/o" | tr '\n' ' ')
+[ $rc -eq 0 ] && [ "$w" = "23 29 43 53 " ] && [ "$(grep -c 'warning: ' "$T/o")" = 4 ] || bad "P3 plan_ok.hua (rc $rc, want warnings on lines 23 29 43 53 only): $(tr '\n' '|' <"$T/o" | head -c 400)"
 sh "$HS" test "$D/plan_ok.hua" >"$T/o" 2>&1 || bad "P3 plan_ok.hua test: $(tr '\n' '|' <"$T/o" | head -c 300)"
 # P4 the group 14 message for a rule that returns Nothing
 sh "$HS" check compiler/tests/silent14/param_copy.hua >"$T/o" 2>&1

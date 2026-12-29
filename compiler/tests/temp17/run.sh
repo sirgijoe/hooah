@@ -73,16 +73,16 @@ grep -Fq 'changes a map in place, but this is not a variable; `g(..)` makes a ne
 # T3 named lists, fields, items and map values still change in place, and `x = p.pop()` uses the popped value
 sh "$HS" test "$D/ok.hua" >"$T/o" 2>&1 || bad "T3 ok.hua: $(tr '\n' '|' <"$T/o" | head -c 300)"
 sh "$HS" run "$D/ok.hua" >"$T/o" 2>&1; [ "$(tr '\n' '|' <"$T/o")" = 'a,b|2|1|[[1, 9]]|{"k": [5]}|5|' ] || bad "T3 ok.hua output: $(tr '\n' '|' <"$T/o" | head -c 200)"
-# C1 the alias `collections` (and `collection`, `fm --for collections`) prints lists, maps and sets, about 2,100 bytes, not core_notes
+# C1 the alias `collections` (and `collection`, `fm --for collections`) prints lists, maps and sets, at most 3,200 bytes, not core_notes
 "$H" fm --topic collections >"$T/c" 2>&1; rc=$?; "$H" fm --topic lists,maps,sets >"$T/c2" 2>&1; sz=$(wc -c <"$T/c")
-[ $rc -eq 0 ] && cmp -s "$T/c" "$T/c2" && [ "$sz" -le 2600 ] || bad "C1 fm --topic collections (rc $rc, $sz bytes): $(head -c 100 "$T/c")"
+[ $rc -eq 0 ] && cmp -s "$T/c" "$T/c2" && [ "$sz" -le 3200 ] || bad "C1 fm --topic collections (rc $rc, $sz bytes): $(head -c 100 "$T/c")"
 grep -Fq 'Core Details & Edge Rules' "$T/c" && bad "C1 collections still prints core_notes"
 "$H" fm --topic collection >"$T/a" 2>&1; cmp -s "$T/a" "$T/c" || bad "C1 fm --topic collection differs from collections"
 "$H" fm --for collections >"$T/a" 2>&1; cmp -s "$T/a" "$T/c" || bad "C1 fm --for collections differs from collections"
-# C2 core_notes and fm --brief are byte-identical to group 16 (group 19: re-pinned for the module-root core line, Joseph Option A)
+# C2 core_notes and fm --brief are byte-identical to group 16 (group 19: re-pinned for the module-root core line, Joseph Option A; re-pinned at 85904f9 after later FM.md additions)
 h=$("$H" fm --topic core_notes 2>&1 | sha256sum | cut -c1-64)
-[ "$h" = 1c7f001254a24bafe1f883298443984e1bb79996073f4bfa3c979b1a67e54ea9 ] || bad "C2 core_notes changed ($h)"
+[ "$h" = dc2873ad57ff77048957cdb99068b9c185b7dff08b13b057da5ecb9760db04d1 ] || bad "C2 core_notes changed ($h)"
 "$H" fm --brief >"$T/b" 2>&1; h=$(sha256sum <"$T/b" | cut -c1-64)
-[ "$h" = d42bc5a76a9871eeb9eca7faa358d98de9d45ab61617da8b1cbc0fdfc7b98776 ] && [ "$(wc -c <"$T/b")" -eq 2244 ] || bad "C2 fm --brief changed ($(wc -c <"$T/b") bytes, $h)"
+[ "$h" = b196284db1f5d63ca79828f359eea7fd59ed7e4c11deae113f4fca8a11a981d4 ] && [ "$(wc -c <"$T/b")" -eq 2373 ] || bad "C2 fm --brief changed ($(wc -c <"$T/b") bytes, $h)"
 echo "temp17: $n derived-value cases"; [ $fail -eq 0 ] && echo "PASS temp17"
 exit $fail

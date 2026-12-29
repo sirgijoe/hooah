@@ -23,13 +23,13 @@ done
 "$H" fm --topic collections >"$T/c" 2>&1; rc=$?
 [ $rc -eq 0 ] && grep -Fq 'copy on assignment' "$T/c" && grep -Fq 'Maps `{K: V}`' "$T/c" && grep -Fq 'Sets `{T}`' "$T/c" || bad "L2 collections (rc $rc): $(head -c 200 "$T/c")"
 "$H" fm --for "collections" >"$T/c" 2>&1; grep -Fq 'Sets `{T}`' "$T/c" || bad "L2 fm --for collections lacks sets"
-# L3 an unknown topic: exit 1, one line, the close topic names (several when several are close), still the valid list
+# L3 an unknown topic: exit 3, one line, the close topic names (several when several are close), still the valid list
 "$H" fm --topic colection >"$T/u" 2>&1; rc=$?
-[ $rc -eq 1 ] && [ "$(wc -l <"$T/u")" -eq 1 ] && grep -Fq 'unknown topic `colection` (did you mean `collection` or `collections`?); valid topics: ' "$T/u" || bad "L3 close names (rc $rc): $(head -c 200 "$T/u")"
+[ $rc -eq 3 ] && [ "$(wc -l <"$T/u")" -eq 1 ] && grep -Fq 'unknown topic `colection` (did you mean `collection` or `collections`?); valid topics: ' "$T/u" || bad "L3 close names (rc $rc): $(head -c 200 "$T/u")"
 "$H" fm --topic fil >"$T/u" 2>&1; rc=$?
-[ $rc -eq 1 ] && grep -Fq '(did you mean `fail`, `file`, `fails` or `files`?)' "$T/u" || bad "L3 fil (rc $rc): $(head -c 200 "$T/u")"
+[ $rc -eq 3 ] && grep -Fq '(did you mean `fail`, `file`, `fold` or `fails`?)' "$T/u" || bad "L3 fil (rc $rc): $(head -c 200 "$T/u")"
 "$H" fm --topic nosuch >"$T/u" 2>&1; rc=$?
-[ $rc -eq 1 ] && grep -Fq 'unknown topic `nosuch`; valid topics: ' "$T/u" || bad "L3 nosuch (rc $rc): $(head -c 200 "$T/u")"
+[ $rc -eq 3 ] && grep -Fq 'unknown topic `nosuch`; valid topics: ' "$T/u" || bad "L3 nosuch (rc $rc): $(head -c 200 "$T/u")"
 # W1 a `when` with value arms inside an `if`, not the rule's result: one warning per `when`, check still exits 0, no per-arm noise
 sh "$HS" check "$D/whenif.hua" >"$T/o" 2>&1; rc=$?
 [ $rc -eq 0 ] && [ "$(grep -c ': warning: ' "$T/o")" = 2 ] && grep -Fq 'whenif.hua: line 5: warning: the `when` arms are values and are discarded here' "$T/o" && grep -Fq 'line 16: warning: the `when` arms are values' "$T/o" && grep -Fq 'add `return` to each arm, or make the `when` the last expression' "$T/o" || bad "W1 whenif.hua (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 400)"

@@ -27,9 +27,9 @@ sh "$HS" check "$D/quiet.hua" >"$T/o" 2>&1; rc=$?
 sh "$HS" test "$D/quiet.hua" >"$T/o" 2>&1 || bad "S5 quiet.hua test: $(tr '\n' '|' <"$T/o" | head -c 300)"
 # S6 a runtime fault names the innermost rule and line and a short call chain (outermost last); exit code stays 1
 sh "$HS" run "$D/fault.hua" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 1 ] && grep -Fq 'fault[R803]: list index out of range' "$T/o" && grep -Fq 'in pick (line 2) <- middle (line 6) <- main (line 10)' "$T/o" || bad "S6 fault location (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"
+[ $rc -eq 1 ] && grep -Fq 'fault[R803]: list index out of range' "$T/o" && grep -Fq 'in pick (line 3) <- middle (line 7) <- main (line 12)' "$T/o" || bad "S6 fault location (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"
 # S7 a faulting example: FAIL for that example only, later examples run, the summary is printed, exit 1
 sh "$HS" test "$D/faulttest.hua" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 1 ] && grep -Fq '3 examples: 2 passed, 1 failed' "$T/o" && grep -F 'FAIL faulttest.hua' "$T/o" | grep -F 'pick([1, 2, 3], 9)' | grep -Fq 'fault[R803]' && grep -Fq 'in pick (line 5)' "$T/o" || bad "S7 faulting example (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"
+[ $rc -eq 1 ] && grep -Fq '3 examples: 2 passed, 1 failed' "$T/o" && grep -F 'FAIL faulttest.hua' "$T/o" | grep -F 'pick([1, 2, 3], 9)' | grep -Fq 'fault[R803]' && grep -Fq 'in pick (line 6)' "$T/o" || bad "S7 faulting example (rc $rc): $(tr '\n' '|' <"$T/o" | head -c 300)"
 [ $fail -eq 0 ] && echo "PASS silent14"
 exit $fail

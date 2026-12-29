@@ -29,7 +29,7 @@ grep -q 'shop.label' "$T/o" && bad "D2 a passing rule got a block"
 cmp -s "$T/pricing.before" "$D/shop/pricing.hua" || bad "D2 diagnose changed pricing.hua"
 # D3
 sh "$HS" diagnose "$D/fault.hua" >"$T/o" 2>&1; rc=$?
-[ $rc -eq 1 ] && grep -Fq 'rule fault.pick: 1 of 2 examples fail' "$T/o" && grep -Fq 'actual:   fault[R803]: list index out of range' "$T/o" && grep -Fq 'where:    in pick (line 4)' "$T/o" && grep -Fq 'expected: 0' "$T/o" || bad "D3 fault (rc $rc): $(show "$T/o")"
+[ $rc -eq 1 ] && grep -Fq 'rule fault.pick: 1 of 2 examples fail' "$T/o" && grep -Fq 'actual:   fault[R803]: list index out of range' "$T/o" && grep -Fq 'where:    in pick (line 6)' "$T/o" && grep -Fq 'expected: 0' "$T/o" || bad "D3 fault (rc $rc): $(show "$T/o")"
 # D4
 sh "$HS" diagnose "$D/many/many.hua" >"$T/o" 2>&1; rc=$?
 n=$(grep -c '^== ' "$T/o")
