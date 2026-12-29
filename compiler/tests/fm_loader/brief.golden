@@ -939,11 +939,11 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Capabilities & Stdlib
-- `bits` (`use bits`): `bits.and(a, b)` -> `Int`, `bits.or(a, b)` -> `Int`, `bits.xor(a, b)` -> `Int`, `bits.not(a)` -> `Int`, `bits.shl(a, n)` -> `Int`, `bits.shr(a, n)` -> `Int` on the 64 bits of an Int (two's complement); `shl` wraps and never faults on overflow, `shr` is logical (zero fill, `bits.shr(-1, 63) == 1`); a shift count `n` outside 0..63 faults R814.
+- `bits` (`use bits`): `bits.and(a, b)` -> `Int`, `bits.or(a, b)` -> `Int`, `bits.xor(a, b)` -> `Int`, `bits.not(a)` -> `Int`, `bits.shl(a, n)` -> `Int`, `bits.shr(a, n)` -> `Int` on the 64 bits of an Int (two's complement); `shl` wraps and never faults on overflow, `shr` is logical (zero fill, `bits.shr(-1, 63) == 1`); a shift count `n` outside 0..63 faults R814. Wrapping: `bits.add(a, b)` -> `Int`, `bits.sub(a, b)` -> `Int`, `bits.mul(a, b)` -> `Int` never fault (for hashes and random numbers; 32-bit work is `bits.and(x, 0xffffffff)` after each step). Unsigned: `bits.u_less(a, b)` -> `Bool`, `bits.u_div(a, b)` -> `Int`, `bits.u_rem(a, b)` -> `Int` (`b` 0 faults R802), `bits.u_text(a)` -> `Text` (`"18446744073709551615"` for -1), `bits.u_int(digits)` -> `Int?` (1 to 20 digits, no sign; `Absent` when over the 64 bits).
 ```
 use bits
 rule low_byte(x Int) Int
-    bits.and(bits.shr(x, 8), 255)
+    bits.and(bits.shr(x, 8), 0xff)
 end
 ```
 #### topic ai

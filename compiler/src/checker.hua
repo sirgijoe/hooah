@@ -1079,7 +1079,7 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "gzip"
         fns = ["pack", "unpack", "pack_deflate", "unpack_deflate", "pack_zlib", "unpack_zlib", "BadData", "TooBig"]
     else if m == "bits"
-        fns = ["and", "or", "xor", "not", "shl", "shr"]
+        fns = ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem", "u_text", "u_int"]
     else if m == "jobs"
         fns = ["fake"]
     else if m == "net"
@@ -2763,6 +2763,14 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:bits.not" => return "I"
         "mod:bits.shl" => return "I,I"
         "mod:bits.shr" => return "I,I"
+        "mod:bits.add" => return "I,I"
+        "mod:bits.sub" => return "I,I"
+        "mod:bits.mul" => return "I,I"
+        "mod:bits.u_less" => return "I,I"
+        "mod:bits.u_div" => return "I,I"
+        "mod:bits.u_rem" => return "I,I"
+        "mod:bits.u_text" => return "I"
+        "mod:bits.u_int" => return "T"
         _ => _ = 0
     end
     ""
@@ -6800,8 +6808,14 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if bt == "StdMod:math"
                         prog.errors.add(f"line {ln}: `math` has no function `{mname}`; see FM.md for the list")
-                    else if bt == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr"]
+                    else if bt == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_div", "u_rem"]
                         ty = "Int"
+                    else if bt == "StdMod:bits" and mname == "u_less"
+                        ty = "Bool"
+                    else if bt == "StdMod:bits" and mname == "u_text"
+                        ty = "Text"
+                    else if bt == "StdMod:bits" and mname == "u_int"
+                        ty = "Int?"
                     else if bt == "StdMod:ui" and mname in ["text_width", "text_fit"]
                         ty = "Int"
                     else if bt == "StdMod:ui" and mname == "font_metrics"
@@ -12577,6 +12591,14 @@ rule builtin_signatures() [Text]
         "`bits.not(a)` -> `Int`",
         "`bits.shl(a, n)` -> `Int`",
         "`bits.shr(a, n)` -> `Int`",
+        "`bits.add(a, b)` -> `Int`",
+        "`bits.sub(a, b)` -> `Int`",
+        "`bits.mul(a, b)` -> `Int`",
+        "`bits.u_less(a, b)` -> `Bool`",
+        "`bits.u_div(a, b)` -> `Int`",
+        "`bits.u_rem(a, b)` -> `Int`",
+        "`bits.u_text(a)` -> `Text`",
+        "`bits.u_int(digits)` -> `Int?`",
         "`gzip.pack(b)` -> `Bytes`",
         "`gzip.unpack(b, max)` -> `Bytes fails gzip.Error`",
         "`gzip.pack_deflate(b)` -> `Bytes`",

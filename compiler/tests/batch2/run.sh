@@ -17,5 +17,14 @@ cmp -s $D/rename/b_mod.hua "$T/ren/b_mod.hua" || bad "the rename changed b_mod.h
 grep -q 'a_mod.Beyond(n)' "$T/ren/main.hua" && grep -q 'b_mod.OutOfRange(n)' "$T/ren/main.hua" || bad "the rename in main.hua: $(flat "$T/ren/main.hua")"
 sh "$HS" test "$T/ren/main.hua" >"$T/o" 2>&1 || bad "the renamed project fails: $(flat "$T/o")"
 
+# every fault, in the typed and in the untyped build
+for ty in 1 0; do
+  ok; HUA_TYPED=$ty sh "$HS" build $D/faults.hua -o "$T/faults$ty" >"$T/o" 2>&1 || bad "build faults.hua (typed $ty): $(flat "$T/o")"
+  while IFS='	' read -r c want; do
+    ok; (cd "$T" && "$T/faults$ty" "$c") </dev/null >"$T/o" 2>&1 && bad "fault $c (typed $ty): no fault"
+    grep -qF "$want" "$T/o" || bad "fault $c (typed $ty): $(flat "$T/o")"
+  done <$D/faults.expected
+done
+
 [ $fail -eq 0 ] && echo "batch2: ok ($n checks)"
 exit $fail

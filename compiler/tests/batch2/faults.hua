@@ -1,0 +1,16 @@
+// Batch 2: one fault per run, picked by the first argument (run.sh and run.ps1 read faults.expected: case, tab, the text wanted).
+use bits
+
+rule go(name Text, files fs.Files, zero Int) Int fails fs.Error
+    when name
+        "u_div" => return Pass(bits.u_div(7, zero))
+        "u_rem" => return Pass(bits.u_rem(7, zero))
+        _ => return Pass(-1)
+    end
+end
+
+rule main(sys) fails fs.Error
+    n = go(sys.args[0], sys.files, 0)?
+    sys.print(f"no fault: {n}")
+    Pass(Nothing)
+end

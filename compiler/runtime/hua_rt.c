@@ -15656,6 +15656,32 @@ HuaVal hua_bits_xor(HuaVal a, HuaVal b) { return hua_int(huaT_bits_xor(a.as.i, b
 HuaVal hua_bits_not(HuaVal a) { return hua_int(huaT_bits_not(a.as.i)); }
 HuaVal hua_bits_shl(HuaVal a, HuaVal n) { return hua_int(huaT_bits_shl(a.as.i, n.as.i)); }
 HuaVal hua_bits_shr(HuaVal a, HuaVal n) { return hua_int(huaT_bits_shr(a.as.i, n.as.i)); }
+HuaVal hua_bits_add(HuaVal a, HuaVal b) { return hua_int(huaT_bits_add(a.as.i, b.as.i)); }
+HuaVal hua_bits_sub(HuaVal a, HuaVal b) { return hua_int(huaT_bits_sub(a.as.i, b.as.i)); }
+HuaVal hua_bits_mul(HuaVal a, HuaVal b) { return hua_int(huaT_bits_mul(a.as.i, b.as.i)); }
+HuaVal hua_bits_u_less(HuaVal a, HuaVal b) { return hua_bool(huaT_bits_u_less(a.as.i, b.as.i)); }
+HuaVal hua_bits_u_div(HuaVal a, HuaVal b) { return hua_int(huaT_bits_u_div(a.as.i, b.as.i)); }
+HuaVal hua_bits_u_rem(HuaVal a, HuaVal b) { return hua_int(huaT_bits_u_rem(a.as.i, b.as.i)); }
+HuaVal hua_bits_u_text(HuaVal a) {
+    char buf[24];
+    snprintf(buf, sizeof buf, "%llu", (unsigned long long)a.as.i);
+    return hua_text(buf);
+}
+/* 1 to 20 decimal digits as the 64 bits of an Int; Absent for anything else, and above 18446744073709551615 */
+HuaVal hua_bits_u_int(HuaVal t) {
+    NEED_TEXT(t);
+    const char* s = (t.tag == HUA_TEXT && t.as.t) ? t.as.t : "";
+    size_t n = strlen(s);
+    if (n < 1 || n > 20) return hua_absent();
+    uint64_t v = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9') return hua_absent();
+        uint64_t d = (uint64_t)(s[i] - '0');
+        if (v > (UINT64_MAX - d) / 10) return hua_absent();
+        v = v * 10 + d;
+    }
+    return hua_hold(hua_int((int64_t)v));
+}
 
 /* ---------------------------------------------------------------- Bytes
    An immutable run of bytes (HuaBytes: rc, len, data). Never changed in place; every operation makes a new value. */

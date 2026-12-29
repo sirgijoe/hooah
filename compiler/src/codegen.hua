@@ -2703,7 +2703,7 @@ rule _bits_call(ctx EmitCtx, id Int) Text
                     want = 2
                     if mname == "not"
                         want = 1
-                    else if not (mname in ["and", "or", "xor", "shl", "shr"])
+                    else if not (mname in ["and", "or", "xor", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem"])
                         return ""
                     end
                     if args.len != want
@@ -2910,8 +2910,9 @@ rule _raw_kind(ctx EmitCtx, id Int) Bool
             bt = ctx.prog.exprs[base].ty
             _len_base_ok(bt) and not _has_data_field(ctx, bt, fname)
         ast.ECall(_, _, _) =>
-            if _bits_call(ctx, id) != ""
-                return nt == "Int"
+            bits_fn = _bits_call(ctx, id)
+            if bits_fn != ""
+                return nt == "Int" or (nt == "Bool" and bits_fn == "u_less")
             end
             wc = _wire_call(ctx, id)
             if wc.name != ""
@@ -4014,7 +4015,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 margs_txt = margs.join(", ")
                                 return f"hua_math_{mname}({margs_txt})"
                             end
-                            if bname == "bits" and ctx.prog.exprs[base_id].ty == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr"]
+                            if bname == "bits" and ctx.prog.exprs[base_id].ty == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem", "u_text", "u_int"]
                                 bargs = [Text]()
                                 each ba from args
                                     bargs.add(_emit_expr(ctx, ba))

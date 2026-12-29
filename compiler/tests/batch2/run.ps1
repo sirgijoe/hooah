@@ -26,5 +26,18 @@ if (-not $m.Contains("a_mod.Beyond(n)") -or -not $m.Contains("b_mod.OutOfRange(n
 $o = Invoke-Hua "test `"$T\ren\main.hua`""
 if ($rc -ne 0) { Write-Bad "the renamed project fails: $o" }
 
+# every fault, in the typed and in the untyped build
+foreach ($ty in "1", "0") {
+    $env:HUA_TYPED = $ty; $o = Invoke-Hua "build `"$D\faults.hua`" -OutExe `"$T\faults$ty.exe`""; $env:HUA_TYPED = $null
+    $n++; if ($rc -ne 0) { Write-Bad "build faults.hua (typed $ty): $o"; continue }
+    Push-Location $T
+    foreach ($line in [System.IO.File]::ReadAllLines("$Root\$D\faults.expected")) {
+        $c, $want = $line.Split("`t")
+        $n++; $o = @(& cmd /c "`"$T\faults$ty.exe`" $c 2>&1 <nul" | ForEach-Object { "$_" }) -join "|"
+        if ($LASTEXITCODE -eq 0 -or -not $o.Contains($want)) { Write-Bad "fault $c (typed $ty): $o" }
+    }
+    Pop-Location
+}
+
 if ($script:fail -eq 0) { Write-Host "batch2 (Windows): ok ($n checks)" }
 exit $script:fail

@@ -579,6 +579,19 @@ static inline int64_t huaT_bits_shr(int64_t a, int64_t n) {
     if (n < 0 || n > 63) hua_fault("R814", "bits shift count outside 0..63");
     return (int64_t)((uint64_t)a >> n);
 }
+/* wrapping arithmetic, and an Int read as an unsigned 64-bit number */
+static inline int64_t huaT_bits_add(int64_t a, int64_t b) { return (int64_t)((uint64_t)a + (uint64_t)b); }
+static inline int64_t huaT_bits_sub(int64_t a, int64_t b) { return (int64_t)((uint64_t)a - (uint64_t)b); }
+static inline int64_t huaT_bits_mul(int64_t a, int64_t b) { return (int64_t)((uint64_t)a * (uint64_t)b); }
+static inline bool huaT_bits_u_less(int64_t a, int64_t b) { return (uint64_t)a < (uint64_t)b; }
+static inline int64_t huaT_bits_u_div(int64_t a, int64_t b) {
+    if (b == 0) hua_fault("R802", "division by zero");
+    return (int64_t)((uint64_t)a / (uint64_t)b);
+}
+static inline int64_t huaT_bits_u_rem(int64_t a, int64_t b) {
+    if (b == 0) hua_fault("R802", "remainder of division by zero");
+    return (int64_t)((uint64_t)a % (uint64_t)b);
+}
 static inline int64_t huaT_ineg(int64_t a) { if (a == INT64_MIN) hua_fault("R801", "integer overflow"); return -a; }
 static inline double huaT_fcheck(double v) { return hua_fcheck(v); }
 static inline double huaT_fdiv(double a, double b) { if (b == 0.0) hua_fault("R802", "division by zero"); return hua_fcheck(a / b); }
@@ -1062,6 +1075,14 @@ HuaVal hua_bits_xor(HuaVal a, HuaVal b);
 HuaVal hua_bits_not(HuaVal a);
 HuaVal hua_bits_shl(HuaVal a, HuaVal n);
 HuaVal hua_bits_shr(HuaVal a, HuaVal n);
+HuaVal hua_bits_add(HuaVal a, HuaVal b);
+HuaVal hua_bits_sub(HuaVal a, HuaVal b);
+HuaVal hua_bits_mul(HuaVal a, HuaVal b);
+HuaVal hua_bits_u_less(HuaVal a, HuaVal b);
+HuaVal hua_bits_u_div(HuaVal a, HuaVal b);
+HuaVal hua_bits_u_rem(HuaVal a, HuaVal b);
+HuaVal hua_bits_u_text(HuaVal a);
+HuaVal hua_bits_u_int(HuaVal digits);
 
 /* Bytes */
 HuaVal hua_bytes_n(const void* p, size_t n);

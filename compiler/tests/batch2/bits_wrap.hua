@@ -1,0 +1,113 @@
+// Batch 2, item 1.3: wrapping arithmetic and unsigned calls. FNV-1a and CRC32 against their published values (checked with zlib and a second
+// implementation); the tables hold every pair of 0, 1, the highest Int, the lowest Int and -1, computed outside Hooah.
+use bits
+
+MIN = 0x8000000000000000
+MAX = 0x7fffffffffffffff
+EDGE = [0, 1, MAX, MIN, -1]
+
+rule fnv32(b Bytes) Int
+    h = 0x811c9dc5
+    each i from 0..b.len
+        h = bits.and(bits.mul(bits.xor(h, b[i]), 0x01000193), 0xffffffff)
+    end
+    h
+end
+
+rule fnv64(b Bytes) Int
+    h = 0xcbf29ce484222325
+    each i from 0..b.len
+        h = bits.mul(bits.xor(h, b[i]), 0x100000001b3)
+    end
+    h
+end
+
+rule crc32(b Bytes) Int
+    c = 0xffffffff
+    each i from 0..b.len
+        c = bits.xor(c, b[i])
+        each k from 0..8
+            low = bits.and(c, 1)
+            c = bits.shr(c, 1)
+            if low == 1
+                c = bits.xor(c, 0xedb88320)
+            end
+        end
+    end
+    bits.xor(c, 0xffffffff)
+end
+
+rule less_table() [Bool]
+    out = [Bool]()
+    each a from EDGE
+        each b from EDGE
+            out.add(bits.u_less(a, b))
+        end
+    end
+    out
+end
+
+rule div_table() [Int]
+    out = [Int]()
+    each a from EDGE
+        each b from EDGE[1..]
+            out.add(bits.u_div(a, b))
+        end
+    end
+    out
+end
+
+rule rem_table() [Int]
+    out = [Int]()
+    each a from EDGE
+        each b from EDGE[1..]
+            out.add(bits.u_rem(a, b))
+        end
+    end
+    out
+end
+
+// typed code: raw Int locals, a condition and arithmetic around the calls
+rule count_below(limit Int) Int
+    n = 0
+    x = -3
+    while bits.u_less(x, -1)
+        n += bits.sub(limit, limit - 1)
+        x = bits.add(x, 1)
+    end
+    n
+end
+
+rule back(x Int) Bool
+    bits.u_int(bits.u_text(x)) == Hold(x)
+end
+
+>> fnv32(Bytes("")) == 0x811c9dc5
+>> fnv32(Bytes("a")) == 0xe40c292c
+>> fnv32(Bytes("foobar")) == 0xbf9cf968
+>> fnv64(Bytes("")) == 0xcbf29ce484222325
+>> fnv64(Bytes("a")) == 0xaf63dc4c8601ec8c
+>> fnv64(Bytes("foobar")) == 0x85944171f73967e8
+>> crc32(Bytes("123456789")) == 0xcbf43926
+>> bits.add(MAX, 1) == MIN
+>> bits.sub(MIN, 1) == MAX
+>> bits.sub(0, MIN) == MIN
+>> bits.mul(MAX, 2) == -2
+>> bits.mul(MIN, -1) == MIN
+>> bits.add(2, 3) == 5
+>> less_table() == [false, true, true, true, true, false, false, true, true, true, false, false, false, true, true, false, false, false, false, true, false, false, false, false, false]
+>> div_table() == [0, 0, 0, 0, 1, 0, 0, 0, 9223372036854775807, 1, 0, 0, MIN, 1, 1, 0, -1, 2, 1, 1]
+>> rem_table() == [0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 9223372036854775807, 9223372036854775807, 0, 1, 0, MIN, 0, 1, 9223372036854775807, 0]
+>> EDGE.map(x => bits.u_text(x)) == ["0", "1", "9223372036854775807", "9223372036854775808", "18446744073709551615"]
+>> EDGE.all(back)
+>> count_below(9) == 2
+>> bits.u_int("18446744073709551615") == Hold(-1)
+>> bits.u_int("18446744073709551616") == Absent
+>> bits.u_int("99999999999999999999") == Absent
+>> bits.u_int("00000000000000000001") == Hold(1)
+>> bits.u_int("000000000000000000001") == Absent
+>> bits.u_int("") == Absent
+>> bits.u_int("-1") == Absent
+>> bits.u_int("+1") == Absent
+>> bits.u_int(" 1") == Absent
+>> bits.u_int("1_0") == Absent

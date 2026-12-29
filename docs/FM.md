@@ -528,19 +528,32 @@ end
 <!-- brief: - `math` (`use math`): `math.pow(x, y)` -> `Float`, `math.sqrt(x)` -> `Float`, `math.exp(x)` -> `Float`, `math.log(x)` -> `Float`, `math.log10(x)` -> `Float`, `math.log2(x)` -> `Float`, `math.sin(x)` -> `Float`, `math.cos(x)` -> `Float`, `math.tan(x)` -> `Float`, `math.asin(x)` -> `Float`, `math.acos(x)` -> `Float`, `math.atan(x)` -> `Float`, `math.atan2(y, x)` -> `Float`, `math.abs(x)` -> `Float`, `math.min_f(a, b)` -> `Float`, `math.max_f(a, b)` -> `Float`, `math.clamp_f(x, lo, hi)` -> `Float`, `math.pi()` -> `Float`, `math.e()` -> `Float`; Int: `math.floor(x)` -> `Int`, `math.ceil(x)` -> `Int`, `math.round(x)` -> `Int`, `math.abs_int(x)` -> `Int`, `math.min_i(a, b)` -> `Int`, `math.max_i(a, b)` -> `Int`, `math.clamp_i(x, lo, hi)` -> `Int`. Int arguments widen to Float. Never NaN: sqrt of a negative, log of <= 0, asin/acos outside -1..1, a NaN `pow`, `pow(0, negative)` and `clamp` with lo > hi fault R814; an infinite result faults R806; an Int that does not fit (`floor`/`ceil`/`round`, `abs_int` of the minimum) faults R801. -->
 - `math` (`use math`): `math.pow(x, y)` -> `Float`, `math.sqrt(x)` -> `Float`, `math.exp(x)` -> `Float`, `math.log(x)` -> `Float`, `math.log10(x)` -> `Float`, `math.log2(x)` -> `Float`, `math.sin(x)` -> `Float`, `math.cos(x)` -> `Float`, `math.tan(x)` -> `Float`, `math.asin(x)` -> `Float`, `math.acos(x)` -> `Float`, `math.atan(x)` -> `Float`, `math.atan2(y, x)` -> `Float`, `math.abs(x)` -> `Float`, `math.min_f(a, b)` -> `Float`, `math.max_f(a, b)` -> `Float`, `math.clamp_f(x, lo, hi)` -> `Float`, `math.pi()` -> `Float`, `math.e()` -> `Float`; Int: `math.floor(x)` -> `Int`, `math.ceil(x)` -> `Int`, `math.round(x)` -> `Int`, `math.abs_int(x)` -> `Int`, `math.min_i(a, b)` -> `Int`, `math.max_i(a, b)` -> `Int`, `math.clamp_i(x, lo, hi)` -> `Int`. Int arguments widen to Float. Never NaN: sqrt of a negative, log of <= 0, asin/acos outside -1..1, a NaN `pow`, `pow(0, negative)` and `clamp` with lo > hi fault R814; an infinite result faults R806; an Int that does not fit (`floor`/`ceil`/`round`, `abs_int` of the minimum) faults R801.
 <!-- chunk: bits -->
-<!-- brief: - `bits` (`use bits`): `bits.and(a, b)` -> `Int`, `bits.or(a, b)` -> `Int`, `bits.xor(a, b)` -> `Int`, `bits.not(a)` -> `Int`, `bits.shl(a, n)` -> `Int`, `bits.shr(a, n)` -> `Int` on the 64 bits of an Int (two's complement); `shl` wraps and never faults on overflow, `shr` is logical (zero fill, `bits.shr(-1, 63) == 1`); a shift count `n` outside 0..63 faults R814. -->
+<!-- brief: - `bits` (`use bits`): `bits.and(a, b)` -> `Int`, `bits.or(a, b)` -> `Int`, `bits.xor(a, b)` -> `Int`, `bits.not(a)` -> `Int`, `bits.shl(a, n)` -> `Int`, `bits.shr(a, n)` -> `Int` on the 64 bits of an Int (two's complement); `shl` wraps and never faults on overflow, `shr` is logical (zero fill, `bits.shr(-1, 63) == 1`); a shift count `n` outside 0..63 faults R814. Wrapping: `bits.add(a, b)` -> `Int`, `bits.sub(a, b)` -> `Int`, `bits.mul(a, b)` -> `Int` never fault (for hashes and random numbers; 32-bit work is `bits.and(x, 0xffffffff)` after each step). Unsigned: `bits.u_less(a, b)` -> `Bool`, `bits.u_div(a, b)` -> `Int`, `bits.u_rem(a, b)` -> `Int` (`b` 0 faults R802), `bits.u_text(a)` -> `Text` (`"18446744073709551615"` for -1), `bits.u_int(digits)` -> `Int?` (1 to 20 digits, no sign; `Absent` when over the 64 bits). -->
 <!-- brief: ``` -->
 <!-- brief: use bits -->
 <!-- brief: rule low_byte(x Int) Int -->
-<!-- brief:     bits.and(bits.shr(x, 8), 255) -->
+<!-- brief:     bits.and(bits.shr(x, 8), 0xff) -->
 <!-- brief: end -->
 <!-- brief: ``` -->
-- `bits` (`use bits`): `bits.and(a, b)` -> `Int`, `bits.or(a, b)` -> `Int`, `bits.xor(a, b)` -> `Int`, `bits.not(a)` -> `Int`, `bits.shl(a, n)` -> `Int`, `bits.shr(a, n)` -> `Int` on the 64 bits of an Int (two's complement); `shl` wraps and never faults on overflow, `shr` is logical (zero fill, `bits.shr(-1, 63) == 1`); a shift count `n` outside 0..63 faults R814.
+- `bits` (`use bits`): `bits.and(a, b)` -> `Int`, `bits.or(a, b)` -> `Int`, `bits.xor(a, b)` -> `Int`, `bits.not(a)` -> `Int`, `bits.shl(a, n)` -> `Int`, `bits.shr(a, n)` -> `Int` on the 64 bits of an Int (two's complement); `shl` wraps and never faults on overflow, `shr` is logical (zero fill, `bits.shr(-1, 63) == 1`); a shift count `n` outside 0..63 faults R814. Wrapping: `bits.add(a, b)` -> `Int`, `bits.sub(a, b)` -> `Int`, `bits.mul(a, b)` -> `Int` never fault (for hashes and random numbers; 32-bit work is `bits.and(x, 0xffffffff)` after each step). Unsigned: `bits.u_less(a, b)` -> `Bool`, `bits.u_div(a, b)` -> `Int`, `bits.u_rem(a, b)` -> `Int` (`b` 0 faults R802), `bits.u_text(a)` -> `Text` (`"18446744073709551615"` for -1), `bits.u_int(digits)` -> `Int?` (1 to 20 digits, no sign; `Absent` when over the 64 bits).
 ```
 use bits
 rule low_byte(x Int) Int
-    bits.and(bits.shr(x, 8), 255)
+    bits.and(bits.shr(x, 8), 0xff)
 end
+```
+```
+use bits
+
+rule fnv32(b Bytes) Int
+    h = 0x811c9dc5
+    each i from 0..b.len
+        h = bits.and(bits.mul(bits.xor(h, b[i]), 0x01000193), 0xffffffff)
+    end
+    h
+end
+
+>> hex.text(fnv32(Bytes("foobar")), 8) == "bf9cf968"
 ```
 - Hex literals: `0x` and 1 to 16 hex digits is an `Int` (`0xff`, `0xFFFF_FFFF`) wherever an Int literal is; the digits are its 64 bits, so `0xffffffffffffffff` is -1 and `0x8000000000000000` the lowest Int; there is no `0X`, `0b` or `0o`, and a method needs brackets (`(0xff).abs`).
 <!-- chunk: ai -->
