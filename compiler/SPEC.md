@@ -40,6 +40,7 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 
 ## 3. Types, Conversions, and Distinct Wrappers
 - **Core types:** `Int` (64-bit signed), `Float` (64-bit IEEE), `Bool` (`true`, `false`), `Text`, `Nothing` (value `Nothing`), `[T]` list, `{K: V}` map (`Text` or `Int` keys).
+- **Hex numbers:** `0x` and 1 to 16 hex digits, with `_` between digits (`0xff`, `0xFFFF_FFFF`), is an `Int` literal; the digits are its 64 bits (`0xffffffffffffffff == -1`). `0X`, `0b` and `0o` are errors.
 - **Option (`T?`):** `Hold(x)` and `Absent`. A bare `T` is an error wherever a `T?` is expected (argument, field, variant value, assignment, list item, map value, result), and `Absent` is an error where a plain `T` is. A list or map that holds `Absent` holds optionals, also before its first `Hold(x)` says of what.
 - **Result (`T fails E`):** `Pass(x)` and `Fail(e)` (or `fails E` alone for `Nothing fails E`). A variable, list, map or `Hold(..)` that has only `Pass(x)` in it so far remembers the type of `x`, and the first failure stored says what a failure holds (the same for `Fail(e)`); a message writes the side not known yet as `_` (`Text!_`), and an Option around a Result as `(T!E)?`. A bare value never fits where a Result is stored.
 - **Explicit conversions:** `Float(n)`, `Text(x)`, `Int(t)` -> `Int?`, `Float(t)` -> `Float?`, `Int(f)` (truncates toward zero).

@@ -1422,6 +1422,16 @@ data PatParse
     ok Bool
 end
 
+// `-` before an INT token's value, which has its own sign when it was a hex number with the top bit set (`-0xffffffffffffffff` is 1).
+>> _negated("5") == "-5"
+>> _negated("-5") == "5"
+rule _negated(v Text) Text
+    if v.starts_with("-")
+        return v[1..]
+    end
+    "-" + v
+end
+
 // One `when` pattern: a variant (`Box(w)`, `fs.NotFound(p)`), a literal, `_`, or an Int range `a..b` (mod "RANGE", `hi` excluded).
 rule _parse_pat(p Parser, line Int) PatParse
     at = _tok(p)
@@ -1436,7 +1446,7 @@ rule _parse_pat(p Parser, line Int) PatParse
         pmod = "INT"
     else if at.kind == "OP" and at.val == "-" and _tok(p).kind == "INT"
         pmod = "INT"
-        pname = "-" + _tok(p).val
+        pname = _negated(_tok(p).val)
         p = _bump(p)
     else if at.kind == "FLOAT"
         pmod = "FLOAT"
@@ -1463,6 +1473,10 @@ rule _parse_pat(p Parser, line Int) PatParse
             p = _bump(p)
             ht = _tok(p)
             hneg = "-"
+        end
+        if hneg != "" and ht.kind == "INT"
+            hneg = ""
+            ht = lexer.Token("INT", _negated(ht.val), ht.line, ht.col)
         end
         if pmod != "INT" or ht.kind != "INT"
             p = _err(p, line, "a range arm takes Int literals: `1..5 =>` matches 1 to 4 (the end is excluded)")

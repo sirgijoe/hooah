@@ -8,7 +8,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -30,7 +30,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -52,7 +52,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -74,7 +74,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -99,7 +99,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -124,7 +124,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -149,7 +149,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -174,7 +174,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -199,7 +199,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -224,7 +224,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -249,7 +249,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -274,7 +274,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -299,7 +299,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -324,7 +324,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -349,7 +349,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -374,7 +374,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -399,7 +399,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -424,7 +424,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -449,7 +449,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -474,7 +474,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -500,7 +500,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -525,7 +525,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -550,7 +550,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -575,7 +575,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -600,7 +600,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -625,7 +625,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -650,7 +650,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -675,7 +675,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -700,7 +700,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -725,7 +725,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -750,7 +750,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -775,7 +775,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -800,7 +800,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -825,7 +825,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -850,7 +850,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -875,7 +875,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -900,7 +900,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -925,7 +925,7 @@
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -956,7 +956,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -981,7 +981,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1006,7 +1006,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1031,7 +1031,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1056,7 +1056,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1081,7 +1081,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1106,7 +1106,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1131,7 +1131,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1156,7 +1156,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1178,7 +1178,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1200,7 +1200,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1228,7 +1228,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1253,7 +1253,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1289,7 +1289,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
@@ -1315,7 +1315,7 @@ end
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
 - **Types & Values:**
   - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
-  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. No exponent literals (`1e3` -> `1000.0`).
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
   - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
   - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
 - **Control Flow & Traps:**
