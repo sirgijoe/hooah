@@ -989,6 +989,8 @@ HuaVal hua_cap_open_write(HuaVal cap, HuaVal path);
 HuaVal hua_cap_open_update(HuaVal cap, HuaVal path);
 HuaVal hua_cap_write_chunk(HuaVal cap, HuaVal id, HuaVal data);
 HuaVal hua_cap_seek(HuaVal cap, HuaVal id, HuaVal pos);
+HuaVal hua_cap_read_into(HuaVal cap, HuaVal id, HuaVal buf, HuaVal at, HuaVal max);
+HuaVal hua_cap_write_from(HuaVal cap, HuaVal id, HuaVal buf, HuaVal at, HuaVal count);
 HuaVal hua_cap_seek_end(HuaVal cap, HuaVal id);
 HuaVal hua_cap_pos(HuaVal cap, HuaVal id);
 HuaVal hua_cap_close_file(HuaVal cap, HuaVal id);

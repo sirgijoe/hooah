@@ -1,0 +1,5 @@
+// must be rejected: read_into changes the Buffer, so another part of the expression may not read it, under this or another name
+rule f(files fs.Read, id Int, buf Buffer) Int fails fs.Error
+    d = buf
+    Pass(files.read_into(id, buf, 0, 1)? + d[0])
+end

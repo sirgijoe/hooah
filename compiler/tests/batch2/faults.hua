@@ -9,8 +9,27 @@ rule go(name Text, files fs.Files, zero Int) Int fails fs.Error
         "float_nan" => return Pass(Text(bits.to_float(0x7ff8000000000000 + zero)).len)
         "float_minus_inf" => return Pass(Text(bits.to_float(0xfff0000000000000 + zero)).len)
         "seek" => return _seek(files, zero - 1)
+        "into_at" => return _span(files, true, zero - 1, 1)
+        "into_max" => return _span(files, true, 0, zero - 1)
+        "into_past" => return _span(files, true, 3, zero + 6)
+        "into_far" => return _span(files, true, zero + 9_223_372_036_854_775_807, 1)
+        "from_at" => return _span(files, false, zero - 1, 1)
+        "from_count" => return _span(files, false, 0, zero - 1)
+        "from_past" => return _span(files, false, 9, zero)
         _ => return Pass(-1)
     end
+end
+
+// 8 bytes of Buffer, the file open for both
+rule _span(files fs.Files, reads Bool, at Int, n Int) Int fails fs.Error
+    id = files.open_update("span.txt")?
+    defer files.close(id)
+    buf = Buffer(8)
+    if reads
+        return files.read_into(id, buf, at, n)
+    end
+    files.write_from(id, buf, at, n)?
+    Pass(0)
 end
 
 rule _seek(files fs.Files, to Int) Int fails fs.Error

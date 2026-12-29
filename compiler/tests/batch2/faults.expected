@@ -4,3 +4,10 @@ float_inf	fault[R806]
 float_nan	fault[R806]
 float_minus_inf	fault[R806]
 seek	fault[R814]: seek: the position cannot be negative
+into_at	fault[R803]: 1 bytes at -1 do not fit in a Buffer of 8 bytes
+into_max	fault[R803]: -1 bytes at 0 do not fit in a Buffer of 8 bytes
+into_past	fault[R803]: 6 bytes at 3 do not fit in a Buffer of 8 bytes
+into_far	fault[R803]: 1 bytes at 9223372036854775807 do not fit in a Buffer of 8 bytes
+from_at	fault[R803]: 1 bytes at -1 do not fit in a Buffer of 8 bytes
+from_count	fault[R803]: -1 bytes at 0 do not fit in a Buffer of 8 bytes
+from_past	fault[R803]: 0 bytes at 9 do not fit in a Buffer of 8 bytes

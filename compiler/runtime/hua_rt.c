@@ -14248,6 +14248,56 @@ HuaVal hua_cap_close_file(HuaVal cap, HuaVal id) {
     return hua_nothing();
 }
 
+/* files.read_into and files.write_from: between a file and the bytes of a Buffer, with nothing allocated and no limit on the size */
+static void fr_span(HuaVal buf, int64_t at, int64_t n) {
+    HUA_WANT_BUFFER(buf);
+    if (at < 0 || n < 0 || at > buf.as.y->len || n > buf.as.y->len - at) {
+        char msg[160];
+        snprintf(msg, sizeof msg, "%lld bytes at %lld do not fit in a Buffer of %lld bytes", (long long)n, (long long)at, (long long)buf.as.y->len);
+        hua_fault("R803", msg);
+    }
+}
+
+HuaVal hua_cap_read_into(HuaVal cap, HuaVal id, HuaVal buf, HuaVal at, HuaVal max) {
+    (void)cap;
+    fr_span(buf, at.as.i, max.as.i);
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed("", "no such open file");
+    if (s->kind == FW_WRITE) return fr_failed(s->path, FW_WRITE_ONLY);
+    unsigned char* out = buf.as.y->data + at.as.i;
+    size_t want = (size_t)max.as.i, o = 0;
+    if (s->kind == FW_UPDATE) {
+        int64_t got = fw_get(s, out, want);
+        return got < 0 ? fr_failed(s->path, "cannot read the file") : hua_pass(hua_int(got));
+    }
+    if (want) s->at_start = false;
+    while (o < want) {
+        if (s->f && s->bpos == s->blen && want - o >= FR_BUF) {   /* a long stretch goes straight to its place */
+            size_t got = fread(out + o, 1, want - o, s->f);
+            o += got;
+            if (o < want && ferror(s->f)) return fr_failed(s->path, "cannot read the file");
+            break;
+        }
+        int64_t have = fr_fill(s);
+        if (have < 0) return fr_failed(s->path, "cannot read the file");
+        if (have == 0) break;
+        size_t take = (size_t)have < want - o ? (size_t)have : want - o;
+        memcpy(out + o, s->buf + s->bpos, take);
+        s->bpos += take; o += take;
+    }
+    return hua_pass(hua_int((int64_t)o));
+}
+
+HuaVal hua_cap_write_from(HuaVal cap, HuaVal id, HuaVal buf, HuaVal at, HuaVal count) {
+    (void)cap;
+    fr_span(buf, at.as.i, count.as.i);
+    FrSlot* s = fr_get(id);
+    if (!s) return fr_failed("", "no such open file");
+    if (s->kind == FR_READ) return fr_failed(s->path, FW_READ_ONLY);
+    const char* why = fw_put(s, buf.as.y->data + at.as.i, (size_t)count.as.i);
+    return why ? fr_failed(s->path, why) : hua_pass(hua_nothing());
+}
+
 /* ---------------------------------------------------------------- sockets (sys.net, net.fake())
    See design/NET-DESIGN.md. Handles are Int ids (generation << 8 | slot + 1), 128 slots. Real code: POSIX sockets or Winsock2
    behind the ns_* helpers (every socket non-blocking; every wait is a poll with a deadline). The fake is an in-memory network

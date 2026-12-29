@@ -7,6 +7,13 @@ if (Test-Path -LiteralPath $T) { Remove-Item -LiteralPath $T -Recurse -Force }
 New-Item -ItemType Directory -Force $T | Out-Null
 $script:fail = 0; $n = 0
 function Write-Bad($m) { Write-Host "FAIL batch2: $m"; $script:fail = 1 }
+# the output of a program, its lines joined; $script:peak is its peak memory in bytes
+function Invoke-Peak($exe, $arg) {
+    $p = Start-Process -FilePath $exe -ArgumentList "`"$arg`"" -NoNewWindow -PassThru -RedirectStandardOutput "$T\peak.txt"
+    $null = $p.Handle; $script:peak = 0
+    while (-not $p.HasExited) { $p.Refresh(); try { $script:peak = [Math]::Max($script:peak, $p.PeakWorkingSet64) } catch { }; Start-Sleep -Milliseconds 5 }
+    (Get-Content -LiteralPath "$T\peak.txt") -join "|"
+}
 function Invoke-Hua($line) { $o = @(& cmd /c "`"$Root\hua.cmd`" $line 2>&1" | ForEach-Object { "$_" }); $script:rc = $LASTEXITCODE; $o -join "|" }
 
 # 1.7: two modules with a variant of the same name: the checked run mode tells their types apart, and a rename of one leaves the other
@@ -45,12 +52,15 @@ New-Item -ItemType Directory -Force "$T\wh" | Out-Null
 $o = @(& "$T\wh.exe" "$T\wh"); if ($LASTEXITCODE -ne 0 -or @($o -match ": same$").Count -ne 7 -or $o -notcontains "64 MB in pieces: true") { Write-Bad "write_handle: $($o -join '|')" }
 $n++; $o = Invoke-Hua "check `"$D\write_leak.hua`""
 if (@([regex]::Matches($o, "is still open when")).Count -ne 1 -or -not $o.Contains('the file from `files.open_write`')) { Write-Bad "write_leak.hua: $o" }
+# 1.8: the same for a Buffer; 64 MB in and out in 4 MB pieces takes the Buffer and little more
+$n++; $o = Invoke-Hua "build `"$D\buffer_files.hua`" -OutExe `"$T\bf.exe`""; if ($rc -ne 0) { Write-Bad "build buffer_files.hua: $o" }
+New-Item -ItemType Directory -Force "$T\bf" | Out-Null
+$o = Invoke-Peak "$T\bf.exe" "$T\bf"
+if ($o -ne "story: same|64 MB through a Buffer: true") { Write-Bad "buffer_files: $o" }
+if ($peak -eq 0 -or $peak -ge 80MB) { Write-Bad "buffer_files: peak memory $peak bytes, want under 80 MB" }
 if ($env:HUA_BIG -eq "1") {
     $n++; $o = Invoke-Hua "build `"$D\big_file.hua`" -OutExe `"$T\big.exe`""; if ($rc -ne 0) { Write-Bad "build big_file.hua: $o" }
-    $p = Start-Process -FilePath "$T\big.exe" -ArgumentList "`"$T\big.bin`"" -NoNewWindow -PassThru -RedirectStandardOutput "$T\big.txt"
-    $null = $p.Handle; $peak = 0
-    while (-not $p.HasExited) { $p.Refresh(); try { $peak = [Math]::Max($peak, $p.PeakWorkingSet64) } catch { }; Start-Sleep -Milliseconds 20 }
-    $o = (Get-Content -LiteralPath "$T\big.txt") -join "|"
+    $o = Invoke-Peak "$T\big.exe" "$T\big.bin"
     Remove-Item -LiteralPath "$T\big.bin" -Force
     if ($o -ne "5368709120 HEADER67 far34 5368709120") { Write-Bad "big_file: $o" }
     Write-Host "batch2: 5 GB file, peak memory $([int]($peak / 1024)) KB"

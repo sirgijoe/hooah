@@ -34,10 +34,19 @@ ok; ln -s "$T/nowhere" "$T/wh.d/dangling"; ln -s "$T/wh.d/k.txt" "$T/wh.d/link";
 [ "$(cat "$T/o")" = "it is a link to a file that does not exist|it is a link to a file that does not exist|denied|denied|LINK" ] || bad "write_handle links: $(flat "$T/o")"
 [ -e "$T/nowhere" ] && bad "a file was made through a dangling link"
 ok; sh "$HS" check $D/write_leak.hua >"$T/o" 2>&1; [ "$(grep -c 'is still open when' "$T/o")" = 1 ] && grep -q 'the file from `files.open_write`' "$T/o" || bad "write_leak.hua: $(flat "$T/o")"
+# peak <program> <args..>: runs it into $T/o; its peak memory in KB is $kb
+peak() {
+  if [ "$(uname)" = Darwin ]; then /usr/bin/time -l "$@" >"$T/o" 2>&1; kb=$(awk '/maximum resident/ {print int($1/1024)}' "$T/o")
+  else "$@" >"$T/o" 2>&1; kb=$(awk '/VmHWM/ {print $2}' "$T/o"); fi
+}
+# 1.8: the same for a Buffer; 64 MB in and out in 4 MB pieces takes the Buffer and little more
+ok; sh "$HS" build $D/buffer_files.hua -o "$T/bf" >"$T/o" 2>&1 || bad "build buffer_files.hua: $(flat "$T/o")"
+mkdir "$T/bf.d"; peak "$T/bf" "$T/bf.d"
+grep -q '^story: same$' "$T/o" && grep -q '^64 MB through a Buffer: true$' "$T/o" || bad "buffer_files: $(tr '\n' '|' <"$T/o" | head -c 2000)"
+[ "${kb:-999999}" -lt 81920 ] || bad "buffer_files: peak memory $kb KB, want under 80 MB"
 if [ "${HUA_BIG:-0}" = 1 ]; then
   ok; sh "$HS" build $D/big_file.hua -o "$T/big" >"$T/o" 2>&1 || bad "build big_file.hua: $(flat "$T/o")"
-  if [ "$(uname)" = Darwin ]; then /usr/bin/time -l "$T/big" "$T/big.bin" >"$T/o" 2>&1; kb=$(awk '/maximum resident/ {print int($1/1024)}' "$T/o")
-  else "$T/big" "$T/big.bin" >"$T/o" 2>&1; kb=$(awk '/VmHWM/ {print $2}' "$T/o"); fi
+  peak "$T/big" "$T/big.bin"
   rm -f "$T/big.bin"; grep -q '^5368709120 HEADER67 far34 5368709120$' "$T/o" || bad "big_file: $(flat "$T/o")"
   echo "batch2: 5 GB file, peak memory $kb KB"; [ "${kb:-999999}" -lt 65536 ] || bad "big_file: peak memory $kb KB, want under 64 MB"
 fi

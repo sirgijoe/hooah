@@ -1,0 +1,163 @@
+// 1.8: files.read_into and files.write_from: a file to and from the bytes of a Buffer. The story runs on a fake (the examples) and, from
+// run.sh and run.ps1, on a real disk: `buffer_files <empty folder>` compares the two and moves 64 MB through one Buffer.
+use fs
+use hash
+use hex
+
+rule _why(e fs.Error) Text
+    when e
+        fs.NotFound(p) => f"NotFound {p}"
+        fs.Denied(p) => f"Denied {p}"
+        fs.BadPath(p) => f"BadPath {p}"
+        fs.Failed(p, why) => f"Failed {p}: {why}"
+    end
+end
+
+rule _into(files fs.Read, id Int, buf Buffer, at Int, max Int) Text
+    when files.read_into(id, buf, at, max)
+        Pass(n) => f"{n}"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _from(files fs.Files, id Int, buf Buffer) Text
+    when files.write_from(id, buf, 0, 1)
+        Pass(_) => "ok"
+        Fail(e) => _why(e)
+    end
+end
+
+rule _story(files fs.Files) [Text] fails fs.Error
+    log = [Text]()
+    files.write("in.txt", "one\n0123456789\nrest")?
+    buf = Buffer(12)
+    r = files.open("in.txt")?
+    defer files.close(r)
+    // it mixes with read_line and read_chunk, and keeps to its place in the Buffer
+    log.add(files.read_line(r)?.or("end"))
+    log.add(_into(files, r, buf, 2, 4))
+    log.add(hex.encode(buf.to_bytes))
+    log.add(files.read_chunk(r, 3)?.or(Bytes("")).as_text.or("?"))
+    log.add(_into(files, r, buf, 0, 0))
+    log.add(_into(files, r, buf, 0, 12))
+    log.add(buf[0..8].as_text.or("?"))
+    log.add(_into(files, r, buf, 0, 12))
+    log.add(f"{files.pos(r)?}")
+    files.seek(r, 0)?
+    log.add(_into(files, r, buf, 9, 3))
+    log.add(buf[9..12].as_text.or("?"))
+    // written from the middle, then read back through the same id
+    u = files.open_update("out.bin")?
+    defer files.close(u)
+    files.write_from(u, buf, 9, 3)?
+    files.write_from(u, buf, 12, 0)?
+    files.seek(u, 1)?
+    log.add(_into(files, u, buf, 0, 12))
+    log.add(buf[0..2].as_text.or("?"))
+    log.add(_into(files, u, buf, 0, 12))
+    log.add(files.read("out.bin")?)
+    // the wrong kind, and a closed id
+    w = files.open_write("w.bin")?
+    log.add(_into(files, w, buf, 0, 1))
+    files.close(w)
+    log.add(_into(files, w, buf, 0, 1))
+    log.add(_from(files, w, buf))
+    log.add(_from(files, r, buf))
+    Pass(log)
+end
+
+rule told(files fs.Files) Text
+    when _story(files)
+        Pass(log) => log.join("|")
+        Fail(e) => "stopped: " + _why(e)
+    end
+end
+
+>> told(fs.fake({})) == "one|4|000030313233000000000000|456|0|8|789\nrest|0|19|3|one|2|ne|0|one|Failed w.bin: this file was opened for writing only|Failed : no such open file|Failed : no such open file|Failed in.txt: this file was opened for reading only"
+
+// a whole file into one Buffer in pieces, and out again to a second file
+rule _copy(files fs.Files, a Text, b Text, piece Int) Bool fails fs.Error
+    buf = Buffer(files.info(a)?.size)
+    r = files.open(a)?
+    defer files.close(r)
+    at = 0
+    while true
+        n = files.read_into(r, buf, at, _least(piece, buf.len - at))?
+        if n == 0
+            break
+        end
+        at += n
+    end
+    w = files.open_write(b)?
+    defer files.close(w)
+    each k from 0..(buf.len + piece - 1) div piece
+        files.write_from(w, buf, k * piece, _least(piece, buf.len - k * piece))?
+    end
+    one = _hash(files, a)?
+    two = _hash(files, b)?
+    Pass(at == buf.len and one == two)
+end
+
+rule _least(a Int, b Int) Int
+    if a < b
+        return a
+    end
+    b
+end
+
+rule _hash(files fs.Read, p Text) Text fails fs.Error
+    id = files.open(p)?
+    defer files.close(id)
+    h = hash.start("sha256")
+    buf = Buffer(262_144)
+    while true
+        n = files.read_into(id, buf, 0, buf.len)?
+        if n == 0
+            break
+        end
+        h = hash.add(h, buf[0..n])
+    end
+    Pass(hash.done(h))
+end
+
+>> _copy(fs.fake({"a": "0123456789"}), "a", "b", 3).or(false)
+
+rule _make(files fs.Files, p Text) fails fs.Error
+    id = files.open_write(p)?
+    defer files.close(id)
+    piece = Bytes("0123456789abcde\n".repeat(65_536))
+    each i from 0..64
+        files.write_chunk(id, f"{i}")?
+        files.write_chunk(id, piece)?
+    end
+    Pass(Nothing)
+end
+
+rule main(sys) fails fs.Error
+    if sys.args.len == 0
+        return Pass(Nothing)
+    end
+    d = sys.args[0]
+    files = sys.files
+    real = told(files.within(d))
+    fake = told(fs.fake({}))
+    if real == fake
+        sys.print("story: same")
+    else
+        sys.print(f"story: real [{real}] fake [{fake}]")
+    end
+    _make(files, d + "/a.bin")?
+    sys.print(f"64 MB through a Buffer: {_copy(files, d + "/a.bin", d + "/b.bin", 4_194_304)?}")
+    files.remove(d + "/a.bin")?
+    files.remove(d + "/b.bin")?
+    when files.read("/proc/self/status")
+        Pass(t) =>
+            each ln from t.lines
+                if ln.starts_with("VmHWM")
+                    sys.print(ln)
+                end
+            end
+        Fail(_) => _ = 0
+    end
+    Pass(Nothing)
+end

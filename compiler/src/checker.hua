@@ -2813,6 +2813,8 @@ rule _fs_sig(name Text) Text
         "open_update" => return "T"
         "write_chunk" => return "I,TY"
         "seek" => return "I,I"
+        "read_into" => return "I,BF,I,I"
+        "write_from" => return "I,BF,I,I"
         "seek_end" => return "I"
         "pos" => return "I"
         _ => return ""
@@ -2852,6 +2854,7 @@ rule _cls_name(c Text) Text
         "HL" => return "{Text: [Text]}"
         "Y" => return "Bytes"
         "TY" => return "Text or Bytes"
+        "BF" => return "a Buffer"
         "CR" => return "a list of rows"
         "DT" => return "time.DateTime"
         "HS" => return "hash.State"
@@ -2891,6 +2894,7 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
         "T" => return aty == "Text"
         "Y" => return aty == "Bytes"
         "TY" => return aty == "Text" or aty == "Bytes"
+        "BF" => return aty == "Buffer"
         "I" => return aty == "Int"
         "N" => return aty == "Int" or aty == "Float"
         "A" => return true
@@ -4209,7 +4213,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return false
     end
     if cty == "fs.Files"
-        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "open_write", "open_update", "write_chunk", "seek", "seek_end"]
+        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "open_write", "open_update", "write_chunk", "seek", "seek_end", "write_from"]
     end
     if cty == "time.Clock"
         return m == "sleep"
@@ -4277,6 +4281,9 @@ rule _fx_roots(prog ast.ProgramAst, env Env, id Int, depth Int) [Text]
                                 rt2 = "?"
                             end
                             roots.add(rt2)
+                        else if cm == "read_into" and cty in ["fs.Files", "fs.Read"] and args.len > 1
+                            rt4 = _root_ident(prog, args[1])
+                            roots.add(rt4 + "!")   // it fills a Buffer that another part may read under another name
                         end
                     end
                 _ => _ = 0
@@ -6771,11 +6778,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Nothing"
                     else if bt == "fs.Files" and mname in ["open_write", "open_update"]
                         ty = "Int!fs.Error"
-                    else if bt == "fs.Files" and mname == "write_chunk"
+                    else if bt == "fs.Files" and mname in ["write_chunk", "write_from"]
                         ty = "Nothing!fs.Error"
                     else if bt in ["fs.Files", "fs.Read"] and mname == "seek"
                         ty = "Nothing!fs.Error"
-                    else if bt in ["fs.Files", "fs.Read"] and mname in ["seek_end", "pos"]
+                    else if bt in ["fs.Files", "fs.Read"] and mname in ["seek_end", "pos", "read_into"]
                         ty = "Int!fs.Error"
                     else if bt == "StdMod:dialogs" and mname == "fake"
                         ty = "dialogs.Picker"
@@ -12454,6 +12461,8 @@ rule builtin_signatures() [Text]
         "`files.open_write(p)` -> `Int fails fs.Error`",
         "`files.open_update(p)` -> `Int fails fs.Error`",
         "`files.write_chunk(id, data)` -> `Nothing fails fs.Error`",
+        "`files.read_into(id, buf, at, max)` -> `Int fails fs.Error`",
+        "`files.write_from(id, buf, at, count)` -> `Nothing fails fs.Error`",
         "`files.seek(id, pos)` -> `Nothing fails fs.Error`",
         "`files.seek_end(id)` -> `Int fails fs.Error`",
         "`files.pos(id)` -> `Int fails fs.Error`",
