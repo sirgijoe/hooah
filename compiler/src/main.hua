@@ -181,7 +181,7 @@ rule _native_allowed_lib(os Text, lib Text) Bool
     when os
         "linux" => return lib in ["m", "dl", "pthread"]
         "windows" => return lib in ["ws2_32", "bcrypt", "advapi32", "user32", "iphlpapi"]
-        "macos" => return lib in ["m", "pthread", "CoreFoundation", "Security"]
+        "macos" => return lib in ["m", "pthread", "CoreFoundation", "CoreServices", "Security"]
         _ => return false
     end
 end

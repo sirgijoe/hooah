@@ -1,0 +1,120 @@
+// watch: what is created, changed, renamed and deleted in a folder and everything below it. `wait` blocks up to a time limit; the
+// native half (native/shim.c) compares the folder with a picture it keeps, so the events are the same on every system.
+// `watch.fake()` is the fake: it gives out the events a test puts in with `push`.
+// For later: when plugins can post events, the program's loop can wait on what the C half holds and take the events with `wait(w, 0)`.
+use watch_raw
+
+// paths are below the watched folder, with `/` between the names on every system
+choice Event
+    Created(path Text)
+    Changed(path Text)
+    Renamed(old Text, path Text)
+    Deleted(path Text)
+end
+
+choice Error
+    WatchNoFolder(why Text)
+    WatchDenied(why Text)
+    WatchGone(why Text)
+    WatchLimit(why Text)
+    WatchFailed(code Int, why Text)
+end
+
+data Watcher
+    real watch_raw.Folder?
+    batches Cell<[[Event]]>     // of a fake: what the next calls of `wait` give
+end
+
+rule _err(e NativeError) Error
+    when e.code
+        -201 => WatchNoFolder(e.msg)
+        -202, -4 => WatchDenied(e.msg)
+        -203 => WatchGone(e.msg)
+        -204 => WatchLimit(e.msg)
+        _ => WatchFailed(e.code, e.msg)
+    end
+end
+
+// Starts to watch `dir`. What happens from here on is reported, also between two calls of `wait`. On fs.fake(..) it is `fake()`.
+rule open(files fs.Read, dir Text) Watcher fails Error
+    when watch_raw.open(files, dir)
+        Pass(h) => Pass(Watcher(Hold(h), Cell([[Event]]())))
+        Fail(e) =>
+            if e.code == -3
+                return Pass(fake())
+            end
+            Fail(_err(e))
+    end
+end
+
+rule fake() Watcher
+    Watcher(Absent, Cell([[Event]]()))
+end
+
+// for a fake: one later call of `wait` gives these events. On a real watcher it does nothing.
+rule push(w Watcher, events [Event])
+    if w.real.is_absent and not events.is_empty
+        all = w.batches.get
+        all.add(events)
+        w.batches.set(all)
+    end
+end
+
+// The events since the last call. When there are none it waits for the first, up to `ms` (0: do not wait, -1: no limit); an empty list
+// means that nothing happened in that time.
+rule wait(w Watcher, ms Int) [Event] fails Error
+    when w.real
+        Absent => Pass(_next(w))
+        Hold(h) =>
+            when watch_raw.wait(h, ms)
+                Pass(raw) => Pass(_events(raw))
+                Fail(e) => Fail(_err(e))
+            end
+    end
+end
+
+rule _next(w Watcher) [Event]
+    all = w.batches.get
+    if all.is_empty
+        return [Event]()
+    end
+    first = all.remove_at(0)
+    w.batches.set(all)
+    first
+end
+
+>> _events(["c", "a", "", "r", "b", "a", "m", "b", "", "d", "b", ""]) == [Created("a"), Renamed("a", "b"), Changed("b"), Deleted("b")]
+rule _events(raw [Text]) [Event]
+    out = [Event]()
+    each i from 0..raw.len div 3
+        path = raw[i * 3 + 1]
+        when raw[i * 3]
+            "c" => out.add(Created(path))
+            "m" => out.add(Changed(path))
+            "r" => out.add(Renamed(raw[i * 3 + 2], path))
+            _ => out.add(Deleted(path))
+        end
+    end
+    out
+end
+
+// the path an event is about (of a rename the new one)
+>> path_of(Renamed("a", "b/c")) == "b/c"
+rule path_of(e Event) Text
+    when e
+        Created(p) => p
+        Changed(p) => p
+        Renamed(_, p) => p
+        Deleted(p) => p
+    end
+end
+
+rule error_text(e Error) Text
+    when e
+        WatchNoFolder(why) => why
+        WatchDenied(why) => why
+        WatchGone(why) => why
+        WatchLimit(why) => why
+        WatchFailed(_, why) => why
+    end
+end

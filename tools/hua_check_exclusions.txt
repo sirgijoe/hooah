@@ -6,6 +6,8 @@ plugins/crypto/crypto.hua	native/data plugin source: cannot be checked directly 
 plugins/crypto/crypto_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/dns/dns.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/dns/dns_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/watch/watch.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/watch/watch_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/image/image.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/image/image_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/nativedemo/nativedemo.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua

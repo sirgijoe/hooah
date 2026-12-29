@@ -21,11 +21,43 @@ build dns_server; build dns_real
 compare dns_real "$T/dns_server"
 tail -1 "$T/dns_real.txt" | grep -Eqx 'this computer: (true|this computer names no DNS server)' || bad "the DNS servers of this computer: $(tail -1 "$T/dns_real.txt")"
 
-for p in dns; do
+# watch: a tour of every kind of change (a link that leads out of the folder is not followed), then random changes followed to the end
+build watch_real; build watch_random
+mkdir -p "$T/base/outside" "$T/base/w"; ln -s "$T/base/outside" "$T/base/w/link"
+compare watch_real "$T/base"
+for seed in 1 2 3; do
+  mkdir "$T/r$seed"
+  r=$("$T/watch_random" "$T/r$seed" $seed 20 2>&1); [ "$r" = ok ] || bad "watch_random: $r"
+done
+
+# Linux: the C under the sanitizers (with the leak check), and compiled for the other systems (macOS needs Apple's headers)
+defines() { sed -n 's/.*"defines":\[\([^]]*\)\].*/\1/p' "plugins/$1/plugin.json" | tr -d '"' | tr ',' '\n' | sed '/^$/d; s/^/-D/' | tr '\n' ' '; }
+if [ "$(uname)" = Linux ]; then
+  CCB=$(command -v cc || command -v gcc || command -v clang)
+  if [ -n "$CCB" ] && printf 'int main(void){return 0;}' >"$T/s.c" && "$CCB" -fsanitize=address,undefined "$T/s.c" -o "$T/s.out" 2>/dev/null; then
+    ASAN_OPTIONS=$(sh tools/san_opts.sh "$T/s.out"); export ASAN_OPTIONS
+    san() {   # san <plugin> <program>: builds <program>.san
+      bin/hua build "$D/$2.hua" "$T/$2.c" >/dev/null 2>&1 && "$CCB" -std=gnu11 -O1 -g -w -fsanitize=address,undefined -fno-sanitize-recover=undefined -DHUA_LEAK_CHECK $(defines "$1") -Icompiler/runtime -include "$T/$2.c.$1.gen.h" "$T/$2.c" compiler/runtime/hua_rt.c "plugins/$1/native/shim.c" -lm -ldl -o "$T/$2.san" 2>"$T/e" || { bad "sanitizer build of $2: $(head -3 "$T/e")"; return 1; }
+    }
+    san dns dns_real && { "$T/dns_real.san" "$T/dns_server" >"$T/o" 2>"$T/e" || bad "dns_real under the sanitizers: $(head -8 "$T/e")"; }
+    rm -rf "$T/base"; mkdir -p "$T/base/outside" "$T/base/w"; ln -s "$T/base/outside" "$T/base/w/link"
+    san watch watch_real && { "$T/watch_real.san" "$T/base" >"$T/o" 2>"$T/e" && cmp -s "$T/o" "$D/watch_real.expected" || bad "watch_real under the sanitizers: $(cat "$T/o"; head -8 "$T/e")"; }
+    mkdir "$T/r9"
+    san watch watch_random && { "$T/watch_random.san" "$T/r9" 9 20 >"$T/o" 2>"$T/e" || bad "watch_random under the sanitizers: $(head -8 "$T/e")"; }
+  else echo "note os_plugins: sanitizers not available here; skipped"; fi
+  HUA_TOOLS="$ROOT/tools"; . "$HUA_TOOLS/toolchain.lib.sh"
+  if RZ=$(hua_tc_zig 2>/dev/null); then
+    for p in dns watch; do for tg in x86_64-windows-gnu aarch64-windows-gnu x86_64-linux-musl aarch64-linux-gnu; do
+      "$RZ" cc -target $tg -std=gnu11 -O1 -Wall -Werror -c -Icompiler/runtime $(defines $p) -include compiler/runtime/hua_plugin.h plugins/$p/native/shim.c -o "$T/shim.o" >"$T/x.out" 2>&1 || bad "the shim of $p does not compile for $tg: $(head -3 "$T/x.out")"
+    done; done
+  else echo "note os_plugins: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi
+fi
+
+for p in dns watch; do
   ./hua.sh test plugins/$p/tests/all.hua >"$T/unit" 2>&1 || bad "$p unit tests: $(cat "$T/unit")"
 done
 # macOS has no Linux symbol names: --check there only holds every symbol to the allow list
-for p in dns; do
+for p in dns watch; do
   sh tools/plugin_audit.sh plugins/$p --check >"$T/audit" 2>&1 || bad "audit $p: $(cat "$T/audit")"
 done
 [ $fail = 0 ] && echo "os_plugins: ok"

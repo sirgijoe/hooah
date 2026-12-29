@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "name": "watch",
+  "version": "0.1.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "fs"
+  ],
+  "requires": [],
+  "modules": [
+    "watch",
+    "watch_raw"
+  ],
+  "fm": "FM-watch.md",
+  "fake": "watch.fake",
+  "native": {"abi":1,"sources":["native/shim.c"],"include":[],"defines":["_GNU_SOURCE=1"],"system_libs":{"macos":["CoreFoundation","CoreServices"]},"upstream":{},"audit":"native/AUDIT.txt"},
+  "files": {
+    "watch.hua": "sha256:d4eaa17fc202e622ef74dd08b63bc2a0ff63c5e125d13b91e9bc564dba45b5fe",
+    "watch_raw.hua": "sha256:fb8e73def4f0608610e57fbf748099cbf493b9c6f3007544736703daf8d9c15a",
+    "FM-watch.md": "sha256:f40bac653b236925b2202481c87bd0c470a926fac26c949783888c96b1762e6c",
+    "native/shim.c": "sha256:91cdcf17920bd894d993a6017682f3f09e17150edff0760222f60e112eb4a0d2",
+    "native/AUDIT.txt": "sha256:c40e266e894184deaee49d4cf8eddeca9c54d09baa77b145b71d1deace0fb73a"
+  }
+}

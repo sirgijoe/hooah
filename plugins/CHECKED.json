@@ -141,6 +141,10 @@
       "version": "0.1.0",
       "manifest": "sha256:106619e658f5490821f2c1d8de7eb9357ee88baa6e4e1b18f4f7fc28eedfc6b2"
     },
+    "watch": {
+      "version": "0.1.0",
+      "manifest": "sha256:da6fd06544a6ec649f8b7ac340efaa9463c0e1b8d56fe9a236fe3c1c0526373c"
+    },
     "websocket": {
       "version": "0.1.0",
       "manifest": "sha256:5f65ea7dc57ad727d1680b0627ddb5f1f13904568efc3443129accb44f8b9891"

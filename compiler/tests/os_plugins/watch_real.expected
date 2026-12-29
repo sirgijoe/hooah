@@ -1,0 +1,26 @@
+create: +a.txt
+append: *a.txt
+same size: *a.txt
+rename: a.txt>b.txt
+folders: +d +d/e +d/e/x.txt
+rename folder: d>f
+in renamed folder: *f/e/x.txt
+move: b.txt>f/b.txt
+save over: *f/b.txt
+rotate: +f/b.txt f/b.txt>f/b.1
+into new folder: +n f/b.1>n/b.1
+delete: -f/e -f/e/x.txt
+unicode: +ü 日本.txt
+out of it: -n/b.1
+into it: +n/b.2
+many: 3000 created, 3000 different
+behind a link: 0
+quiet: 0 true
+no wait: 0
+one watcher: +last.txt
+the other: +last.txt
+missing: there is no such folder
+a file: it is not a folder
+outside the limit: access denied: the path is outside the folder this capability is limited to
+read only: open
+deleted folder: the watched folder is gone

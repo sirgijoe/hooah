@@ -1,0 +1,5 @@
+// The native half of watch: signatures only. The C side is native/shim.c (hp_watch_<name>). Use the `watch` module, not this one.
+native handle Folder
+
+native rule open(files fs.Read, dir Text) Folder fails NativeError
+native rule wait(f Folder, ms Int) [Text] fails NativeError
