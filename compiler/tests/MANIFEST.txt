@@ -1310,7 +1310,7 @@ pass	plugins/tls/tests/all.hua	119 examples: 119 passed
 pass	plugins/tls/tests/streams.hua	7 examples: 7 passed
 pass	plugins/stream/tests/all.hua	9 examples: 9 passed
 # the stream plugin over sockets, TLS and a child: compiler/tests/stream_plugin/run.sh
-pass	plugins/stream/tests/page.hua	1 examples: 1 passed
+pass	plugins/stream/tests/page.hua	3 examples: 3 passed
 probe	plugins/tls/tests/real_net.hua
 # crypto plugin: scrypt, RSA/ECDSA/Ed25519 checks; fresh openssl keys, the sanitizers and the speed are compiler/tests/crypto_plugin
 pass	plugins/crypto/tests/all.hua	147 examples: 147 passed
