@@ -116,7 +116,7 @@ end
 - `Text(v)`, f-strings and `out.print` show a payload variant by position (`Gray(4)`); `json.emit` writes `{"Gray":{"level":4}}`.
 <!-- chunk: when -->
 <!-- brief: - `when x ... end`: `Pat => expr` or indented block; `Info => ...`, `Blocked(why) => ...`, literals, nested `Pass(Dot)`, `_ => ...` last. -->
-- Pattern match with `when x ... end`: `Pat => expr`, or `Pat =>` and indented statements:
+- Pattern match with `when x ... end`: `Pat => expr`, or a multi-line arm: `Pat =>`, then indented statements:
   - `Info => ...`, `Blocked(why) => ...`, `"a" => ...`, `1 => ...`, catch-all `_ => ...` (last). `return x` works inside an arm.
   - Several patterns share an arm: `1, 2 => ...`, `Dot, Line => ...` (no names). `0..10 => ...` matches 0 to 9; overlapping an earlier range is an error.
   - Patterns nest: `Pass(Hold(Item(n, 0))) => ...`, `Fail(fs.NotFound(_)), Fail(fs.Denied(_)) => ...`. A place holds a name, `_` or a pattern (no range). A bare variant of the file is that variant; any other bare name binds.
