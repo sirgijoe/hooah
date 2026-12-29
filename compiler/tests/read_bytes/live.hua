@@ -40,9 +40,19 @@ rule from_http(out io.Out, n net.Net, c http.Client, clock time.Clock) fails net
     defer n.close(srv)
     id = c.stream("GET", f"http://127.0.0.1:{n.local_port(srv)}/x", "", {})
     defer c.close(id)
-    t0 = clock.mono_ms()
-    none = c.read_bytes(id, 100, 60).or(Bytes("?"))
-    say(out, none.len == 0 and clock.mono_ms() - t0 >= 55, "nothing within ms is empty, after ms")
+    early = 0
+    each i from 0..12
+        spin = clock.mono_us() + i * 1300
+        while clock.mono_us() < spin
+            early += 0
+        end
+        t0 = clock.mono_ms()   // so the waits begin at all points of a 16 ms step of the system's slow clock
+        none = c.read_bytes(id, 100, 20).or(Bytes("?"))
+        if none.len > 0 or clock.mono_ms() - t0 < 20
+            early += 1
+        end
+    end
+    say(out, early == 0, f"nothing within ms is empty, never before ms ({early} of 12 early)")
     conn = n.accept(srv, 5000)?
     defer n.close(conn)
     _ = n.read(conn, 10000, 5000)?

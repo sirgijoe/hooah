@@ -13720,7 +13720,7 @@ HuaVal hua_proc_close(HuaVal cap, HuaVal id) {
 /* ---------------------------------------------------------------- small time helpers for the blocking calls below */
 static int64_t rt_mono_ms(void) {
 #ifdef _WIN32
-    return (int64_t)GetTickCount64();
+    return rt_mono_us() / 1000;   /* not GetTickCount64: it moves in steps of 16 ms, so a wait of 60 ms could end after 45 */
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
