@@ -63,6 +63,7 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <sys/statvfs.h>
 #endif
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
@@ -1671,7 +1672,7 @@ static void drop_one(HuaVal v) {
         case HUA_CAP: {
             HuaCap* c = v.as.cap;
             if (c && c->rc > 0 && --c->rc == 0) {
-                if (c->kind == CAP_NET && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
+                if ((c->kind == CAP_NET || c->kind == CAP_LOCAL) && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
                 if (c->kind == CAP_UI && c->is_fake) px_fake_gone(c);
                 if (c->kind == CAP_EVENTS && g_ev_gone) g_ev_gone(c);
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
@@ -14615,8 +14616,10 @@ typedef struct {
     int kind;                       /* 1 listener, 2 connection, 3 UDP socket */
     ns_sock sock;
     int family;
-    char name[100];                 /* local address; a fake's registered name */
-    char peer[100];
+    char name[108];                 /* local address; a fake's registered name; what a local socket is called */
+    char peer[108];
+    bool local;                     /* made by sys.local or local.fake() */
+    struct NsLocal* lc;             /* a real one of sys.local: what it needs besides `sock` */
     unsigned char* in; size_t inlen, incap;   /* fake connection: bytes waiting to be read */
     int link; int64_t link_gen;               /* fake connection: the other end */
     int64_t pend[NS_PEND]; int npend;         /* fake listener: server ends waiting for accept */
@@ -14625,6 +14628,14 @@ typedef struct {
     struct addrinfo *ai0, *ai;                /* the addresses of that name, and the next one to try */
 } NsSlot;
 static NsSlot g_ns[NS_SLOTS];
+/* set when the first local socket is made, so that a program with none is linked without that code */
+static void (*volatile g_lc_gone)(NsSlot*) = NULL;
+#ifdef _WIN32
+static bool (*volatile g_lc_look)(NsSlot*, int) = NULL;
+static void (*volatile g_lc_end)(void) = NULL;
+static HANDLE g_lc_event = NULL;
+#endif
+#define NS_FULL "too many open sockets (128)"
 static int64_t g_ns_gen = 0;
 static int64_t g_ns_world = 0;
 static bool g_ns_atexit = false;
@@ -14648,7 +14659,7 @@ static NsSlot* ns_get(HuaVal cap, HuaVal id, int* slot_out) {
     if (id.tag != HUA_INT) return NULL;
     NsSlot* s = ns_get_raw(id.as.i, slot_out);
     if (!s) return NULL;
-    if (s->fake != ns_cap_fake(cap)) return NULL;
+    if (s->fake != ns_cap_fake(cap) || s->local != (cap.as.cap->kind == CAP_LOCAL)) return NULL;
     if (s->fake && s->world != cap.as.cap->world) return NULL;
     return s;
 }
@@ -14666,6 +14677,7 @@ static void ns_release(int slot) {
     if (!s->used) return;
     if (!s->fake) {
         if (s->sock != NS_INVALID) ns_closesock(s->sock);
+        if (s->lc && g_lc_gone) g_lc_gone(s);
     } else if (s->kind == 2) {
         if (s->link >= 0) {
             NsSlot* o = &g_ns[s->link];
@@ -14693,7 +14705,12 @@ static void ns_release_world(int64_t world) {
     for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used && g_ns[i].fake && g_ns[i].world == world) ns_release(i);
 }
 
-static void ns_cleanup(void) { for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used) ns_release(i); }
+static void ns_cleanup(void) {
+    for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used) ns_release(i);
+#ifdef _WIN32
+    if (g_lc_end) g_lc_end();
+#endif
+}
 
 static int ns_alloc(bool fake, int64_t world, int kind) {
     for (int i = 0; i < NS_SLOTS; i++) {
@@ -14723,6 +14740,13 @@ static HuaVal ns_fail2(const char* name, int64_t tag, const char* addr, const ch
 #define NS_TIMED_OUT(a)       ns_fail1("net.TimedOut", 2, (a))
 #define NS_CLOSED(a)          ns_fail1("net.Closed", 3, (a))
 #define NS_FAILED(a, w)       ns_fail2("net.Failed", 4, (a), (w))
+
+/* no slot for this id and capability: closed, or it is an id of the other kind of socket */
+static HuaVal ns_none(HuaVal cap, HuaVal id, const char* what) {
+    NsSlot* s = id.tag == HUA_INT ? ns_get_raw(id.as.i, NULL) : NULL;
+    if (s && s->local != (cap.as.cap->kind == CAP_LOCAL)) return NS_FAILED(what, s->local ? "this id was made by sys.local" : "this id was made by sys.net");
+    return NS_CLOSED(what);
+}
 
 /* an error number to the error case it means */
 static HuaVal ns_fail_errno(const char* addr, int e) {
@@ -14836,6 +14860,17 @@ static void ns_fake_name(char* out, const char* host, int port) {
     if (strchr(host, ':')) snprintf(out, 100, "[%s]:%d", host, port); else snprintf(out, 100, "%s:%d", host, port);
 }
 
+/* two ends of a new fake connection; -1 when there is no room */
+static int ns_fake_pair(int64_t world, int* other) {
+    int ca = ns_alloc(true, world, 2);
+    int cb = ca >= 0 ? ns_alloc(true, world, 2) : -1;
+    if (cb < 0) { if (ca >= 0) memset(&g_ns[ca], 0, sizeof(NsSlot)); return -1; }
+    g_ns[ca].link = cb; g_ns[ca].link_gen = g_ns[cb].gen;
+    g_ns[cb].link = ca; g_ns[cb].link_gen = g_ns[ca].gen;
+    *other = cb;
+    return ca;
+}
+
 static void ns_in_add(NsSlot* s, const void* p, size_t n) {
     if (s->inlen + n > s->incap) {
         size_t nc = s->incap ? s->incap : 256;
@@ -14872,7 +14907,7 @@ HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
         ns_fake_name(nm, host, port);
         if (ns_fake_find(w, 1, nm, -1) >= 0) return NS_FAILED(a, "address already in use");
         int sl = ns_alloc(true, w, 1);
-        if (sl < 0) return NS_FAILED(a, "too many open sockets (128)");
+        if (sl < 0) return NS_FAILED(a, NS_FULL);
         strcpy(g_ns[sl].name, nm);
         return hua_pass(hua_int(ns_id_of(sl)));
     }
@@ -14881,7 +14916,7 @@ HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
     char why[160];
     if (ns_resolve(host, port, SOCK_STREAM, true, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
     int sl = ns_alloc(false, 0, 1);
-    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, "too many open sockets (128)"); }
+    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, NS_FULL); }
     int last = 0;
     ns_sock sock = NS_INVALID;
     for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
@@ -14930,7 +14965,7 @@ HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
-    if (!s || s->kind != 1) return NS_CLOSED("no such listener");
+    if (!s || s->kind != 1) return ns_none(cap, id, "no such listener");
     if (s->fake) {
         if (s->npend == 0) return NS_TIMED_OUT(s->name);
         int64_t cid = s->pend[0];
@@ -14949,7 +14984,7 @@ HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
         ns_sock c = accept(s->sock, (struct sockaddr*)&ss, &sln);
         if (c != NS_INVALID) {
             int cs = ns_alloc(false, 0, 2);
-            if (cs < 0) { ns_closesock(c); return NS_FAILED(s->name, "too many open sockets (128)"); }
+            if (cs < 0) { ns_closesock(c); return NS_FAILED(s->name, NS_FULL); }
 #ifdef _WIN32
             WSAEventSelect(c, NULL, 0);   /* it took over the listener's event, if the event loop watches that */
 #endif
@@ -14959,6 +14994,7 @@ HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
 #endif
             g_ns[cs].sock = c;
             g_ns[cs].family = ss.ss_family;
+            if (s->local) { g_ns[cs].local = true; strcpy(g_ns[cs].name, s->name); strcpy(g_ns[cs].peer, s->name); return hua_pass(hua_int(ns_id_of(cs))); }
             ns_sockname(&g_ns[cs], false);
             ns_sockname(&g_ns[cs], true);
             return hua_pass(hua_int(ns_id_of(cs)));
@@ -14988,11 +15024,8 @@ HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
         int ls = ns_fake_find(w, 1, nm, -1);
         if (ls < 0) return NS_UNREACHABLE(a, "connection refused");
         if (g_ns[ls].npend >= NS_PEND) return NS_UNREACHABLE(a, "connection refused (too many waiting)");
-        int ca = ns_alloc(true, w, 2);
-        int cb = ca >= 0 ? ns_alloc(true, w, 2) : -1;
-        if (ca < 0 || cb < 0) { if (ca >= 0) { memset(&g_ns[ca], 0, sizeof(NsSlot)); } return NS_FAILED(a, "too many open sockets (128)"); }
-        g_ns[ca].link = cb; g_ns[ca].link_gen = g_ns[cb].gen;
-        g_ns[cb].link = ca; g_ns[cb].link_gen = g_ns[ca].gen;
+        int cb = -1, ca = ns_fake_pair(w, &cb);
+        if (ca < 0) return NS_FAILED(a, NS_FULL);
         snprintf(g_ns[ca].name, sizeof g_ns[ca].name, "fake-client:%d", (int)(40000 + cap.as.cap->fake_seq));
         snprintf(g_ns[cb].peer, sizeof g_ns[cb].peer, "fake-client:%d", (int)(40000 + cap.as.cap->fake_seq));
         cap.as.cap->fake_seq++;
@@ -15006,7 +15039,7 @@ HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
     char why[160];
     if (ns_resolve(host, port, SOCK_STREAM, false, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
     int sl = ns_alloc(false, 0, 2);
-    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, "too many open sockets (128)"); }
+    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, NS_FULL); }
     int64_t dl = tmo > 0 ? ns_deadline(tmo) : -1;
     int last = 0;
     bool timed = false;
@@ -15085,7 +15118,7 @@ HuaVal hua_net_connect_start(HuaVal cap, HuaVal addr) {
     char why[160];
     if (ns_resolve(host, port, SOCK_STREAM, false, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
     int sl = ns_alloc(false, 0, 2);
-    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, "too many open sockets (128)"); }
+    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, NS_FULL); }
     NsSlot* s = &g_ns[sl];
     s->ai0 = s->ai = res;
     s->pending = true;
@@ -15100,7 +15133,7 @@ HuaVal hua_net_connect_poll(HuaVal cap, HuaVal id, HuaVal timeout) {
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
-    if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
     if (!s->pending) return hua_pass(hua_bool(true));
     int64_t dl = ns_deadline(tmo);
     for (;;) {
@@ -15145,7 +15178,7 @@ HuaVal hua_net_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t mx = (max.tag == HUA_INT) ? max.as.i : 0;
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
-    if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
     if (s->pending) return NS_STILL_CONNECTING(s);
     if (mx < 1) return NS_FAILED(s->peer, "the read size must be at least 1");
     if (mx > 1024 * 1024) mx = 1024 * 1024;
@@ -15239,7 +15272,7 @@ static int ns_wait_write(ns_sock sock, int64_t* idle) {
 HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
-    if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
     if (s->pending) return NS_STILL_CONNECTING(s);
     const char* p; size_t n;
     ns_data_of(data, &p, &n);
@@ -15280,7 +15313,7 @@ HuaVal hua_net_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) {
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
-    if (!s || s->kind != 2) return NS_CLOSED("no such connection");
+    if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
     if (s->pending) return NS_STILL_CONNECTING(s);
     const char* p; size_t n;
     ns_data_of(data, &p, &n);
@@ -15329,7 +15362,7 @@ HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
         ns_fake_name(nm, host, port);
         if (ns_fake_find(w, 3, nm, -1) >= 0) return NS_FAILED(a, "address already in use");
         int sl = ns_alloc(true, w, 3);
-        if (sl < 0) return NS_FAILED(a, "too many open sockets (128)");
+        if (sl < 0) return NS_FAILED(a, NS_FULL);
         strcpy(g_ns[sl].name, nm);
         return hua_pass(hua_int(ns_id_of(sl)));
     }
@@ -15338,7 +15371,7 @@ HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
     char why[160];
     if (ns_resolve(host, port, SOCK_DGRAM, true, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
     int sl = ns_alloc(false, 0, 3);
-    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, "too many open sockets (128)"); }
+    if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, NS_FULL); }
     int last = 0;
     ns_sock sock = NS_INVALID;
     for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
@@ -15362,7 +15395,7 @@ HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     const char* a = ns_addr_text(addr);
-    if (!s || s->kind != 3) return NS_CLOSED("no such socket");
+    if (!s || s->kind != 3) return ns_none(cap, id, "no such socket");
     char host[100]; int port = 0;
     if (!ns_parse_addr(a, host, sizeof host, &port) || !host[0] || port == 0) return NS_BAD_ADDR(a);
     const char* p; size_t n;
@@ -15419,7 +15452,7 @@ HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t mx = (max.tag == HUA_INT) ? max.as.i : 0;
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
-    if (!s || s->kind != 3) return NS_CLOSED("no such socket");
+    if (!s || s->kind != 3) return ns_none(cap, id, "no such socket");
     if (mx < 1) return NS_FAILED(s->name, "the read size must be at least 1");
     if (mx > 65507) mx = 65507;
     const char* fn[2] = { "from", "data" };
@@ -15627,7 +15660,7 @@ HuaVal hua_event_watch_ui(HuaVal cap, HuaVal ui) {
 
 HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id) {
     EvLoop* lp = ev_loop(cap);
-    ev_same_kind(lp, ns_cap_fake(net), "network");
+    ev_same_kind(lp, ns_cap_fake(net), net.as.cap->kind == CAP_LOCAL ? "local socket" : "network");
     if (ev_find(lp, EV_NET, id.as.i)) return hua_nothing();
     EvSrc* s = ev_add(lp, EV_NET, id.as.i);
     s->unknown = !ns_get(net, id, NULL);
@@ -15771,6 +15804,9 @@ static void ev_look(EvLoop* lp) {
         s->ready = false;
         NsSlot* n = s->kind == EV_NET && !s->unknown ? ns_get_raw(s->id, NULL) : NULL;
         if (!n || np == NS_SLOTS) continue;
+#ifdef _WIN32
+        if (n->local) { s->ready = g_lc_look(n, 0); continue; }
+#endif
         memset(&pf[np], 0, sizeof pf[np]);
         pf[np].fd = n->sock;
         pf[np].events = n->pending ? POLLOUT : POLLIN;
@@ -15845,20 +15881,23 @@ static void ev_wait(EvLoop* lp, int64_t until) {
     HANDLE on[MAXIMUM_WAIT_OBJECTS];
     DWORD n = 0;
     bool unseen = false;   /* something here cannot be waited for: look again soon */
+    bool pipes = false, taken = false;   /* local sockets: all share g_lc_event */
     if (!net) { net = CreateEventW(NULL, TRUE, FALSE, NULL); out = CreateEventW(NULL, TRUE, FALSE, NULL); }
     if (!net || !out) { Sleep(5); return; }
     ResetEvent(net);
     ResetEvent(out);
+    if (g_lc_event) ResetEvent(g_lc_event);
     bool nets = false, outs = false;
     for (int i = 0; i < lp->n; i++) {
         EvSrc* s = &lp->src[i];
         if (s->kind == EV_NET) {
             /* asked anew each time: the system then says at once what is ready already, so nothing is lost since the look */
             NsSlot* k = ns_get_raw(s->id, NULL);
+            if (k->local) { pipes = true; taken |= g_lc_look(k, 1); continue; }
             if (WSAEventSelect(k->sock, net, k->pending ? FD_CONNECT : FD_ACCEPT | FD_READ | FD_CLOSE) == 0) nets = true; else unseen = true;
         } else if (s->kind == EV_PROC) {
             PsSlot* p = ps_get(hua_int(s->id));
-            if (p->state == 0) { if (n < MAXIMUM_WAIT_OBJECTS - 5) on[n++] = p->proc; else unseen = true; }
+            if (p->state == 0) { if (n < MAXIMUM_WAIT_OBJECTS - 6) on[n++] = p->proc; else unseen = true; }
             if (p->rd && !p->told) {
                 char none;
                 p->told = (OVERLAPPED*)calloc(1, sizeof(OVERLAPPED));
@@ -15875,7 +15914,12 @@ static void ev_wait(EvLoop* lp, int64_t until) {
         PsSlot* p = lp->src[i].kind == EV_PROC ? ps_get(hua_int(lp->src[i].id)) : NULL;
         if (p && p->told && HasOverlappedIoCompleted(p->told)) { free(p->told); p->told = NULL; over = true; }
     }
-    if (over) return;
+    for (int i = 0; pipes && !taken && i < lp->n; i++) {
+        NsSlot* k = lp->src[i].kind == EV_NET ? ns_get_raw(lp->src[i].id, NULL) : NULL;
+        if (k && k->local) taken = g_lc_look(k, 2);
+    }
+    if (over || taken) return;
+    if (pipes) on[n++] = g_lc_event;
     if (nets) on[n++] = net;
     if (outs) on[n++] = out;
     if (g_ev_wake) on[n++] = g_ev_wake;
@@ -20245,6 +20289,454 @@ HuaVal hua_cap_make_runnable(HuaVal cap, HuaVal path) {
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     return cap.tag == HUA_CAP && cap.as.cap->fake_files ? ffs_set_rights(cap, path, true) : cf_set_rights(cap, path, true);
 }
+
+/* ---------------------------------------------------------------- local sockets (sys.local, local.fake())
+   Programs of this machine only, by a name: a socket file on Linux and macOS, a named pipe on Windows. The ids are those of sys.net (the same
+   128 slots, NsSlot.local set), so on Linux and macOS, and for a fake, what follows connect, listen and accept is the code of sys.net.
+   A pipe is no socket: on Windows it has its own read, write and wait. All that is under way on pipes shares one event, so the event loop
+   waits for any number of them with one handle; what woke it never matters, every pipe is looked at again. */
+#define LC_IN_USE "the name is already in use"
+#define LC_NOBODY "nothing listens on this name"
+
+static HuaVal lc_give(int slot, const char* name) {   /* the id of a new listener or connection */
+    NsSlot* s = &g_ns[slot];
+    s->local = true;
+    snprintf(s->name, sizeof s->name, "%s", name);
+    snprintf(s->peer, sizeof s->peer, "%s", name);
+    return hua_pass(hua_int(ns_id_of(slot)));
+}
+
+HuaVal hua_local_fake(void) {
+    HuaVal v = make_cap(CAP_LOCAL);
+    v.as.cap->is_fake = true;
+    v.as.cap->world = ++g_ns_world;
+    return v;
+}
+
+static int lc_fake_find(int64_t world, const char* name) {
+    for (int i = 0; i < NS_SLOTS; i++)
+        if (g_ns[i].used && g_ns[i].fake && g_ns[i].world == world && g_ns[i].kind == 1 && strcmp(g_ns[i].name, name) == 0) return i;
+    return -1;
+}
+
+static HuaVal lc_fake_listen(int64_t world, const char* a) {
+    if (!a[0] || strlen(a) > 103) return NS_BAD_ADDR(a);
+    if (lc_fake_find(world, a) >= 0) return NS_FAILED(a, LC_IN_USE);
+    int sl = ns_alloc(true, world, 1);
+    return sl < 0 ? NS_FAILED(a, NS_FULL) : lc_give(sl, a);
+}
+
+static HuaVal lc_fake_connect(int64_t world, const char* a) {
+    if (!a[0] || strlen(a) > 103) return NS_BAD_ADDR(a);
+    int ls = lc_fake_find(world, a);
+    if (ls < 0) return NS_UNREACHABLE(a, LC_NOBODY);
+    if (g_ns[ls].npend >= NS_PEND) return NS_TIMED_OUT(a);
+    int cb = -1, ca = ns_fake_pair(world, &cb);
+    if (ca < 0) return NS_FAILED(a, NS_FULL);
+    (void)lc_give(cb, a);
+    g_ns[ls].pend[g_ns[ls].npend++] = ns_id_of(cb);
+    return lc_give(ca, a);
+}
+
+#ifndef _WIN32
+struct NsLocal { dev_t dev; ino_t ino; char path[108]; };   /* a listener's file, so that closing it removes that one and no other */
+
+static void lc_gone(NsSlot* s) {
+    struct stat st;
+    if (lstat(s->lc->path, &st) == 0 && st.st_dev == s->lc->dev && st.st_ino == s->lc->ino) unlink(s->lc->path);
+    free(s->lc);
+}
+
+HuaVal hua_sys_local(void) { ns_init(); return make_cap(CAP_LOCAL); }
+
+static bool lc_addr(const char* a, struct sockaddr_un* un) {
+    size_t n = strlen(a);
+    memset(un, 0, sizeof *un);
+    un->sun_family = AF_UNIX;
+    if (n < 1 || n > 103) return false;
+    memcpy(un->sun_path, a, n);
+    return true;
+}
+
+HuaVal hua_local_listen(HuaVal cap, HuaVal name) {
+    const char* a = ns_addr_text(name);
+    struct sockaddr_un un;
+    if (ns_cap_fake(cap)) return lc_fake_listen(cap.as.cap->world, a);
+    if (!lc_addr(a, &un)) return NS_BAD_ADDR(a);
+    int sl = ns_alloc(false, 0, 1);
+    if (sl < 0) return NS_FAILED(a, NS_FULL);
+    NsSlot* s = &g_ns[sl];
+    s->sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (s->sock == NS_INVALID) { int e = ns_err(); ns_release(sl); return ns_fail_errno(a, e); }
+    ns_tune(s->sock);
+    /* The file is its owner's from the moment it exists: Linux gives it the rights of the socket, other systems only take them from the umask.
+       Nobody can connect before listen() in any case. */
+#ifdef __linux__
+    fchmod(s->sock, 0600);
+    int r = bind(s->sock, (struct sockaddr*)&un, sizeof un), e = errno;
+#else
+    mode_t was = umask(0077);
+    int r = bind(s->sock, (struct sockaddr*)&un, sizeof un), e = errno;
+    umask(was);
+#endif
+    if (r != 0) { ns_release(sl); return e == EADDRINUSE ? NS_FAILED(a, LC_IN_USE) : ns_fail_errno(a, e); }
+    struct stat st;
+    if (lstat(a, &st) != 0) { e = errno; ns_release(sl); return ns_fail_errno(a, e); }
+    s->lc = (struct NsLocal*)malloc(sizeof *s->lc);
+    if (!s->lc) hua_fault("R809", "out of memory");
+    s->lc->dev = st.st_dev;
+    s->lc->ino = st.st_ino;
+    snprintf(s->lc->path, sizeof s->lc->path, "%s", a);
+    g_lc_gone = lc_gone;
+    if (st.st_uid != geteuid() || (st.st_mode & 077) != 0) { ns_release(sl); return NS_FAILED(a, "this disk cannot keep a socket file for its owner only"); }
+    if (listen(s->sock, 64) != 0) { e = errno; ns_release(sl); return ns_fail_errno(a, e); }
+    return lc_give(sl, a);
+}
+
+HuaVal hua_local_connect(HuaVal cap, HuaVal name, HuaVal timeout) {
+    const char* a = ns_addr_text(name);
+    struct sockaddr_un un;
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    if (ns_cap_fake(cap)) return lc_fake_connect(cap.as.cap->world, a);
+    if (!lc_addr(a, &un)) return NS_BAD_ADDR(a);
+    int sl = ns_alloc(false, 0, 2);
+    if (sl < 0) return NS_FAILED(a, NS_FULL);
+    ns_sock sock = g_ns[sl].sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (sock == NS_INVALID) { int e = ns_err(); ns_release(sl); return ns_fail_errno(a, e); }
+    ns_tune(sock);
+    int64_t dl = tmo > 0 ? ns_deadline(tmo) : -1;
+    for (;;) {
+        if (connect(sock, (struct sockaddr*)&un, sizeof un) == 0 || errno == EISCONN) return lc_give(sl, a);
+        int e = errno;
+        if (e == EINTR) continue;
+        if (e == EINPROGRESS || e == EALREADY) {
+            int w = ns_wait_one(sock, POLLOUT, dl), so = 0;
+            socklen_t n = sizeof so;
+            if (w > 0 && getsockopt(sock, SOL_SOCKET, SO_ERROR, &so, &n) == 0 && so == 0) return lc_give(sl, a);
+            e = w == 0 ? ETIMEDOUT : so ? so : errno;
+        } else if (e == EAGAIN) {   /* too many wait to be accepted, and the system does not say when there is room */
+            if (dl < 0 || rt_mono_ms() < dl) { poll(NULL, 0, 5); continue; }
+            e = ETIMEDOUT;
+        }
+        ns_release(sl);
+        return e == ENOENT || e == ECONNREFUSED ? NS_UNREACHABLE(a, LC_NOBODY) : ns_fail_errno(a, e);
+    }
+}
+
+HuaVal hua_local_accept(HuaVal cap, HuaVal id, HuaVal timeout) { return hua_net_accept(cap, id, timeout); }
+HuaVal hua_local_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) { return hua_net_read(cap, id, max, timeout); }
+HuaVal hua_local_write(HuaVal cap, HuaVal id, HuaVal data) { return hua_net_write(cap, id, data); }
+HuaVal hua_local_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) { return hua_net_write_some(cap, id, data, timeout); }
+HuaVal hua_local_wait(HuaVal cap, HuaVal ids, HuaVal timeout) { return hua_net_wait(cap, ids, timeout); }
+
+#else
+#define LC_BACKLOG 8          /* pipes of a listener that wait for a client; more clients at once wait for their turn */
+#define LC_ROOM 65536         /* what the system holds for a pipe in each direction, and the most one write takes */
+typedef struct LcOne { HANDLE h; OVERLAPPED ov; bool here; } LcOne;   /* a pipe that waits for a client; here: it came before we asked */
+typedef struct LcWrite { struct LcWrite* next; OVERLAPPED ov; DWORD n; char data[1]; } LcWrite;
+struct NsLocal {
+    LcOne* one[LC_BACKLOG]; int ones; wchar_t* name;   /* a listener: its waiting pipes, the oldest first (the system fills them in that order) */
+    HANDLE h; OVERLAPPED* seen; LcWrite* out;          /* a connection: a read of no bytes that ends when there is something; the write under way */
+};
+static LcWrite* g_lc_late = NULL;   /* writes of closed connections: the system still reads their bytes until the other side has taken them */
+
+static void lc_reap(void) {
+    for (LcWrite** p = &g_lc_late; *p;) {
+        LcWrite* w = *p;
+        if (HasOverlappedIoCompleted(&w->ov)) { *p = w->next; free(w); } else p = &w->next;
+    }
+}
+static void lc_at_exit(void) {   /* the end of the process takes back what nobody has read: give the other side a moment */
+    for (int i = 0; i < 200 && (lc_reap(), g_lc_late); i++) Sleep(5);
+}
+
+static void lc_stop(HANDLE h, OVERLAPPED* ov) {   /* ends a wait of the system on this pipe; `ov` is ours again after it */
+    while (!HasOverlappedIoCompleted(ov)) { CancelIoEx(h, ov); if (!HasOverlappedIoCompleted(ov)) Sleep(0); }
+}
+
+static void lc_gone(NsSlot* s) {
+    struct NsLocal* l = s->lc;
+    for (int i = 0; i < l->ones; i++) {
+        lc_stop(l->one[i]->h, &l->one[i]->ov);
+        CloseHandle(l->one[i]->h);
+        free(l->one[i]);
+    }
+    if (l->seen) { lc_stop(l->h, l->seen); free(l->seen); }
+    if (l->h) CloseHandle(l->h);
+    if (l->out) { l->out->next = g_lc_late; g_lc_late = l->out; }
+    lc_reap();
+    free(l->name);
+    free(l);
+}
+
+HuaVal hua_sys_local(void) { return make_cap(CAP_LOCAL); }
+
+static HuaVal lc_fail(const char* a, DWORD e) {
+    char why[160];
+    if (e == ERROR_BROKEN_PIPE || e == ERROR_NO_DATA || e == ERROR_PIPE_NOT_CONNECTED || e == ERROR_OPERATION_ABORTED) return NS_CLOSED(a);
+    ns_errtext((int)e, why, sizeof why);
+    return NS_FAILED(a, why);
+}
+
+/* \\.\pipe\<name>, as the system writes it. A part `..` would lead out of the pipes to any file or device, so it is no name. */
+static bool lc_name_ok(const char* a) {
+    if (strncmp(a, "\\\\.\\pipe\\", 9) != 0 || !a[9] || strlen(a) > 255 || strchr(a, '/')) return false;
+    for (const char* p = a + 9; *p;) {
+        size_t n = strcspn(p, "\\");
+        if (n == 0 || strspn(p, ". ") >= n) return false;
+        p += n;
+        if (*p && !*++p) return false;
+    }
+    return true;
+}
+
+static bool lc_look(NsSlot* s, int how);
+static NsSlot* lc_new(int kind, int* sl) {
+    *sl = ns_alloc(false, 0, kind);
+    if (*sl < 0) return NULL;
+    NsSlot* s = &g_ns[*sl];
+    s->lc = (struct NsLocal*)calloc(1, sizeof *s->lc);
+    if (!s->lc) hua_fault("R809", "out of memory");
+    if (!g_lc_event) g_lc_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!g_lc_event) hua_fault("R809", "out of memory");
+    g_lc_gone = lc_gone;
+    g_lc_look = lc_look;
+    g_lc_end = lc_at_exit;
+    return s;
+}
+
+/* one more pipe of this name that waits for a client: 0, or the system's error */
+static DWORD lc_one_more(struct NsLocal* l, bool first) {
+    CfOwn own;
+    if (!cf_own(&own, false)) return ERROR_ACCESS_DENIED;
+    SECURITY_ATTRIBUTES sa = { sizeof sa, &own.sd, FALSE };
+    LcOne* o = (LcOne*)calloc(1, sizeof *o);
+    if (!o) hua_fault("R809", "out of memory");
+    o->h = CreateNamedPipeW(l->name, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (first ? FILE_FLAG_FIRST_PIPE_INSTANCE : 0),
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, LC_ROOM, LC_ROOM, 0, &sa);
+    DWORD e = o->h == INVALID_HANDLE_VALUE ? GetLastError() : 0;
+    cf_own_free(&own);
+    if (e == 0) {
+        o->ov.hEvent = g_lc_event;
+        if (!ConnectNamedPipe(o->h, &o->ov) && (e = GetLastError()) != ERROR_IO_PENDING) {
+            o->here = e == ERROR_PIPE_CONNECTED || e == ERROR_NO_DATA;   /* ERROR_NO_DATA: it came and has left again */
+            o->ov.Internal = 0;   /* nothing is under way */
+            if (!o->here) { CloseHandle(o->h); free(o); return e; }
+        }
+        l->one[l->ones++] = o;
+        return 0;
+    }
+    free(o);
+    return e;
+}
+
+HuaVal hua_local_listen(HuaVal cap, HuaVal name) {
+    const char* a = ns_addr_text(name);
+    if (ns_cap_fake(cap)) return lc_fake_listen(cap.as.cap->world, a);
+    if (!lc_name_ok(a)) return NS_BAD_ADDR(a);
+    int sl;
+    NsSlot* s = lc_new(1, &sl);
+    if (!s) return NS_FAILED(a, NS_FULL);
+    s->local = true;
+    wchar_t* w = fs_wide(a);
+    s->lc->name = _wcsdup(w);
+    xfree(w);
+    if (!s->lc->name) hua_fault("R809", "out of memory");
+    DWORD e = lc_one_more(s->lc, true);
+    while (e == 0 && s->lc->ones < LC_BACKLOG) e = lc_one_more(s->lc, false);
+    if (e != 0) {
+        bool none = s->lc->ones == 0;
+        ns_release(sl);
+        return none && (e == ERROR_ACCESS_DENIED || e == ERROR_PIPE_BUSY) ? NS_FAILED(a, LC_IN_USE) : lc_fail(a, e);
+    }
+    return lc_give(sl, a);
+}
+
+HuaVal hua_local_connect(HuaVal cap, HuaVal name, HuaVal timeout) {
+    const char* a = ns_addr_text(name);
+    int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
+    if (ns_cap_fake(cap)) return lc_fake_connect(cap.as.cap->world, a);
+    if (!lc_name_ok(a)) return NS_BAD_ADDR(a);
+    int64_t dl = tmo > 0 ? ns_deadline(tmo) : -1;
+    wchar_t* w = fs_wide(a);
+    HANDLE h;
+    DWORD e = 0;
+    for (;;) {
+        /* the one who listens may learn who we are, but may not act as us */
+        h = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (h != INVALID_HANDLE_VALUE || (e = GetLastError()) != ERROR_PIPE_BUSY) break;
+        int64_t left = dl < 0 ? 100 : dl - rt_mono_ms();
+        if (left <= 0) break;
+        if (!WaitNamedPipeW(w, (DWORD)(left < 100 ? left : 100)) && GetLastError() == ERROR_FILE_NOT_FOUND) { e = ERROR_FILE_NOT_FOUND; break; }
+    }
+    xfree(w);
+    if (h == INVALID_HANDLE_VALUE)
+        return e == ERROR_FILE_NOT_FOUND ? NS_UNREACHABLE(a, LC_NOBODY) : e == ERROR_PIPE_BUSY ? NS_TIMED_OUT(a) : lc_fail(a, e);
+    if (GetFileType(h) != FILE_TYPE_PIPE) { CloseHandle(h); return NS_BAD_ADDR(a); }
+    int sl;
+    NsSlot* s = lc_new(2, &sl);
+    if (!s) { CloseHandle(h); return NS_FAILED(a, NS_FULL); }
+    s->lc->h = h;
+    return lc_give(sl, a);
+}
+
+/* Is there something to accept or to read (also the end)? how 0: look. 1: and have the system set the event when there is. 2: after 1, also
+   when that has already happened: starting a read clears the event, so what ended before the last one was started is only seen here. */
+static bool lc_look(NsSlot* s, int how) {
+    struct NsLocal* l = s->lc;
+    if (s->kind == 1) return l->ones > 0 && (l->one[0]->here || HasOverlappedIoCompleted(&l->one[0]->ov));
+    DWORD there = 0;
+    if (!PeekNamedPipe(l->h, NULL, 0, NULL, &there, NULL) || there > 0) return true;
+    if (how != 1) return how == 2 && l->seen && HasOverlappedIoCompleted(l->seen);
+    if (l->seen && HasOverlappedIoCompleted(l->seen)) { free(l->seen); l->seen = NULL; }
+    if (!l->seen) {
+        char none;
+        l->seen = (OVERLAPPED*)calloc(1, sizeof(OVERLAPPED));
+        if (!l->seen) hua_fault("R809", "out of memory");
+        l->seen->hEvent = g_lc_event;
+        if (ReadFile(l->h, &none, 0, NULL, l->seen) || GetLastError() != ERROR_IO_PENDING) {
+            if (!HasOverlappedIoCompleted(l->seen)) l->seen->Internal = 0;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* waits until one of them is ready (a write: until it is over) or the time is up; false: the time is up */
+static bool lc_wait(NsSlot** s, int n, LcWrite* out, int64_t dl) {
+    for (;;) {
+        bool any = false, again = false;
+        ResetEvent(g_lc_event);
+        for (int i = 0; i < n; i++) any |= lc_look(s[i], 1);
+        for (int i = 0; i < n && !any; i++) again |= lc_look(s[i], 2);
+        if (any || (out && HasOverlappedIoCompleted(&out->ov))) return true;
+        int64_t left = dl < 0 ? -1 : dl - rt_mono_ms();
+        if (dl >= 0 && left <= 0) return false;
+        if (!again) WaitForSingleObject(g_lc_event, left < 0 || left > 1000000000LL ? 1000000000 : (DWORD)left);
+    }
+}
+
+static int64_t lc_ms(HuaVal timeout) { return ns_deadline(timeout.tag == HUA_INT ? timeout.as.i : 0); }
+
+HuaVal hua_local_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
+    if (ns_cap_fake(cap)) return hua_net_accept(cap, id, timeout);
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s || s->kind != 1) return ns_none(cap, id, "no such listener");
+    struct NsLocal* l = s->lc;
+    DWORD more = l->ones ? 0 : lc_one_more(l, false);
+    if (more != 0) return lc_fail(s->name, more);
+    if (!lc_wait(&s, 1, NULL, lc_ms(timeout))) return NS_TIMED_OUT(s->name);
+    LcOne* o = l->one[0];
+    memmove(l->one, l->one + 1, (size_t)(--l->ones) * sizeof l->one[0]);
+    HANDLE h = o->h;
+    DWORD e = 0, none;
+    if (!o->here && !GetOverlappedResult(h, &o->ov, &none, FALSE)) e = GetLastError();
+    free(o);
+    (void)lc_one_more(l, false);   /* if the system has no room for it now, the next accept tries again */
+    int cs = -1;
+    NsSlot* c = e == 0 ? lc_new(2, &cs) : NULL;
+    if (!c) { CloseHandle(h); return e ? lc_fail(s->name, e) : NS_FAILED(s->name, NS_FULL); }
+    c->lc->h = h;
+    return lc_give(cs, s->name);
+}
+
+HuaVal hua_local_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
+    static HANDLE done = NULL;
+    if (ns_cap_fake(cap)) return hua_net_read(cap, id, max, timeout);
+    NsSlot* s = ns_get(cap, id, NULL);
+    int64_t mx = (max.tag == HUA_INT) ? max.as.i : 0;
+    if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
+    if (mx < 1) return NS_FAILED(s->peer, "the read size must be at least 1");
+    if (mx > 1024 * 1024) mx = 1024 * 1024;
+    if (!lc_wait(&s, 1, NULL, lc_ms(timeout))) return NS_TIMED_OUT(s->peer);
+    DWORD there = 0, got = 0;
+    BOOL ok = PeekNamedPipe(s->lc->h, NULL, 0, NULL, &there, NULL);
+    if (ok && there > 0) {
+        if ((int64_t)there < mx) mx = there;
+        unsigned char* buf = (unsigned char*)malloc((size_t)mx);
+        OVERLAPPED ov;
+        memset(&ov, 0, sizeof ov);
+        if (!done) done = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (!buf || !done) hua_fault("R809", "out of memory");
+        ov.hEvent = done;
+        ok = ReadFile(s->lc->h, buf, (DWORD)mx, NULL, &ov) || GetLastError() == ERROR_IO_PENDING;
+        if (ok) ok = GetOverlappedResult(s->lc->h, &ov, &got, TRUE);   /* the bytes are there: this does not wait */
+        DWORD e = ok ? 0 : GetLastError();
+        HuaVal b = ok ? hua_pass(hua_bytes_n(buf, got)) : lc_fail(s->peer, e);
+        free(buf);
+        return b;
+    }
+    DWORD e = ok ? ERROR_BROKEN_PIPE : GetLastError();
+    return e == ERROR_BROKEN_PIPE || e == ERROR_NO_DATA || e == ERROR_PIPE_NOT_CONNECTED ? hua_pass(hua_bytes_n("", 0)) : lc_fail(s->peer, e);
+}
+
+/* Hands the system up to `most` bytes, in a copy of our own: they count as sent then, as with a socket, and only one such write is under way at a
+   time. Taking one back is never tried: the other side may have read a part of it. Gives how many; 0 when the last is still under way. */
+static DWORD lc_put(struct NsLocal* l, const char* p, size_t n, size_t most, DWORD* err) {
+    DWORD got;
+    *err = 0;
+    if (l->out) {
+        if (!HasOverlappedIoCompleted(&l->out->ov)) return 0;
+        if (!GetOverlappedResult(l->h, &l->out->ov, &got, FALSE)) *err = GetLastError();
+        free(l->out);
+        l->out = NULL;
+        if (*err) return 0;
+    }
+    if (n > most) n = most;
+    if (n == 0) return 0;
+    LcWrite* w = (LcWrite*)calloc(1, sizeof *w + n);
+    if (!w) hua_fault("R809", "out of memory");
+    memcpy(w->data, p, n);
+    w->ov.hEvent = g_lc_event;
+    if (!WriteFile(l->h, w->data, (DWORD)n, NULL, &w->ov) && GetLastError() != ERROR_IO_PENDING) { *err = GetLastError(); free(w); return 0; }
+    l->out = w;
+    return (DWORD)n;
+}
+
+HuaVal hua_local_write(HuaVal cap, HuaVal id, HuaVal data) {
+    if (ns_cap_fake(cap)) return hua_net_write(cap, id, data);
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
+    const char* p; size_t n, off = 0;
+    ns_data_of(data, &p, &n);
+    int64_t idle = rt_mono_ms();
+    for (;;) {
+        DWORD e, k = lc_put(s->lc, p + off, n - off, 8192, &e);   /* small pieces: each one taken is a sign of life */
+        if (e) return lc_fail(s->peer, e);
+        off += k;
+        if (k) idle = rt_mono_ms();
+        if (!s->lc->out) return hua_pass(hua_nothing());
+        if (!lc_wait(NULL, 0, s->lc->out, idle + NS_WRITE_IDLE_MS)) return NS_TIMED_OUT(s->peer);
+    }
+}
+
+HuaVal hua_local_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) {
+    if (ns_cap_fake(cap)) return hua_net_write_some(cap, id, data, timeout);
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
+    const char* p; size_t n, off = 0;
+    ns_data_of(data, &p, &n);
+    int64_t dl = lc_ms(timeout);
+    for (;;) {
+        DWORD e, k;
+        while ((k = lc_put(s->lc, p + off, n - off, LC_ROOM, &e)) > 0) off += k;
+        if (e && off == 0) return lc_fail(s->peer, e);   /* else say what went; the next call says the error */
+        if (off > 0 || n == 0 || !lc_wait(NULL, 0, s->lc->out, dl)) return hua_pass(hua_int((int64_t)off));
+    }
+}
+
+HuaVal hua_local_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
+    if (ns_cap_fake(cap)) return hua_net_wait(cap, ids, timeout);
+    HuaVal out = hua_list_new();
+    NsSlot* s[NS_SLOTS];
+    int64_t at[NS_SLOTS], n = (ids.tag == HUA_LIST && ids.as.l) ? ids.as.l->len : 0;
+    int k = 0;
+    for (int64_t i = 0; i < n && k < NS_SLOTS; i++) if ((s[k] = ns_get(cap, ids.as.l->items[i], NULL)) != NULL) at[k++] = i;
+    if (k > 0 && lc_wait(s, k, NULL, lc_ms(timeout)))
+        for (int i = 0; i < k; i++) if (lc_look(s[i], 0)) hua_list_add(&out, ids.as.l->items[at[i]]);
+    return out;
+}
+#endif
 
 /* ---------------------------------------------------------------- http */
 

@@ -59,7 +59,7 @@ static char* hv_dup(const char* s, size_t n) {
 }
 static const struct { const char* name; int cap; } hv_caps[] = {
     {"io.Out", CAP_OUT}, {"fs.Files", CAP_FILES}, {"fs.Read", CAP_FILES}, {"time.Clock", CAP_CLOCK}, {"rand.Source", CAP_RAND}, {"ai.Model", CAP_MODEL},
-    {"http.Client", CAP_HTTP}, {"proc.Runner", CAP_PROC}, {"jobs.Runner", CAP_JOBS}, {"dialogs.Picker", CAP_DIALOGS}, {"net.Net", CAP_NET},
+    {"http.Client", CAP_HTTP}, {"proc.Runner", CAP_PROC}, {"jobs.Runner", CAP_JOBS}, {"dialogs.Picker", CAP_DIALOGS}, {"net.Net", CAP_NET}, {"local.Local", CAP_LOCAL},
     {"signal.Watch", CAP_SIGNAL}, {"event.Loop", CAP_EVENTS}, {"env.Env", CAP_ENV}, {"keyring.Keyring", CAP_KEYRING}, {"sound.Out", CAP_SOUND_OUT}, {"sound.Mic", CAP_SOUND_MIC},
     {"sound.Midi", CAP_SOUND_MIDI}, {"ui.Ui", CAP_UI}, {0, 0}};
 /* the runtime's own records, and the cases of its error types */

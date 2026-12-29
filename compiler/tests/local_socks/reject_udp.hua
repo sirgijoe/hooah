@@ -1,0 +1,4 @@
+// what only sys.net has
+rule main(sys)
+    _ = sys.local.udp_bind("x")
+end

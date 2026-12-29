@@ -63,6 +63,7 @@ jobs:
           sh ./compiler/tests/events/run.sh
           sh ./compiler/tests/plugin_threads/run.sh
           sh ./compiler/tests/sound_caps/run.sh
+          sh ./compiler/tests/local_socks/run.sh
           sh ./compiler/tests/plugin_window/run.sh
           sh ./compiler/tests/read_bytes/run.sh
           sh ./compiler/tests/buffer/run.sh

@@ -216,6 +216,7 @@ typedef enum {
     CAP_SOUND_OUT,
     CAP_SOUND_MIC,
     CAP_SOUND_MIDI,
+    CAP_LOCAL,
     CAP_PLUGIN   /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
 } HuaCapKind;
 
@@ -1023,6 +1024,15 @@ HuaVal hua_cap_seek_end(HuaVal cap, HuaVal id);
 HuaVal hua_cap_pos(HuaVal cap, HuaVal id);
 HuaVal hua_cap_close_file(HuaVal cap, HuaVal id);
 HuaVal hua_sys_net(void);
+HuaVal hua_sys_local(void);
+HuaVal hua_local_fake(void);
+HuaVal hua_local_listen(HuaVal cap, HuaVal name);
+HuaVal hua_local_connect(HuaVal cap, HuaVal name, HuaVal timeout);
+HuaVal hua_local_accept(HuaVal cap, HuaVal id, HuaVal timeout);
+HuaVal hua_local_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout);
+HuaVal hua_local_write(HuaVal cap, HuaVal id, HuaVal data);
+HuaVal hua_local_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout);
+HuaVal hua_local_wait(HuaVal cap, HuaVal ids, HuaVal timeout);
 HuaVal hua_net_fake(void);
 HuaVal hua_net_listen(HuaVal cap, HuaVal addr);
 HuaVal hua_net_local_port(HuaVal cap, HuaVal id);

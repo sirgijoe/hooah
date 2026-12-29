@@ -1,0 +1,163 @@
+// local.fake(): two ends in memory, the rules for names, ids of the other kind, and one loop for all of it
+use event
+use local
+use net
+use time
+
+data Pair
+    a Int
+    b Int
+end
+
+
+rule _pair(l local.Local, name Text) Pair fails net.Error
+    lis = l.listen(name)?
+    a = l.connect(name, 100)?
+    b = l.accept(lis, 100)?
+    l.close(lis)
+    Pass(Pair(a: a, b: b))
+end
+
+// both directions, and wait gives the ones that are ready
+>> join(local.fake()) == [1, 1, 1]
+rule join(l local.Local) [Int]
+    when _pair(l, "one")
+        Pass(p) =>
+            defer l.close(p.a)
+            defer l.close(p.b)
+            n = l.write_some(p.a, "hello", 0).or(0)
+            one = if_int(l.wait([p.a, p.b], 0) == [p.b])
+            got = l.read(p.b, 100, 0).or(Bytes("")).as_text.or("?")
+            _ = l.write(p.b, Bytes("back")).is_pass
+            back = l.read(p.a, 100, 0).or(Bytes("")).as_text.or("?")
+            return [if_int(n == 5 and got == "hello"), one, if_int(back == "back")]
+        Fail(e) => return [0]
+    end
+end
+
+>> when_id(300) == "ok"
+rule when_id(id Int) Text
+    if id > 0
+        return "ok"
+    end
+    "none"
+end
+
+>> if_int(true) == 1
+rule if_int(b Bool) Int
+    if b
+        return 1
+    end
+    0
+end
+
+>> why(net.Closed("x")) == "closed"
+rule why(e net.Error) Text
+    when e
+        net.BadAddress(_) => return "bad"
+        net.Unreachable(_, _) => return "unreachable"
+        net.TimedOut(_) => return "timed out"
+        net.Closed(_) => return "closed"
+        net.Failed(_, m) =>
+            if m.contains("already in use")
+                return "in use"
+            end
+            if m.contains("was made by sys.")
+                return "other kind"
+            end
+            return m
+    end
+end
+
+rule _listen(l local.Local, name Text) Text
+    when l.listen(name)
+        Pass(_) => return "ok"
+        Fail(e) => return why(e)
+    end
+end
+
+rule _connect(l local.Local, name Text) Text
+    when l.connect(name, 0)
+        Pass(_) => return "ok"
+        Fail(e) => return why(e)
+    end
+end
+
+rule _accept(l local.Local, id Int) Text
+    when l.accept(id, 0)
+        Pass(_) => return "ok"
+        Fail(e) => return why(e)
+    end
+end
+
+rule _read(l local.Local, id Int) Text
+    when l.read(id, 10, 0)
+        Pass(b) => return "read: " + b.as_text.or("?")
+        Fail(e) => return why(e)
+    end
+end
+
+rule _net_read(n net.Net, id Int) Text
+    when n.read(id, 10, 0)
+        Pass(_) => return "ok"
+        Fail(e) => return why(e)
+    end
+end
+
+>> names(local.fake()) == ["bad", "bad", "ok", "in use", "unreachable", "other kind", "other kind"]
+rule names(l local.Local) [Text]
+    out = [_listen(l, ""), _listen(l, "x".repeat(104))]
+    lis = l.listen("x".repeat(103))
+    out.add(when_id(lis.or(0)))
+    id = lis.or(0)
+    out.add(_listen(l, "x".repeat(103)))
+    out.add(_connect(l, "nobody"))
+    n = net.fake()
+    out.add(_net_read(n, id))
+    nl = n.listen("127.0.0.1:0").or(0)
+    out.add(_accept(l, nl))
+    n.close(nl)
+    l.close(id)
+    out
+end
+
+>> closing(local.fake()) == ["read: ", "closed", "timed out"]
+rule closing(l local.Local) [Text]
+    p = _pair(l, "two").or(Pair(a: 0, b: 0))
+    quiet = _read(l, p.b)
+    l.close(p.a)
+    ended = _read(l, p.b)
+    l.close(p.b)
+    [ended, _read(l, p.b), quiet]
+end
+
+rule _word(m event.Event) Text
+    when m
+        event.Net(_) => return "net"
+        event.Timer(_) => return "timer"
+        event.Idle => return "idle"
+        _ => return "other"
+    end
+end
+
+>> looped() == ["net", "net", "timer", "idle"]
+rule looped() [Text]
+    ev = event.fake(time.fake_clock(0))
+    l = local.fake()
+    lis = l.listen("three").or(0)
+    ev.watch_local(l, lis)
+    a = l.connect("three", 0).or(0)
+    out = [_word(ev.next(0))]
+    b = l.accept(lis, 0).or(0)
+    ev.watch_local(l, b)
+    ev.timer(50)
+    _ = l.write(a, "x").is_pass
+    out.add(_word(ev.next(1000)))
+    _ = l.read(b, 10, 0).is_pass
+    out.add(_word(ev.next(1000)))
+    out.add(_word(ev.next(10)))
+    l.close(a)
+    l.close(b)
+    l.close(lis)
+    out
+end

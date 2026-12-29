@@ -67,7 +67,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "core_notes:i" or key == "lists:i" or key == "bytes:i" or key == "time:ms" or key == "ui:ms" or key == "ui:x" or key == "ui:y" or key == "ui:n" or key == "ui:scale" or key == "ui:color" or key == "ui:fg" or key == "ui:bg" or key == "ui:radius" or key in ["ui:x1", "ui:y1", "ui:x2", "ui:y2", "ui:thickness"]
         return "0"
     end
-    if key == "core_notes:x" or key == "lists:x" or key == "lists:other" or key == "round:y" or key == "rand:lo" or key == "json:v" or key == "fsstream:id" or key == "fsstream:pos" or key == "fsstream:at" or key == "fsstream:count" or key == "proc:id" or key == "proc:timeout_ms" or key == "net:conn" or key == "event:count" or key == "http:ms" or key == "net:sock" or key == "net:listener" or key == "net:id" or key == "ui:id" or key == "http:id" or key == "math:x" or key == "math:y" or key == "math:a" or key == "math:b" or key == "math:lo" or key == "math:hi" or key == "bits:a" or key == "bits:b" or key == "bits:n"
+    if key == "core_notes:x" or key == "lists:x" or key == "lists:other" or key == "round:y" or key == "rand:lo" or key == "json:v" or key == "fsstream:id" or key == "fsstream:pos" or key == "fsstream:at" or key == "fsstream:count" or key == "proc:id" or key == "proc:timeout_ms" or key == "net:conn" or key == "event:count" or key == "http:ms" or key == "net:sock" or key == "local:conn" or key == "local:listener" or key == "local:id" or key == "net:listener" or key == "net:id" or key == "ui:id" or key == "http:id" or key == "math:x" or key == "math:y" or key == "math:a" or key == "math:b" or key == "math:lo" or key == "math:hi" or key == "bits:a" or key == "bits:b" or key == "bits:n"
         if key == "lists:other"
             return "[2]"
         end
@@ -196,7 +196,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "ui:pixels"
         return "Bytes(\"abcd\")"
     end
-    if key == "fsstream:max" or key == "net:max"
+    if key == "fsstream:max" or key == "net:max" or key == "local:max"
         return "64"
     end
     if key == "fs:name"
@@ -223,7 +223,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "time:dt"
         return "time.from_ms(0)"
     end
-    if key == "rand:hi" or key == "net:ms" or key == "signal:ms"
+    if key == "rand:hi" or key == "net:ms" or key == "local:ms" or key == "signal:ms"
         return "10"
     end
     if key == "rand:xs"
@@ -274,10 +274,13 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "net:addr"
         return "\"127.0.0.1:80\""
     end
-    if key == "net:data"
+    if key == "local:name"
+        return "\"x\""
+    end
+    if key == "net:data" or key == "local:data"
         return "\"hi\""
     end
-    if key == "net:[ids]"
+    if key == "net:[ids]" or key == "local:[ids]"
         return "[1]"
     end
     if key == "dialogs:title"
@@ -291,6 +294,9 @@ rule _chunk_arg(chunk Text, arg Text) Text
     end
     if key == "event:clock"
         return "time.fake_clock(0)"
+    end
+    if key == "event:l" or key == "local:l"
+        return "local.fake()"
     end
     if key == "event:n"
         return "net.fake()"
@@ -402,13 +408,16 @@ rule _receiver(chunk Text, obj Text) [Text]
     if key == "proc:j"
         return ["j", "j jobs.Runner"]
     end
+    if key == "local:l"
+        return ["l", "l local.Local"]
+    end
     if key == "net:n"
         return ["n", "n net.Net"]
     end
     if key == "signal:w"
         return ["w", "w signal.Watch"]
     end
-    if key == "event:ev"
+    if key == "event:ev" or key == "local:ev"
         return ["ev", "ev event.Loop"]
     end
     if key == "dialogs:d"
@@ -436,7 +445,7 @@ rule _chunk_use(chunk Text) [Text]
     if chunk == "proc"
         return ["proc", "jobs"]
     end
-    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "net", "signal", "event", "dialogs", "hash", "math", "bits", "ai", "gzip", "env", "keyring", "sound", "ui", "fs", "io"]
+    if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "net", "signal", "event", "dialogs", "hash", "math", "bits", "ai", "gzip", "env", "keyring", "sound", "local", "ui", "fs", "io"]
         return [chunk]
     end
     if chunk == "fsstream"
@@ -685,7 +694,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
         "proc", "jobs", "net", "signal", "event", "dialogs", "hash", "math", "bits",
-        "gzip", "env", "keyring", "sound", "ai", "ui", "io", "fs"
+        "gzip", "env", "keyring", "sound", "local", "ai", "ui", "io", "fs"
     ]
     disp_mods = [Text]()
     disp_meths = [Text]()
@@ -970,7 +979,7 @@ rule _alias_check(cg Text, out io.Out) Int
             end
             hua_fn = "hua_" + h_after[0..fn_end]
             // Ignore generic wrappers/nothing, variant constructors (hua_data_of), and parameterized/cross-type helpers
-            if not (hua_fn in ["hua_nothing", "hua_int", "hua_float", "hua_bool", "hua_text", "hua_to_float_val", "hua_pend_push", "hua_str_pend", "hua_data_of", "hua_csv_parse", "hua_csv_emit", "hua_cap_printed"])
+            if not (hua_fn in ["hua_nothing", "hua_int", "hua_float", "hua_bool", "hua_text", "hua_to_float_val", "hua_pend_push", "hua_str_pend", "hua_data_of", "hua_csv_parse", "hua_csv_emit", "hua_cap_printed", "hua_sound_fake"])
                 each cm from cur_mnames
                     is_upper = cm.len > 0 and cm[0] >= "A" and cm[0] <= "Z"
                     if not is_upper
@@ -1036,7 +1045,7 @@ rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out i
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
         "proc", "jobs", "net", "signal", "event", "dialogs", "hash", "math", "bits",
-        "gzip", "env", "keyring", "sound", "ai", "ui", "io", "fs"
+        "gzip", "env", "keyring", "sound", "local", "ai", "ui", "io", "fs"
     ]
     total_b = 0
     missing = [Text]()

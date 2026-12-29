@@ -1,0 +1,374 @@
+// The real sys.local, driven by run.sh and run.ps1: real <part> <name> [more]. Lines start with `ok` or `FAIL`.
+//   serve    the stand-in service: one client on this name, each line back in capitals until it leaves
+//   service  a program talks to that service, started as a child (the way a program talks to Docker)
+//   all      a listener, a connection, a timer and a child's output in one `ev.next`
+//   names    what is and is not a name; one that is in use; nobody there; ids of the other kind
+//   bulk     3 MB in each direction at once through a slow reader, with write_some and with write
+//   many     60 connections in one wait
+//   left     writes, closes at once: the other side still gets it all, then the end
+//   hold     listens until one client has come; prints `ready` first
+//   poke     is that client; says why when nobody is there
+//   idle     a listener and a quiet connection, and nothing happens for as many ms as the third argument says (1500)
+//   mixed    a loop that watches a fake is given the real one: fault R814
+use event
+use local
+use net
+use proc
+use time
+use io
+
+rule say(out io.Out, good Bool, what Text)
+    if good
+        out.print("ok " + what)
+    else
+        out.print("FAIL " + what)
+    end
+end
+
+>> why(net.TimedOut("x")) == "timed out"
+rule why(e net.Error) Text
+    when e
+        net.BadAddress(a) => return "bad: " + a
+        net.Unreachable(_, _) => return "unreachable"
+        net.TimedOut(_) => return "timed out"
+        net.Closed(_) => return "closed"
+        net.Failed(_, m) => return m
+    end
+end
+
+rule serve(out io.Out, l local.Local, name Text) fails net.Error
+    lis = l.listen(name)?
+    defer l.close(lis)
+    out.print("listening")
+    c = l.accept(lis, 20000)?
+    defer l.close(c)
+    while true
+        b = l.read(c, 4096, 20000)?
+        if b.len == 0
+            out.print("client left")
+            return Pass(Nothing)
+        end
+        l.write(c, b.as_text.or("?").upper)?
+    end
+    Pass(Nothing)
+end
+
+rule _connect_soon(l local.Local, clock time.Clock, name Text) Int fails net.Error
+    each i from 0..400
+        when l.connect(name, 1000)
+            Pass(c) => return Pass(c)
+            Fail(_) => clock.sleep(25)
+        end
+    end
+    l.connect(name, 1000)
+end
+
+rule service(out io.Out, l local.Local, r proc.Runner, clock time.Clock, me Text, name Text) fails net.Error
+    kid = r.start(me, ["serve", name], "")
+    defer r.close(kid)
+    c = _connect_soon(l, clock, name)?
+    defer l.close(c)
+    l.write(c, "GET /version\n")?
+    say(out, l.read(c, 100, 20000)?.as_text.or("") == "GET /VERSION\n", "a service in another program answers")
+    say(out, l.read(c, 100, 40).is_fail, "nothing more: timed out")
+    l.close(c)
+    each i from 0..400
+        if r.state(kid) != "running"
+            break
+        end
+        clock.sleep(25)
+    end
+    said = r.poll(kid)
+    say(out, said.contains("client left"), f"the service saw the end: {said}")
+    Pass(Nothing)
+end
+
+rule all(out io.Out, ev event.Loop, l local.Local, r proc.Runner, clock time.Clock, me Text, name Text) fails net.Error
+    lis = l.listen(name)?
+    defer l.close(lis)
+    ev.watch_local(l, lis)
+    kid = r.start(me, ["words"], "")
+    defer r.close(kid)
+    ev.watch_proc(r, kid)
+    say(out, ev.next(20000) == event.Proc(kid), "a child's words wake the wait")
+    say(out, r.poll(kid) == "hello\n", "and are there")
+    each i from 0..10
+        when ev.next(500)
+            event.Proc(_) => _ = r.poll(kid)
+            _ => break
+        end
+    end
+    say(out, ev.next(40) == event.Idle, "nothing more: idle")
+    a = l.connect(name, 5000)?
+    defer l.close(a)
+    say(out, ev.next(20000) == event.Net(lis), "a client wakes the wait")
+    b = l.accept(lis, 0)?
+    defer l.close(b)
+    ev.watch_local(l, b)
+    say(out, ev.next(30) == event.Idle, "a connection with no data does not")
+    l.write(a, "0123456789")?
+    say(out, ev.next(20000) == event.Net(b), "data wakes it")
+    _ = l.read(b, 4, 0)?
+    say(out, ev.next(20000) == event.Net(b), "what was left unread still counts")
+    say(out, l.read(b, 100, 0)?.len == 6 and ev.next(30) == event.Idle, "all read: idle again")
+    l.write(a, "again")?
+    say(out, ev.next(20000) == event.Net(b) and l.read(b, 100, 0)?.len == 5, "new data after that wakes it again")
+    l.close(a)
+    say(out, ev.next(20000) == event.Net(b) and l.read(b, 10, 0)?.len == 0, "the end of a connection wakes it, and reads as empty")
+    l.close(b)
+    beat = ev.timer(40)
+    t0 = clock.mono_ms()
+    each i from 1..6
+        say(out, ev.next(-1) == event.Timer(beat), f"beat {i}")
+    end
+    took = clock.mono_ms() - t0
+    say(out, took >= 195 and took < 400, f"five beats of 40 ms took {took} ms")
+    Pass(Nothing)
+end
+
+rule _tried(l local.Local, name Text) Text
+    when l.listen(name)
+        Pass(id) =>
+            l.close(id)
+            return "ok"
+        Fail(e) => return why(e)
+    end
+end
+
+rule _reached(l local.Local, name Text) Text
+    when l.connect(name, 100)
+        Pass(id) =>
+            l.close(id)
+            return "ok"
+        Fail(e) => return why(e)
+    end
+end
+
+rule names(out io.Out, l local.Local, n net.Net, clock time.Clock, name Text) fails net.Error
+    say(out, _reached(l, name) == "unreachable", "nobody listens: unreachable")
+    say(out, _tried(l, "") == "bad: " and _reached(l, "") == "bad: ", "no name")
+    long = name + "x".repeat(300)
+    say(out, _tried(l, long) == "bad: " + long and _reached(l, long) == "bad: " + long, "a name that is too long")
+    if name.starts_with("\\\\.\\pipe\\")
+        each bad from ["/tmp/x", "x", "\\\\.\\pipe", "\\\\.\\pipe\\", "\\\\.\\PhysicalDrive0", "\\\\.\\pipe\\..\\C:\\x", "\\\\.\\pipe\\a\\..\\b", "\\\\.\\pipe\\a/b", "\\\\other\\pipe\\x"]
+            say(out, _tried(l, bad) == "bad: " + bad and _reached(l, bad) == "bad: " + bad, f"not the name of a pipe: {bad}")
+        end
+    end
+    lis = l.listen(name)?
+    say(out, _tried(l, name) == "the name is already in use", "a name in use: " + _tried(l, name))
+    t0 = clock.mono_ms()
+    say(out, l.accept(lis, 60).is_fail and clock.mono_ms() - t0 >= 55, "accept gives up when its time is over")
+    when n.accept(lis, 0)
+        Pass(_) => out.print("FAIL sys.net took an id of sys.local")
+        Fail(e) => say(out, why(e) == "this id was made by sys.local", "sys.net refuses an id of sys.local: " + why(e))
+    end
+    tcp = n.listen("127.0.0.1:0")?
+    defer n.close(tcp)
+    when l.accept(tcp, 0)
+        Pass(_) => out.print("FAIL sys.local took an id of sys.net")
+        Fail(e) => say(out, why(e) == "this id was made by sys.net", "sys.local refuses an id of sys.net: " + why(e))
+    end
+    l.close(tcp)
+    say(out, n.local_port(tcp) > 0, "l.close leaves an id of sys.net alone")
+    l.close(lis)
+    when l.accept(lis, 0)
+        Pass(_) => out.print("FAIL a closed listener accepts")
+        Fail(e) => say(out, why(e) == "closed", "a closed listener")
+    end
+    say(out, _reached(l, name) == "unreachable", "closed: nobody there")
+    say(out, _tried(l, name) == "ok", "and the name is free again")
+    Pass(Nothing)
+end
+
+data Two
+    a Int
+    b Int
+    lis Int
+end
+
+rule _two(l local.Local, name Text) Two fails net.Error
+    lis = l.listen(name)?
+    a = l.connect(name, 5000)?
+    b = l.accept(lis, 5000)?
+    Pass(Two(a: a, b: b, lis: lis))
+end
+
+rule bulk(out io.Out, ev event.Loop, l local.Local, clock time.Clock, name Text) fails net.Error
+    t = _two(l, name)?
+    ev.watch_local(l, t.a)
+    ev.watch_local(l, t.b)
+    piece = Bytes("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+-".repeat(1024))
+    total = 3 * 1024 * 1024
+    sent = [0, 0]
+    got = [0, 0]
+    good = true
+    ends = [t.a, t.b]
+    turns = 0
+    while (got[0] < total or got[1] < total) and turns < 100000
+        turns += 1
+        each i from 0..2
+            if sent[i] < total
+                at = sent[i] % piece.len
+                want = (piece.len - at).min(total - sent[i])
+                sent[i] += l.write_some(ends[i], piece[at..at + want], 0)?
+            end
+        end
+        each id from l.wait(ends, 1000)
+            k = 0
+            if id == t.a
+                k = 1
+            end
+            b = l.read(id, 30000, 0)?
+            at = got[k] % piece.len
+            head = (piece.len - at).min(b.len)
+            good = good and b[0..head] == piece[at..at + head] and b[head..b.len] == piece[0..b.len - head]
+            got[k] += b.len
+        end
+    end
+    say(out, got == [total, total] and sent == [total, total] and good, f"3 MB each way, in order: sent {sent}, got {got}")
+    full = 0
+    each i from 0..200
+        k = l.write_some(t.a, piece, 0)?
+        full += k
+        if k == 0
+            break
+        end
+    end
+    say(out, full > 0 and full < 200 * piece.len, "a reader that does not read stops the writer")
+    t0 = clock.mono_ms()
+    say(out, l.write_some(t.a, piece, 60)? == 0 and clock.mono_ms() - t0 >= 55, "and write_some gives 0 when its time is over")
+    say(out, l.write_some(t.a, "", 0)? == 0, "nothing to write")
+    back = 0
+    while back < full
+        back += l.read(t.b, 1000000, 5000)?.len
+    end
+    say(out, back == full and l.read(t.b, 10, 30).is_fail, "all of it came, and no more")
+    l.close(t.b)
+    clock.sleep(30)
+    gone = false
+    each i from 0..50
+        gone = gone or l.write(t.a, "x").is_fail
+    end
+    say(out, gone, "writing to a side that is gone fails")
+    l.close(t.a)
+    l.close(t.lis)
+    Pass(Nothing)
+end
+
+rule many(out io.Out, ev event.Loop, l local.Local, name Text) fails net.Error
+    lis = l.listen(name)?
+    here = [Int]()
+    there = [Int]()
+    each i from 0..60
+        here.add(l.connect(name, 5000)?)
+        there.add(l.accept(lis, 5000)?)
+        ev.watch_local(l, there[i])
+    end
+    say(out, ev.next(50) == event.Idle, "60 quiet connections")
+    seen = {Int}()
+    each i from 0..60
+        l.write(here[59 - i], "x")?
+    end
+    each i from 0..60
+        when ev.next(20000)
+            event.Net(id) => seen.add(id * l.read(id, 10, 0)?.len)
+            _ => Nothing
+        end
+    end
+    say(out, seen.len == 60 and ev.next(30) == event.Idle, f"each one wakes the wait once: {seen.len}")
+    each i from 0..60
+        l.close(here[i])
+        l.close(there[i])
+    end
+    l.close(lis)
+    Pass(Nothing)
+end
+
+rule left(out io.Out, l local.Local, r proc.Runner, clock time.Clock, me Text, name Text) fails net.Error
+    t = _two(l, name)?
+    l.write(t.a, "x".repeat(50000))?
+    l.close(t.a)
+    got = 0
+    while true
+        b = l.read(t.b, 20000, 5000)?
+        if b.len == 0
+            break
+        end
+        got += b.len
+    end
+    say(out, got == 50000, f"closed right after a write: the other side has {got} of 50000")
+    l.close(t.b)
+    kid = r.start(me, ["quit", name], "")
+    defer r.close(kid)
+    c = l.accept(t.lis, 20000)?
+    clock.sleep(300)
+    got = 0
+    while true
+        b = l.read(c, 20000, 5000)?
+        if b.len == 0
+            break
+        end
+        got += b.len
+    end
+    say(out, got == 50000, f"a program that ended right after a write: {got} of 50000")
+    l.close(c)
+    l.close(t.lis)
+    Pass(Nothing)
+end
+
+rule hold(out io.Out, l local.Local, name Text) fails net.Error
+    lis = l.listen(name)?
+    defer l.close(lis)
+    out.print("ready")
+    _ = l.accept(lis, 60000)?
+    Pass(Nothing)
+end
+
+rule idle(out io.Out, ev event.Loop, l local.Local, clock time.Clock, name Text, ms Int) fails net.Error
+    t = _two(l, name)?
+    ev.watch_local(l, t.lis)
+    ev.watch_local(l, t.a)
+    ev.watch_local(l, t.b)
+    t0 = clock.mono_ms()
+    e = ev.next(ms)
+    say(out, e == event.Idle and clock.mono_ms() - t0 >= ms - 5, f"idle for {ms} ms: {e}")
+    l.close(t.a)
+    l.close(t.b)
+    l.close(t.lis)
+    Pass(Nothing)
+end
+
+rule main(sys) fails Text
+    part = sys.args[0]
+    out = sys.out
+    ev = sys.events
+    me = sys.args.get(2).or("")
+    name = sys.args.get(1).or("")
+    when part
+        "words" => sys.print("hello")
+        "serve" => return serve(out, sys.local, name).or_err("serve")
+        "service" => return service(out, sys.local, sys.proc, sys.clock, me, name).or_err("service")
+        "all" => return all(out, ev, sys.local, sys.proc, sys.clock, me, name).or_err("all")
+        "names" => return names(out, sys.local, sys.net, sys.clock, name).or_err("names")
+        "bulk" => return bulk(out, ev, sys.local, sys.clock, name).or_err("bulk")
+        "many" => return many(out, ev, sys.local, name).or_err("many")
+        "left" => return left(out, sys.local, sys.proc, sys.clock, me, name).or_err("left")
+        "quit" =>
+            l = sys.local
+            c = l.connect(name, 5000).or_err("quit: connect")?
+            return l.write(c, "x".repeat(50000)).or_err("quit: write")
+        "hold" =>
+            when hold(out, sys.local, name)
+                Pass(_) => Nothing
+                Fail(e) => return Fail(why(e))
+            end
+        "poke" => return Fail(_reached(sys.local, name))
+        "idle" =>
+            sys.warn("idle from here")
+            return idle(out, ev, sys.local, sys.clock, name, Int(sys.args.get(2).or("")).or(1500)).or_err("idle")
+        "mixed" =>
+            ev.watch_local(local.fake(), 1)
+        _ => return Fail("which part?")
+    end
+    Pass(Nothing)
+end

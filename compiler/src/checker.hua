@@ -1042,7 +1042,7 @@ rule _merged(a Text, b Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring", "sound"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring", "sound", "local"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -1088,7 +1088,7 @@ rule _std_mod_fns(m Text) [Text]
         fns = ["fake"]
     else if m == "event"
         fns = ["fake", "Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle"]
-    else if m == "env" or m == "keyring"
+    else if m == "env" or m == "keyring" or m == "local"
         fns = ["fake"]
     else if m == "sound"
         fns = ["fake_out", "fake_mic", "fake_midi"]
@@ -2465,6 +2465,7 @@ rule _recv_kind(bt Text) Text
         "event.Loop" => return "event"
         "env.Env" => return "env"
         "keyring.Keyring" => return "keyring"
+        "local.Local" => return "local"
         "sound.Out" => return "audio"
         "sound.Mic" => return "mic"
         "sound.Midi" => return "midi"
@@ -2646,6 +2647,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "event.fake_post" => return "I,I"
         "event.fake_post_in" => return "I,I,I"
         "event.watch_net" => return "NN,I"
+        "event.watch_local" => return "LL,I"
         "event.watch_proc" => return "PR,I"
         "event.watch_signal" => return "SW"
         "event.watch_ui" => return "UI"
@@ -2659,6 +2661,15 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:env.fake" => return "TM"
         "mod:keyring.fake" => return "-"
         "mod:sound.fake_out" => return "-"
+        "mod:local.fake" => return "-"
+        "local.connect" => return "T,I"
+        "local.listen" => return "T"
+        "local.accept" => return "I,I"
+        "local.read" => return "I,I,I"
+        "local.write" => return "I,TY"
+        "local.write_some" => return "I,TY,I"
+        "local.wait" => return "IL,I"
+        "local.close" => return "I"
         "mod:sound.fake_mic" => return "-"
         "mod:sound.fake_midi" => return "-"
         "mod:net.fake" => return "-"
@@ -2894,6 +2905,7 @@ rule _cls_name(c Text) Text
         "DT" => return "time.DateTime"
         "HS" => return "hash.State"
         "NN" => return "net.Net"
+        "LL" => return "local.Local"
         "PR" => return "proc.Runner"
         "SW" => return "signal.Watch"
         "UI" => return "ui.Ui"
@@ -2959,6 +2971,7 @@ rule _cls_ok(aty Text, cls Text, bt Text) Bool
         "DT" => return aty == "time.DateTime"
         "HS" => return aty == "hash.State"
         "NN" => return aty == "net.Net"
+        "LL" => return aty == "local.Local"
         "PR" => return aty == "proc.Runner"
         "SW" => return aty == "signal.Watch"
         "UI" => return aty == "ui.Ui"
@@ -5785,6 +5798,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "jobs.Runner"
                     else if fname == "net"
                         ty = "net.Net"
+                    else if fname == "local"
+                        ty = "local.Local"
                     else if fname == "signals"
                         ty = "signal.Watch"
                     else if fname == "events"
@@ -6810,7 +6825,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "event.Event"
                     else if bt == "event.Loop" and mname in ["timer", "fake_source"]
                         ty = "Int"
-                    else if bt == "event.Loop" and mname in ["watch", "watch_net", "watch_proc", "watch_signal", "watch_ui", "fake_post", "fake_post_in"]
+                    else if bt == "event.Loop" and mname in ["watch", "watch_net", "watch_local", "watch_proc", "watch_signal", "watch_ui", "fake_post", "fake_post_in"]
                         ty = "Nothing"
                     else if bt == "StdMod:env" and mname == "fake"
                         ty = "env.Env"
@@ -6824,6 +6839,18 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "sound.Midi"
                     else if bt == "env.Env" and mname == "get"
                         ty = "Text?"
+                    else if bt == "StdMod:local" and mname == "fake"
+                        ty = "local.Local"
+                    else if bt == "local.Local" and mname in ["listen", "accept", "connect", "write_some"]
+                        ty = "Int!net.Error"
+                    else if bt == "local.Local" and mname == "read"
+                        ty = "Bytes!net.Error"
+                    else if bt == "local.Local" and mname == "write"
+                        ty = "Nothing!net.Error"
+                    else if bt == "local.Local" and mname == "wait"
+                        ty = "[Int]"
+                    else if bt == "local.Local" and mname == "close"
+                        ty = "Nothing"
                     else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind", "connect_start", "write_some"]
                         ty = "Int!net.Error"
                     else if bt == "net.Net" and mname == "connect_poll"
@@ -12677,11 +12704,21 @@ rule builtin_signatures() [Text]
         "`n.local_port(id)` -> `Int`",
         "`n.peer(id)` -> `Text`",
         "`n.close(id)` -> `Nothing`",
+        "`local.fake()` -> `local.Local`",
+        "`l.connect(name, ms)` -> `Int fails net.Error`",
+        "`l.listen(name)` -> `Int fails net.Error`",
+        "`l.accept(listener, ms)` -> `Int fails net.Error`",
+        "`l.read(conn, max, ms)` -> `Bytes fails net.Error`",
+        "`l.write(conn, data)` -> `Nothing fails net.Error`",
+        "`l.write_some(conn, data, ms)` -> `Int fails net.Error`",
+        "`l.wait([ids], ms)` -> `[Int]`",
+        "`l.close(id)` -> `Nothing`",
         "`signal.fake()` -> `signal.Watch`",
         "`event.fake(clock)` -> `event.Loop`",
         "`ev.next(ms)` -> `event.Event`",
         "`ev.timer(ms)` -> `Int`",
         "`ev.watch_net(n, id)` -> `Nothing`",
+        "`ev.watch_local(l, id)` -> `Nothing`",
         "`ev.watch_proc(runner, id)` -> `Nothing`",
         "`ev.watch_signal(w)` -> `Nothing`",
         "`ev.watch_ui(u)` -> `Nothing`",

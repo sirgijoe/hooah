@@ -282,8 +282,8 @@ rule _manifest_errors(m Manifest, keys [Text], nkeys [Text], folder Text) [Text]
     errs = _native_errors(m, nkeys, errs)
     errs = _data_errors(m, errs)
     each need from m.needs
-        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "event", "env", "keyring", "audio", "mic", "midi", "ui"])
-            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, audio, mic, midi, ui")
+        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "event", "env", "keyring", "local", "audio", "mic", "midi", "ui"])
+            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, local, audio, mic, midi, ui")
         end
     end
     each rq from m.requires
@@ -1186,6 +1186,7 @@ rule _cap_word(ty Text) Text
         "proc.Runner" => return "proc"
         "jobs.Runner" => return "jobs"
         "net.Net" => return "net"
+        "local.Local" => return "local"
         "signal.Watch" => return "signal"
         "event.Loop" => return "event"
         "env.Env" => return "env"
@@ -5026,7 +5027,7 @@ rule _new(args [Text], files fs.Files, out io.Out) fails Text
     if not _is_name(name) or name.starts_with("_")
         return Fail(f"hua new: `{name}` is not a module name (letters, digits and `_`, not first)")
     end
-    std = ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "event", "env", "keyring", "sound", "hash", "base64", "hex", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs", "sys", "data", "from", "devtools", "main"]
+    std = ["io", "fs", "path", "time", "rand", "json", "csv", "regex", "http", "proc", "net", "signal", "event", "env", "keyring", "sound", "local", "hash", "base64", "hex", "gzip", "math", "bits", "ai", "jobs", "ui", "dialogs", "sys", "data", "from", "devtools", "main"]
     if name in std
         return Fail(f"hua new: refused, `{name}` is a standard module or a reserved name")
     end

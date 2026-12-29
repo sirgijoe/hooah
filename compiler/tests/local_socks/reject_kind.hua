@@ -1,0 +1,11 @@
+// sys.net is not sys.local
+use local
+use net
+
+rule open(l local.Local) Int
+    l.listen("x").or(0)
+end
+
+rule main(sys)
+    sys.print(open(sys.net))
+end

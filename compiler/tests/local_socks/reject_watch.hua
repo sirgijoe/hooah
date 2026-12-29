@@ -1,0 +1,6 @@
+// a local socket is watched with watch_local
+rule main(sys)
+    ev = sys.events
+    l = sys.local
+    ev.watch_net(l, 1)
+end

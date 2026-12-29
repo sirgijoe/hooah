@@ -2751,6 +2751,12 @@ reject	compiler/tests/plugins/native_threads_abi1/entry.hua	native.threads is tr
 support	compiler/tests/plugins/native_threads_abi1/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_threads_abi1/plugins/cdemo/cdemo_raw.hua
 probe	compiler/tests/ui_real/pixels.hua
+# local sockets; the real ones in compiler/tests/local_socks/run.sh
+pass	compiler/tests/local_socks/fake.hua	7 examples: 7 passed
+pass	compiler/tests/local_socks/real.hua	1 examples: 1 passed
+reject	compiler/tests/local_socks/reject_kind.hua	argument `l` of `open` expects local.Local, found net.Net
+reject	compiler/tests/local_socks/reject_watch.hua	argument 1 of `event.Loop.watch_net` must be net.Net, found local.Local
+reject	compiler/tests/local_socks/reject_udp.hua	`local.Local` has no method `.udp_bind(..)`
 # sys.audio, sys.mic, sys.midi (module sound); also compiler/tests/sound_caps/run.sh
 pass	compiler/tests/sound_caps/entry.hua	3 examples: 3 passed
 support	compiler/tests/sound_caps/plugins/snddemo/snddemo.hua

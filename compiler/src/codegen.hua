@@ -3565,6 +3565,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if fname == "net"
                             return "hua_sys_net()"
                         end
+                        if fname == "local"
+                            return "hua_sys_local()"
+                        end
                         if fname == "signals"
                             return "hua_sys_signals()"
                         end
@@ -4012,6 +4015,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "net" and mname == "fake" and args.len == 0
                                 return "hua_net_fake()"
                             end
+                            if bname == "local" and mname == "fake" and args.len == 0
+                                return "hua_local_fake()"
+                            end
                             if bname == "env" and mname == "fake" and args.len == 1
                                 return f"hua_env_fake({_emit_expr(ctx, args[0])})"
                             end
@@ -4182,6 +4188,20 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "write" and args.len == 2 and ctx.prog.exprs[base_id].ty == "proc.Runner"
                         return f"hua_proc_write({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
+                    if ctx.prog.exprs[base_id].ty == "local.Local"
+                        if mname == "close" and args.len == 1
+                            return f"hua_net_close({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        if mname == "listen" and args.len == 1
+                            return f"hua_local_listen({be}, {_emit_expr(ctx, args[0])})"
+                        end
+                        if mname in ["accept", "connect", "write", "wait"] and args.len == 2
+                            return f"hua_local_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                        end
+                        if mname in ["read", "write_some"] and args.len == 3
+                            return f"hua_local_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                        end
+                    end
                     if ctx.prog.exprs[base_id].ty == "net.Net"
                         if mname in ["listen", "local_port", "peer", "close", "udp_bind", "connect_start"] and args.len == 1
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])})"
@@ -4205,6 +4225,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         end
                         if mname == "fake_post_in" and args.len == 3
                             return f"hua_event_fake_post_in({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                        end
+                        if mname == "watch_local" and args.len == 2
+                            return f"hua_event_watch_net({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                         end
                         if mname in ["watch_net", "watch_proc", "fake_post"] and args.len == 2
                             return f"hua_event_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"

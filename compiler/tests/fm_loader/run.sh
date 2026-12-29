@@ -675,6 +675,9 @@ end'
 chk_chunk net 'sys.net' 'rule main(sys)
     _ = sys.net.listen("127.0.0.1:0")
 end'
+chk_chunk local 'sys.local' 'rule main(sys)
+    _ = sys.local.listen("/tmp/x")
+end'
 chk_chunk signal 'sys.signals' 'rule main(sys)
     _ = sys.signals.requested()
 end'
