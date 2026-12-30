@@ -14,6 +14,7 @@ function Run($exe, [string]$line) { $script:out = @(& cmd /c "`"$exe`" $line 2>&
 function Oks($count, $what) { Ok ($rc -eq 0 -and @($out | Where-Object { $_ -match '^ok ' }).Count -eq $count -and -not ($out -match '^FAIL')) $what }
 
 Run $Hua "run `"$D\clock_us.hua`""; Ok ($out -contains "clock_us ok") "clock_us"
+Run $Hua "run `"$D\sleep_time.hua`""; Ok ($out -contains "sleep_time ok") "sleep_time: $out"
 $Live = Join-Path $T "live.exe"
 Run $Hua "build `"$D\live.hua`" -o `"$Live`""; Ok ($rc -eq 0) "live.hua builds"
 Run $Live "mixed live.exe"; Oks 23 "a socket, a child and a timer in one wait"

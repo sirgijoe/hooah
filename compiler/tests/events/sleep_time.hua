@@ -1,0 +1,27 @@
+// clock.sleep(ms) never ends early, and ends close to the time asked. The system's plain sleeps run 10 to 15 ms late
+// on Windows and macOS. The median of 15 waits may be 8 ms late, so that a busy machine still passes.
+use time
+
+rule waits(clock time.Clock, ms Int) [Int]
+    took = [Int]()
+    each i from 0..15
+        t0 = clock.mono_us()
+        clock.sleep(ms)
+        took.add(clock.mono_us() - t0)
+    end
+    took.sorted
+end
+
+rule main(sys)
+    bad = 0
+    each ms from [1, 10, 33, 120]
+        s = waits(sys.clock, ms)
+        if s[0] < ms * 1000 or s[s.len div 2] > ms * 1000 + 8000
+            bad += 1
+            sys.out.print(f"FAIL sleep({ms}) us: {s}")
+        end
+    end
+    if bad == 0
+        sys.out.print("sleep_time ok")
+    end
+end

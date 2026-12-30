@@ -9,6 +9,7 @@ bad() { echo "FAIL events: $1"; fail=1; }
 oks() { n=$((n+1)); [ "$(grep -c '^ok ' "$1")" -eq "$2" ] && ! grep -Eq '^FAIL|Sanitizer|runtime error|fault\[' "$1" || bad "$3: $(grep -Ev '^ok |^ev: ' "$1" | tr '\n' '|' | head -c 600)"; }
 
 sh "$HS" run $D/clock_us.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '^clock_us ok' "$T/o" || bad "clock_us: $(cat "$T/o")"
+sh "$HS" run $D/sleep_time.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '^sleep_time ok' "$T/o" || bad "sleep_time: $(cat "$T/o")"
 
 # -DHUA_EV_TRACE writes a line for each time the system wait comes back; the sanitizers watch the memory of what waits
 OPTS="detect_leaks=1:detect_stack_use_after_return=0"; [ "$(uname)" = Darwin ] && OPTS="detect_leaks=0"

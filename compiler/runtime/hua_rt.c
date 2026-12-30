@@ -6037,14 +6037,55 @@ int64_t hua_clock_mono_us(HuaVal cap) {
     return rt_mono_us();
 }
 
+/* Waits up to `us` microseconds, or until `wake` has something, ending when asked: the system's plain sleeps run 10 to 15 ms
+   late on Windows (the timer tick) and macOS (wake-ups are put together); Linux's are on time. No wake: NULL on Windows, -1 on macOS. */
+#ifdef _WIN32
+static void rt_wait_us(int64_t us, HANDLE wake) {
+    HANDLE on[2];
+    DWORD n = 0;
+    HANDLE t = CreateWaitableTimerExW(NULL, NULL, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, Windows 10 1803 */, TIMER_ALL_ACCESS);
+    LARGE_INTEGER due;
+    due.QuadPart = -us * 10;
+    if (wake) on[n++] = wake;
+    if (t && SetWaitableTimer(t, &due, 0, NULL, NULL, FALSE)) on[n++] = t;
+    DWORD ms = (DWORD)((us + 999) / 1000);
+    if (n) WaitForMultipleObjects(n, on, FALSE, t ? INFINITE : ms); else Sleep(ms);
+    if (t) CloseHandle(t);
+}
+#elif defined(__APPLE__)
+static void rt_wait_us(int64_t us, int wake) {
+    int kq = kqueue();
+    if (kq >= 0) {
+        struct kevent k[2], got;
+        int n = 0;
+        EV_SET(&k[n], 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS | NOTE_CRITICAL, us, NULL); n++;
+        if (wake >= 0) { EV_SET(&k[n], (uintptr_t)wake, EVFILT_READ, EV_ADD, 0, 0, NULL); n++; }
+        (void)kevent(kq, k, n, &got, 1, NULL);   /* a signal ends it early: the caller looks at the clock again */
+        close(kq);
+        return;
+    }
+    if (wake >= 0) { struct pollfd p = { wake, POLLIN, 0 }; poll(&p, 1, (int)((us + 999) / 1000)); return; }
+    struct timespec ts = { (time_t)(us / 1000000), (long)((us % 1000000) * 1000) };
+    nanosleep(&ts, NULL);
+}
+#endif
+
 /* clock.sleep(ms): a real clock waits (console and Joe programs only, never inside a window loop); a fake clock
    moves its time forward and returns at once. Negative values count as 0. */
 void hua_clock_sleep(HuaVal cap, int64_t ms) {
     if (ms < 0) ms = 0;
     if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms = hua_iadd(cap.as.cap->fake_ms, ms); cap.as.cap->fake_mono = hua_iadd(cap.as.cap->fake_mono, ms); return; }
     if (ms == 0 || rt_nap(ms)) return;
+#if defined(_WIN32) || defined(__APPLE__)
+    if (ms > 1000000000000LL) ms = 1000000000000LL;
+    int64_t until = rt_mono_us() + ms * 1000, left;
+    while ((left = until - rt_mono_us()) > 0) {
 #ifdef _WIN32
-    Sleep((DWORD)(ms > 0x7fffffffLL ? 0x7fffffffLL : ms));
+        rt_wait_us(left, NULL);
+#else
+        rt_wait_us(left, -1);
+#endif
+    }
 #else
     struct timespec ts;
     ts.tv_sec = (time_t)(ms / 1000);
@@ -25526,11 +25567,16 @@ static bool rt_nap(int64_t ms) {
         if (left <= 0) return true;
         if (left > 1000000000) left = 1000000000;
 #ifdef _WIN32
-        WaitForSingleObject(g_ev_wake, (DWORD)left);
+        rt_wait_us(left * 1000, g_ev_wake);
+#else
+#ifdef __APPLE__
+        char junk[64];
+        rt_wait_us(left * 1000, g_ev_wake[0]);
 #else
         struct pollfd p = { g_ev_wake[0], POLLIN, 0 };
         char junk[64];
         poll(&p, 1, (int)left);
+#endif
         while (read(g_ev_wake[0], junk, sizeof junk) > 0) {}
 #endif
     }
