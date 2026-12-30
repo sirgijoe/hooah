@@ -134,9 +134,16 @@ rule steps(out io.Out, u ui.Ui, clock time.Clock)
                 took.add(clock.mono_us() - t0)
             end
         end
+        // the same waits as a plain sleep, printed only: tells a late machine from a late u.step
+        plain = [Int]()
+        each i from 0..15
+            t0 = clock.mono_us()
+            clock.sleep(ms)
+            plain.add(clock.mono_us() - t0)
+        end
         s = took.sorted
         good = s.len > 7 and s[0] >= ms * 1000 and s[s.len div 2] <= ms * 1000 + 2000
-        say(out, good, f"u.step({ms}) takes that long (us: {s})")
+        say(out, good, f"u.step({ms}) takes that long (us: {s}; plain sleep: {plain.sorted})")
     end
 end
 
