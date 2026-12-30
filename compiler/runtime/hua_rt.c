@@ -352,6 +352,11 @@ void hua_depth_fault(void) {
     depth_trace_exit();
 }
 
+void hua_depth_check_slow(int64_t d, char* sp) {
+    if (hua_fuzz_jmp) hua_fuzz_call();
+    if (d >= HUA_MAX_DEPTH || (hua_stack_floor && sp < hua_stack_floor)) hua_depth_fault();
+}
+
 /* Group 8 (4.8): a rule that ends by calling itself runs as a loop; one that does so more than HUA_MAX_TAIL times in a row
    (a missing or unreachable base case) stops with the same fault code and trace as deep nesting. */
 void hua_tail_fault(void) {
@@ -855,9 +860,65 @@ static inline size_t hua_str_len(HuaVal t) {
     return (t.flags & HUA_IMMORTAL) ? strlen(t.as.t) : (size_t)HUA_STR_HDR(t.as.t)->len;
 }
 
+#if defined(HUA_NO_POOL) || defined(__SANITIZE_ADDRESS__)
+#define HUA_DISABLE_POOL 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define HUA_DISABLE_POOL 1
+#endif
+#endif
+
+typedef struct StrSlab {
+    struct StrSlab* next;
+    int64_t pad;
+} StrSlab;
+static StrSlab* g_str_slabs = NULL;
+static HuaStr* g_str_pool = NULL;
+static void str_pool_drain(void) {
+#ifndef HUA_DISABLE_POOL
+    g_str_pool = NULL;
+    StrSlab* s = g_str_slabs;
+    g_str_slabs = NULL;
+    while (s) {
+        StrSlab* next = s->next;
+        free(s);
+        s = next;
+    }
+#endif
+}
+
 static HuaVal hua_text_n_raw(const char* s, size_t n) {
     HuaVal v = {0};
     v.tag = HUA_TEXT;
+#ifndef HUA_DISABLE_POOL
+    if (!g_case_on && !hua_fuzz_jmp && n <= 31) {
+        if (!g_str_pool) {
+            size_t stride = (sizeof(HuaStr) + 32u + 7u) & ~(size_t)7u;
+            StrSlab* slab = (StrSlab*)malloc(sizeof(StrSlab) + 2048u * stride);
+            if (!slab) { fprintf(stderr, "fault[R809]: out of memory\n"); exit(1); }
+            slab->next = g_str_slabs;
+            g_str_slabs = slab;
+            char* base = (char*)(slab + 1);
+            HuaStr* head = NULL;
+            for (int i = 2047; i >= 0; i--) {
+                HuaStr* slot = (HuaStr*)(base + (size_t)i * stride);
+                *(HuaStr**)slot = head;
+                head = slot;
+            }
+            g_str_pool = head;
+        }
+        HuaStr* hs = g_str_pool;
+        g_str_pool = *(HuaStr**)hs;
+        hs->rc = 1;
+        hs->cap = -1;
+        hs->len = (int64_t)n;
+        if (n > 0 && s) memcpy(hs->data, s, n);
+        hs->data[n] = '\0';
+        v.as.t = hs->data;
+        g_live_allocs++;
+        return v;
+    }
+#endif
     HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + n + 1);
     hs->rc = 1;
     hs->cap = (int64_t)n;
@@ -1487,13 +1548,6 @@ static const RecNames* rec_names(const char* name, int64_t count, const char** f
 /* A record is one block: the header, then its `count` fields. d->fields points into the block (NULL when there are none), so it is
    never freed or reallocated by itself. Small records/variants (count <= 8) are carved from 1024-node slabs when not fuzzing,
    avoiding per-node OS heap locks while keeping g_live_allocs exact for leak checking. Disabled under HUA_NO_POOL or ASan. */
-#if defined(HUA_NO_POOL) || defined(__SANITIZE_ADDRESS__)
-#define HUA_DISABLE_POOL 1
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer)
-#define HUA_DISABLE_POOL 1
-#endif
-#endif
 typedef struct DataSlab {
     struct DataSlab* next;
     int64_t pad;
@@ -1501,6 +1555,7 @@ typedef struct DataSlab {
 static DataSlab* g_data_slabs[9];
 static HuaData* g_data_pool[9];
 static void data_pool_drain(void) {
+    str_pool_drain();
 #ifndef HUA_DISABLE_POOL
     for (int k = 0; k <= 8; k++) {
         g_data_pool[k] = NULL;
@@ -1715,7 +1770,17 @@ static void drop_one(HuaVal v) {
         case HUA_TEXT:
             if (v.as.t) {
                 HuaStr* hs = HUA_STR_HDR(v.as.t);
-                if (hs->rc > 0 && --hs->rc == 0) { forget_text(v.as.t); xfree(hs); }
+                if (hs->rc > 0 && --hs->rc == 0) {
+                    forget_text(v.as.t);
+#ifndef HUA_DISABLE_POOL
+                    if (hs->cap < 0) {
+                        *(HuaStr**)hs = g_str_pool;
+                        g_str_pool = hs;
+                        g_live_allocs--;
+                    } else
+#endif
+                    { xfree(hs); }
+                }
             }
             return;
         case HUA_LIST: {
@@ -2543,10 +2608,19 @@ HuaVal hua_text_cat(HuaVal a, HuaVal b) {
     size_t la = hua_str_len(a), lb = hua_str_len(b);
     if (la == 0) return hua_clone(b);
     if (lb == 0) return hua_clone(a);
-    HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + la + lb + 1);
+    size_t tot = la + lb;
+#ifndef HUA_DISABLE_POOL
+    if (!g_case_on && !hua_fuzz_jmp && tot <= 31) {
+        HuaVal v = hua_text_n_raw(NULL, tot);
+        memcpy(v.as.t, a.as.t, la);
+        memcpy(v.as.t + la, b.as.t, lb + 1);
+        return hua_track(v);
+    }
+#endif
+    HuaStr* hs = (HuaStr*)xmalloc(sizeof(HuaStr) + tot + 1);
     hs->rc = 1;
-    hs->cap = (int64_t)(la + lb);
-    hs->len = (int64_t)(la + lb);
+    hs->cap = (int64_t)tot;
+    hs->len = (int64_t)tot;
     memcpy(hs->data, a.as.t, la);
     memcpy(hs->data + la, b.as.t, lb + 1);
     HuaVal v = {0};
@@ -2633,10 +2707,32 @@ void hua_text_append(HuaVal* dst, HuaVal b) {
         return;
     }
     HuaStr* hs = HUA_STR_HDR(dst->as.t);
-    size_t la = (size_t)hs->len, lb = strlen(b.as.t);
+    size_t la = (size_t)hs->len, lb = hua_str_len(b);
     if (lb == 0) return;
     size_t need = la + lb;
     forget_text(dst->as.t);
+#ifndef HUA_DISABLE_POOL
+    if (hs->cap < 0) {
+        if (need <= 31) {
+            memcpy(hs->data + la, b.as.t, lb + 1);
+            hs->len = (int64_t)need;
+            return;
+        }
+        size_t nc = 64;
+        if (nc < need) nc = need;
+        HuaStr* nh = (HuaStr*)xmalloc(sizeof(HuaStr) + nc + 1);
+        nh->rc = 1;
+        nh->cap = (int64_t)nc;
+        nh->len = (int64_t)need;
+        memcpy(nh->data, hs->data, la);
+        memcpy(nh->data + la, b.as.t, lb + 1);
+        *(HuaStr**)hs = g_str_pool;
+        g_str_pool = hs;
+        g_live_allocs--;
+        dst->as.t = nh->data;
+        return;
+    }
+#endif
     if ((size_t)hs->cap < need) {
         size_t nc = (size_t)hs->cap * 2;
         if (nc < need) nc = need;

@@ -409,12 +409,21 @@ void hua_tail_fault(void);
 void hua_observe_enter(const char *name);
 void hua_observe_leave(void);
 #endif
+#if defined(__GNUC__) || defined(__clang__)
+#define HUA_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define HUA_UNLIKELY(x) (x)
+#endif
+void hua_depth_check_slow(int64_t d, char* sp);
 static inline void hua_depth_enter(const char* name) {
-    char sp;
-    if (hua_fuzz_jmp) hua_fuzz_call();
-    if (hua_depth >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
-    hua_rule_stack[hua_depth++] = name;
-    hua_rule_line[hua_depth] = 0;
+    int64_t d = hua_depth;
+    if (HUA_UNLIKELY(((d & 63) == 0) | (hua_fuzz_jmp != NULL))) {
+        char sp;
+        hua_depth_check_slow(d, &sp);
+    }
+    hua_rule_stack[d] = name;
+    hua_depth = d + 1;
+    hua_rule_line[d + 1] = 0;
 #ifdef HUA_OBSERVE
     hua_observe_enter(name);
 #endif
