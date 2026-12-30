@@ -1298,6 +1298,23 @@ HuaVal hua_take_field(HuaVal* rec, const char* fname) {
     return hua_field_get(*rec, fname);
 }
 
+/* cl.exe only: see hua_rt.h. */
+#if defined(_MSC_VER) && !defined(__clang__)
+HuaVal hua_move(HuaVal* v) {
+    HuaVal t = *v;
+    if ((t.flags & HUA_IMMORTAL) || t.tag <= HUA_BOOL) return t;
+    HuaVal z = {0};
+    *v = z;
+    t.flags |= HUA_MOVED;
+    return t;
+}
+
+void hua_adopt(HuaVal* v) {
+    if (v->flags & HUA_MOVED) { v->flags &= (uint8_t)~HUA_MOVED; return; }
+    (void)hua_own(*v);
+}
+#endif
+
 /* The same for an argument of a call of a rule: the field's reference goes to the callee itself (flagged like hua_move) so the callee
    holds the only reference. A shared record just gives a copy. */
 HuaVal hua_take_field_arg(HuaVal* rec, const char* fname) {

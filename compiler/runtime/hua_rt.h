@@ -360,6 +360,11 @@ static inline size_t hua_temp_mark(void) { return g_temp_len; }
 static inline void hua_temp_sweep(size_t mark) {
     if (g_temp_len > mark) hua_temp_sweep_slow(mark);
 }
+/* cl.exe only, out of line: inlined, a seed build by MSVC 19.52 at /O2 stops with R813. Bodies for it are in hua_rt.c. */
+#if defined(_MSC_VER) && !defined(__clang__)
+HuaVal hua_move(HuaVal* v);
+void hua_adopt(HuaVal* v);
+#else
 static inline HuaVal hua_move(HuaVal* v) {
     HuaVal t = *v;
     if ((t.flags & HUA_IMMORTAL) || t.tag <= HUA_BOOL) return t;
@@ -372,6 +377,7 @@ static inline void hua_adopt(HuaVal* v) {
     if (v->flags & HUA_MOVED) { v->flags &= (uint8_t)~HUA_MOVED; return; }
     (void)hua_own(*v);
 }
+#endif
 void hua_rt_check_leaks(void);
 void hua_rt_jobs_shutdown(void);
 bool hua_eq(HuaVal a, HuaVal b);
