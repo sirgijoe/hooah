@@ -283,9 +283,9 @@ end
 >> longest(fs.fake({"a": "one\nthree\n"}), "a") == Pass(5)
 ```
 <!-- chunk: generics -->
-<!-- brief: - Generic rules: `rule first<T>(xs [T]) T?`, `rule get_or<K, V>(m {K: V}, k K, d V) V`. Type arguments are inferred from call arguments (`first([1, 2])`) or written explicitly (`first<Int>([Int]())`). Monomorphized to specialized native code per concrete type; works across `use` modules. -->
+<!-- brief: - Generic rules: `rule first<T>(xs [T]) T?`, `rule get_or<K, V>(m {K: V}, k K, d V) V`. Type arguments are inferred from call arguments (`first([1, 2])`, `first([Int]())`). Monomorphized to specialized native code per concrete type; works across `use` modules. -->
 - Generic rules parameterize a rule over one or more types (`<T>`, `<K, V>`): type parameters can appear in parameter types, return/`fails` types, and empty collection constructors (`[T]()`, `{K: V}()`).
-- At each call site, type arguments are inferred from the arguments (`first([1, 2])` -> `Int?`) or passed explicitly (`first<Int>([Int]())` when an empty list or ambiguous type cannot be inferred). Conflicting types (e.g. `same(1, "a")`) or invalid operations inside an instantiated body are compile-time errors.
+- At each call site, type arguments are inferred from the arguments (`first([1, 2])` -> `Int?`, `first([Int]())` -> `Int?`). Conflicting types (e.g. `same(1, "a")`), shadowing existing types (`rule g<Int>`), or invalid operations inside an instantiated body are compile-time errors.
 - Each concrete instantiation is monomorphized at compile time into a specialized typed rule (zero runtime boxing overhead) and works across `use` modules (`util.first([1, 2])`).
 ```
 rule first<T>(xs [T]) T?
@@ -301,7 +301,7 @@ end
 
 >> first([10, 20]) == Hold(10)
 >> first(["a", "b"]) == Hold("a")
->> first<Int>([Int]()) == Absent
+>> first([Int]()) == Absent
 >> get_or({"a": 1}, "a", 0) == 1
 >> get_or({"a": 1}, "z", 9) == 9
 ```

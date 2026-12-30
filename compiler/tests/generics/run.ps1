@@ -1,4 +1,4 @@
-# Monomorphized generic rules: Windows test suite, run as `cmd /c "hua.cmd ... 2>&1"`.
+# Monomorphized generic rules + regression tests (Fable findings 1-4): Windows test suite.
 $ErrorActionPreference = "Continue"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
 Set-Location -LiteralPath $Root
@@ -14,26 +14,51 @@ function Hua([string]$line) { $script:out = @(& cmd /c "`"$Hua`" $line 2>&1" | F
 function Ok($good, $what) { $script:n++; if (-not $good) { Write-Host "FAIL generics (Windows): ${what}: exit $($script:rc): $((($script:out) | Select-Object -First 6) -join ' | ')"; $script:fail = 1 } }
 
 Hua "test `"$D\app.hua`""
-Ok ($rc -eq 0 -and $all.Contains("17 examples: 17 passed, 0 failed")) "test app.hua"
+Ok ($rc -eq 0 -and $all.Contains("19 examples: 19 passed, 0 failed")) "test app.hua"
 
 Hua "run `"$D\app.hua`""
-Ok ($rc -eq 0 -and $out[-1] -ceq "100 8 hi-hi") "run app.hua"
+Ok ($rc -eq 0 -and $out[-1] -ceq "100 8 hi-hi 6") "run app.hua (cross-module helper = 6, not 300)"
+
+Hua "outline `"$D\app.hua`""
+Ok ($rc -eq 0 -and $all.Contains("rule id<T>(x T) T")) "outline shows <T> on generic rule"
+
+# Cross-module generic rule when caller has NO helper of its own
+Copy-Item "$D\gutil.hua" "$T\gutil.hua"
+Put "$T\no_helper.hua" "use gutil`nrule main(sys)`n    sys.print(f`"{gutil.wrap_helper(1, 3)}`")`nend`n"
+Hua "run `"$T\no_helper.hua`""
+Ok ($rc -eq 0 -and $out[-1] -ceq "6") "cross-module generic without caller helper"
+
+# Finding 3: less-than + greater-than before ( must not parse as generic call
+Put "$T\less_than.hua" "rule both(x Bool, y Bool) Bool`n    x and y`nend`nrule main(sys)`n    a = 1`n    b = 2`n    sys.print(f`"{both(a < b, b > (a + 0))}`")`nend`n"
+Hua "run `"$T\less_than.hua`""
+Ok ($rc -eq 0 -and $out[-1] -ceq "true") "both(a < b, b > (a + 0)) compiles and runs"
+
+# Finding 1: JSON choice parsing 60x repeat (no pointer-keyed cache corruption)
+Put "$T\json_choice.hua" "use json`nchoice Color`n    Red`n    Blu`n    Grn`nend`nrule main(sys)`n    r = json.parse<[Color]>(`"[`\`"Red`\`",`\`"Blu`\`",`\`"Grn`\`",`\`"Blu`\`"]`")`n    when r`n        Pass(cs) => sys.print(Text(cs))`n        Fail(e) => sys.print(Text(e))`n    end`nend`n"
+Hua "build `"$T\json_choice.hua`" -o `"$T\json_choice.exe`""
+Ok ($rc -eq 0) "build json_choice.exe"
+$bad_runs = 0
+for ($i = 0; $i -lt 60; $i++) {
+    $res = (& "$T\json_choice.exe" | Out-String).Trim()
+    if ($res -cne "[Red, Blu, Grn, Blu]") { $bad_runs++ }
+}
+Ok ($bad_runs -eq 0) "json choice 60/60 runs exact ($bad_runs bad)"
 
 Put "$T\bad_conflict.hua" "rule same<T>(a T, b T) T`n    a`nend`nrule main(sys)`n    _ = same(1, `"a`")`nend`n"
 Hua "check `"$T\bad_conflict.hua`""
 Ok ($rc -ne 0 -and $all.Contains("cannot be both")) "conflicting inferred type parameter"
 
-Put "$T\bad_explicit.hua" "rule id<T>(x T) T`n    x`nend`nrule main(sys)`n    _ = id<Int>(`"bad`")`nend`n"
-Hua "check `"$T\bad_explicit.hua`""
-Ok ($rc -ne 0 -and $all.Contains("expects Int, found Text")) "explicit type arg mismatch"
-
 Put "$T\bad_body.hua" "rule inc<T>(x T) T`n    x + 1`nend`nrule main(sys)`n    _ = inc(`"oops`")`nend`n"
 Hua "check `"$T\bad_body.hua`""
-Ok ($rc -ne 0) "invalid op in instantiated generic body"
+Ok ($rc -ne 0 -and $all.Contains("generic instantiation")) "invalid op in instantiated generic body names instantiation"
 
-Put "$T\bad_arity.hua" "rule pair<A, B>(a A, b B) A`n    _ = b`n    a`nend`nrule main(sys)`n    _ = pair<Int>(1, 2)`nend`n"
-Hua "check `"$T\bad_arity.hua`""
-Ok ($rc -ne 0 -and $all.Contains("expects 2 type arg")) "explicit type arg arity mismatch"
+Put "$T\bad_shadow.hua" "rule g<Int>(x Int) Int`n    x`nend`nrule main(sys)`n    _ = g(1)`nend`n"
+Hua "check `"$T\bad_shadow.hua`""
+Ok ($rc -ne 0 -and $all.Contains("shadows an existing type")) "type parameter cannot shadow Int"
+
+Put "$T\bad_polyrec.hua" "rule deep<T>(x T, n Int) Int`n    if n <= 0`n        return 0`n    end`n    deep([x], n - 1)`nend`nrule main(sys)`n    _ = deep(1, 5)`nend`n"
+Hua "check `"$T\bad_polyrec.hua`""
+Ok ($rc -ne 0 -and $all.Contains("maximum type nesting depth")) "polymorphic recursion errors fast instead of hanging"
 
 Hua "fm --topic generics"
 Ok ($rc -eq 0 -and $all.Contains("rule first<T>(xs [T]) T?")) "fm --topic generics"

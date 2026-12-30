@@ -1157,17 +1157,6 @@ HuaVal hua_data_of(const char* name, int64_t tag, int64_t count, ...) {
     return out;
 }
 
-/* Caches the immutable kept_name and kept_fields pointers (allocated in immortal RecNames blocks, never moved on g_recs rehash). */
-typedef struct {
-    const char* name_ptr;
-    const char* fnames_ptr;
-    int64_t count;
-    const char* kept_name;
-    const char** kept_fields;
-} ChoiceCacheEntry;
-static ChoiceCacheEntry g_choice_cache[32];
-static unsigned g_choice_cache_next = 0;
-
 static void rec_names_into(const char* name, int64_t count, const char** fnames, const char** out_name, const char*** out_fields);
 static HuaVal hua_data_direct(const char* kept_name, const char** kept_fields, int64_t tag, int64_t count, HuaVal* fvals, int64_t is_variant);
 
@@ -1180,22 +1169,7 @@ HuaVal hua_choice_of(const char* name, int64_t tag, int64_t count, ...) {
     va_end(ap);
     const char* kn = NULL;
     const char** kf = NULL;
-    for (unsigned k = 0; k < 32; k++) {
-        if (g_choice_cache[k].name_ptr == name && g_choice_cache[k].fnames_ptr == NULL && g_choice_cache[k].count == count && g_choice_cache[k].kept_name) {
-            kn = g_choice_cache[k].kept_name;
-            kf = g_choice_cache[k].kept_fields;
-            break;
-        }
-    }
-    if (!kn) {
-        rec_names_into(name, count > 0 ? count : 0, NULL, &kn, &kf);
-        unsigned slot = g_choice_cache_next++ & 31u;
-        g_choice_cache[slot].name_ptr = name;
-        g_choice_cache[slot].fnames_ptr = NULL;
-        g_choice_cache[slot].count = count;
-        g_choice_cache[slot].kept_name = kn;
-        g_choice_cache[slot].kept_fields = kf;
-    }
+    rec_names_into(name, count > 0 ? count : 0, NULL, &kn, &kf);
     HuaVal out = hua_data_direct(kn, kf, tag, count, fvals, count > 0 ? 1 : 0);
     if (count > 16) xfree(fvals);
     return out;
@@ -1211,38 +1185,23 @@ HuaVal hua_choice_named(const char* name, int64_t tag, const char* fnames, int64
     va_end(ap);
     const char* kn = NULL;
     const char** kf = NULL;
-    for (unsigned k = 0; k < 32; k++) {
-        if (g_choice_cache[k].name_ptr == name && g_choice_cache[k].fnames_ptr == fnames && g_choice_cache[k].count == count && g_choice_cache[k].kept_name) {
-            kn = g_choice_cache[k].kept_name;
-            kf = g_choice_cache[k].kept_fields;
-            break;
-        }
+    const char* snames[16];
+    char scopy[128];
+    const char** names = count > 16 ? (const char**)xmalloc((size_t)count * sizeof(char*)) : (count > 0 ? snames : NULL);
+    size_t fnlen = fnames ? strlen(fnames) : 0;
+    char* copy = fnlen < sizeof(scopy) ? scopy : (char*)xmalloc(fnlen + 1);
+    if (fnlen) memcpy(copy, fnames, fnlen);
+    copy[fnlen] = '\0';
+    char* cur = copy;
+    for (int64_t i = 0; i < count; i++) {
+        char* bar = cur ? strchr(cur, '|') : NULL;
+        if (bar) *bar = '\0';
+        names[i] = (cur && *cur) ? cur : NULL;
+        cur = bar ? bar + 1 : NULL;
     }
-    if (!kn) {
-        const char* snames[16];
-        char scopy[128];
-        const char** names = count > 16 ? (const char**)xmalloc((size_t)count * sizeof(char*)) : (count > 0 ? snames : NULL);
-        size_t fnlen = fnames ? strlen(fnames) : 0;
-        char* copy = fnlen < sizeof(scopy) ? scopy : (char*)xmalloc(fnlen + 1);
-        if (fnlen) memcpy(copy, fnames, fnlen);
-        copy[fnlen] = '\0';
-        char* cur = copy;
-        for (int64_t i = 0; i < count; i++) {
-            char* bar = cur ? strchr(cur, '|') : NULL;
-            if (bar) *bar = '\0';
-            names[i] = (cur && *cur) ? cur : NULL;
-            cur = bar ? bar + 1 : NULL;
-        }
-        rec_names_into(name, count > 0 ? count : 0, names, &kn, &kf);
-        if (copy != scopy) xfree(copy);
-        if (count > 16) xfree((void*)names);
-        unsigned slot = g_choice_cache_next++ & 31u;
-        g_choice_cache[slot].name_ptr = name;
-        g_choice_cache[slot].fnames_ptr = fnames;
-        g_choice_cache[slot].count = count;
-        g_choice_cache[slot].kept_name = kn;
-        g_choice_cache[slot].kept_fields = kf;
-    }
+    rec_names_into(name, count > 0 ? count : 0, names, &kn, &kf);
+    if (copy != scopy) xfree(copy);
+    if (count > 16) xfree((void*)names);
     HuaVal out = hua_data_direct(kn, kf, tag, count, fvals, count > 0 ? 1 : 0);
     if (count > 16) xfree(fvals);
     return out;
@@ -1527,7 +1486,14 @@ static const RecNames* rec_names(const char* name, int64_t count, const char** f
 
 /* A record is one block: the header, then its `count` fields. d->fields points into the block (NULL when there are none), so it is
    never freed or reallocated by itself. Small records/variants (count <= 8) are carved from 1024-node slabs when not fuzzing,
-   avoiding per-node OS heap locks while keeping g_live_allocs exact for leak checking. */
+   avoiding per-node OS heap locks while keeping g_live_allocs exact for leak checking. Disabled under HUA_NO_POOL or ASan. */
+#if defined(HUA_NO_POOL) || defined(__SANITIZE_ADDRESS__)
+#define HUA_DISABLE_POOL 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define HUA_DISABLE_POOL 1
+#endif
+#endif
 typedef struct DataSlab {
     struct DataSlab* next;
     int64_t pad;
@@ -1535,6 +1501,7 @@ typedef struct DataSlab {
 static DataSlab* g_data_slabs[9];
 static HuaData* g_data_pool[9];
 static void data_pool_drain(void) {
+#ifndef HUA_DISABLE_POOL
     for (int k = 0; k <= 8; k++) {
         g_data_pool[k] = NULL;
         DataSlab* s = g_data_slabs[k];
@@ -1545,8 +1512,10 @@ static void data_pool_drain(void) {
             s = next;
         }
     }
+#endif
 }
 static HuaData* data_alloc(int64_t count) {
+#ifndef HUA_DISABLE_POOL
     if (!g_case_on && !hua_fuzz_jmp && count >= 0 && count <= 8) {
         if (!g_data_pool[count]) {
             size_t stride = sizeof(HuaData) + (count > 0 ? (size_t)count * sizeof(HuaVal) : 0);
@@ -1571,6 +1540,7 @@ static HuaData* data_alloc(int64_t count) {
         g_live_allocs++;
         return d;
     }
+#endif
     HuaData* d = (HuaData*)xmalloc(sizeof(HuaData) + (count > 0 ? (size_t)count * sizeof(HuaVal) : 0));
     d->msg = NULL;
     d->from_slab = 0;

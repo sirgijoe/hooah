@@ -1,3 +1,7 @@
+rule helper(x Int) Int
+    x * 2
+end
+
 rule first<T>(xs [T]) T?
     if xs.len == 0
         return Absent
@@ -11,4 +15,9 @@ rule repeat_item<T>(x T, n Int) [T]
         out.add(x)
     end
     out
+end
+
+rule wrap_helper<T>(x T, n Int) Int
+    _ = x
+    helper(n)
 end

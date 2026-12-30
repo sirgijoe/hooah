@@ -2559,7 +2559,9 @@ rule _flat_data(prog ast.ProgramAst, ty Text) ast.DataDecl?
 end
 
 rule _is_flat_data(prog ast.ProgramAst, ty Text) Bool
-    _flat_data(prog, ty).is_hold
+    _ = prog
+    _ = ty
+    false
 end
 
 rule _flat_c_ty(mod_name Text, ty Text) Text

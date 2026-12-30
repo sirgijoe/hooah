@@ -320,7 +320,11 @@ rule _params(ps [ast.ParamDecl]) Text
 end
 
 rule _rule_sig(r ast.RuleDecl) Text
-    sig = f"rule {r.name}({_params(r.params)})"
+    tp = ""
+    if r.tparams.len > 0
+        tp = f"<{r.tparams.join(", ")}>"
+    end
+    sig = f"rule {r.name}{tp}({_params(r.params)})"
     if r.ret_ty != ""
         sig = f"{sig} {ast.show_types(r.ret_ty)}"
     end

@@ -9567,7 +9567,88 @@ rule _prog_has_rule(prog ast.ProgramAst, nm Text) Bool
     false
 end
 
-rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Text}, in_ty Bool) CloneExprRes
+rule _ty_depth(ty Text) Int
+    d = 0
+    each ch from ty.chars
+        if ch in ["[", "{", "<"]
+            d += 1
+        end
+    end
+    d
+end
+
+rule _collect_local_names(src ast.ProgramAst, stmts [Int]) [Text]
+    out = [Text]()
+    each sid from stmts
+        if sid < 0 or sid >= src.stmts.len
+            continue
+        end
+        when src.stmts[sid].kind
+            ast.SAssign(tgt, _, _) =>
+                if tgt >= 0 and tgt < src.exprs.len
+                    when src.exprs[tgt].kind
+                        ast.EIdent(nm) => out.add(nm)
+                        _ => _ = 0
+                    end
+                end
+            ast.SIf(_, brs, eb) =>
+                each br from brs
+                    out = out.concat(_collect_local_names(src, br))
+                end
+                out = out.concat(_collect_local_names(src, eb))
+            ast.SWhile(_, bdy) =>
+                out = out.concat(_collect_local_names(src, bdy))
+            ast.SEach(vn, _, bdy) =>
+                out.add(vn)
+                out = out.concat(_collect_local_names(src, bdy))
+            ast.SWhen(_, arms) =>
+                each arm from arms
+                    each b from arm.pat_binds
+                        out.add(b)
+                    end
+                    out = out.concat(_collect_local_names(src, arm.body))
+                end
+            _ => _ = 0
+        end
+    end
+    out
+end
+
+rule _collect_mod_syms(src ast.ProgramAst, rd ast.RuleDecl) [Text]
+    locals = _collect_local_names(src, rd.body)
+    each pm from rd.params
+        locals.add(pm.name)
+    end
+    out = [Text]()
+    each r from src.rules
+        if not (r.name in locals)
+            out.add(r.name)
+        end
+    end
+    each d from src.datas
+        if not (d.name in locals)
+            out.add(d.name)
+        end
+    end
+    each c from src.choices
+        if not (c.name in locals)
+            out.add(c.name)
+        end
+        each v from c.variants
+            if not (v.name in locals)
+                out.add(v.name)
+            end
+        end
+    end
+    each k from src.consts
+        if not (k.name in locals)
+            out.add(k.name)
+        end
+    end
+    out
+end
+
+rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Text}, in_ty Bool, src_mod Text, mod_syms [Text]) CloneExprRes
     if id < 0 or id >= src.exprs.len
         return CloneExprRes(dst, id)
     end
@@ -9610,12 +9691,18 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
                 dst.exprs.add(ast.ExprNode(ast.EIdent(rep), ln, ""))
                 return CloneExprRes(dst, dst.exprs.len - 1)
             end
+            if src_mod != "" and nm in mod_syms
+                dst.exprs.add(ast.ExprNode(ast.EIdent(src_mod), ln, ""))
+                bid = dst.exprs.len - 1
+                dst.exprs.add(ast.ExprNode(ast.EField(bid, nm), ln, ""))
+                return CloneExprRes(dst, dst.exprs.len - 1)
+            end
             dst.exprs.add(ast.ExprNode(ast.EIdent(nm), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.EFStr(lits, parts) =>
             nparts = [Int]()
             each pid from parts
-                cr = _clone_expr(src, dst, pid, subs, false)
+                cr = _clone_expr(src, dst, pid, subs, false, src_mod, mod_syms)
                 dst = cr.prog
                 nparts.add(cr.id)
             end
@@ -9624,7 +9711,7 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
         ast.EList(items) =>
             nitems = [Int]()
             each iid from items
-                cr = _clone_expr(src, dst, iid, subs, in_ty)
+                cr = _clone_expr(src, dst, iid, subs, in_ty, src_mod, mod_syms)
                 dst = cr.prog
                 nitems.add(cr.id)
             end
@@ -9633,7 +9720,7 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
         ast.ESet(items) =>
             nitems = [Int]()
             each iid from items
-                cr = _clone_expr(src, dst, iid, subs, in_ty)
+                cr = _clone_expr(src, dst, iid, subs, in_ty, src_mod, mod_syms)
                 dst = cr.prog
                 nitems.add(cr.id)
             end
@@ -9643,10 +9730,10 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
             nks = [Int]()
             nvs = [Int]()
             each ki from 0..ks.len
-                ck = _clone_expr(src, dst, ks[ki], subs, in_ty)
+                ck = _clone_expr(src, dst, ks[ki], subs, in_ty, src_mod, mod_syms)
                 dst = ck.prog
                 nks.add(ck.id)
-                cv = _clone_expr(src, dst, vs[ki], subs, in_ty)
+                cv = _clone_expr(src, dst, vs[ki], subs, in_ty, src_mod, mod_syms)
                 dst = cv.prog
                 nvs.add(cv.id)
             end
@@ -9662,11 +9749,11 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
                     _ => _ = 0
                 end
             end
-            cc = _clone_expr(src, dst, cal, subs, cal_ty)
+            cc = _clone_expr(src, dst, cal, subs, cal_ty, src_mod, mod_syms)
             dst = cc.prog
             nargs = [Int]()
             each aid from cargs
-                ca = _clone_expr(src, dst, aid, subs, false)
+                ca = _clone_expr(src, dst, aid, subs, false, src_mod, mod_syms)
                 dst = ca.prog
                 nargs.add(ca.id)
             end
@@ -9686,56 +9773,56 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
             dst.exprs.add(ast.ExprNode(ast.ECall(cc.id, nargs, nanames), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.EField(b, nm) =>
-            cb = _clone_expr(src, dst, b, subs, false)
+            cb = _clone_expr(src, dst, b, subs, false, src_mod, mod_syms)
             dst = cb.prog
             dst.exprs.add(ast.ExprNode(ast.EField(cb.id, nm), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.EIndex(b, ix) =>
-            cb = _clone_expr(src, dst, b, subs, false)
+            cb = _clone_expr(src, dst, b, subs, false, src_mod, mod_syms)
             dst = cb.prog
-            ci = _clone_expr(src, dst, ix, subs, false)
+            ci = _clone_expr(src, dst, ix, subs, false, src_mod, mod_syms)
             dst = ci.prog
             dst.exprs.add(ast.ExprNode(ast.EIndex(cb.id, ci.id), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.ESlice(b, st_i, en_i) =>
-            cb = _clone_expr(src, dst, b, subs, false)
+            cb = _clone_expr(src, dst, b, subs, false, src_mod, mod_syms)
             dst = cb.prog
-            cs = _clone_expr(src, dst, st_i, subs, false)
+            cs = _clone_expr(src, dst, st_i, subs, false, src_mod, mod_syms)
             dst = cs.prog
-            ce = _clone_expr(src, dst, en_i, subs, false)
+            ce = _clone_expr(src, dst, en_i, subs, false, src_mod, mod_syms)
             dst = ce.prog
             dst.exprs.add(ast.ExprNode(ast.ESlice(cb.id, cs.id, ce.id), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.EUnary(op, rhs) =>
-            cr = _clone_expr(src, dst, rhs, subs, false)
+            cr = _clone_expr(src, dst, rhs, subs, false, src_mod, mod_syms)
             dst = cr.prog
             dst.exprs.add(ast.ExprNode(ast.EUnary(op, cr.id), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.ETry(inn) =>
-            ci = _clone_expr(src, dst, inn, subs, false)
+            ci = _clone_expr(src, dst, inn, subs, false, src_mod, mod_syms)
             dst = ci.prog
             dst.exprs.add(ast.ExprNode(ast.ETry(ci.id), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.EBinary(op, lhs, rhs) =>
-            cl = _clone_expr(src, dst, lhs, subs, false)
+            cl = _clone_expr(src, dst, lhs, subs, false, src_mod, mod_syms)
             dst = cl.prog
-            cr = _clone_expr(src, dst, rhs, subs, false)
+            cr = _clone_expr(src, dst, rhs, subs, false, src_mod, mod_syms)
             dst = cr.prog
             dst.exprs.add(ast.ExprNode(ast.EBinary(op, cl.id, cr.id), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.EChain(ops, exs) =>
             nexs = [Int]()
             each eid from exs
-                ce = _clone_expr(src, dst, eid, subs, false)
+                ce = _clone_expr(src, dst, eid, subs, false, src_mod, mod_syms)
                 dst = ce.prog
                 nexs.add(ce.id)
             end
             dst.exprs.add(ast.ExprNode(ast.EChain(ops, nexs), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.ERange(lo, hi) =>
-            cl = _clone_expr(src, dst, lo, subs, false)
+            cl = _clone_expr(src, dst, lo, subs, false, src_mod, mod_syms)
             dst = cl.prog
-            ch = _clone_expr(src, dst, hi, subs, false)
+            ch = _clone_expr(src, dst, hi, subs, false, src_mod, mod_syms)
             dst = ch.prog
             dst.exprs.add(ast.ExprNode(ast.ERange(cl.id, ch.id), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
@@ -9744,14 +9831,14 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
             each ip from ips
                 nips.add(ast.ParamDecl(ip.name, _subst_ty(ip.ty, subs)))
             end
-            cb = _clone_expr(src, dst, bdy, subs, false)
+            cb = _clone_expr(src, dst, bdy, subs, false, src_mod, mod_syms)
             dst = cb.prog
             dst.exprs.add(ast.ExprNode(ast.EInline(nips, cb.id, [ast.ParamDecl]()), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.EClosure(fnm, caps) =>
             ncaps = [Int]()
             each cid from caps
-                cc = _clone_expr(src, dst, cid, subs, false)
+                cc = _clone_expr(src, dst, cid, subs, false, src_mod, mod_syms)
                 dst = cc.prog
                 ncaps.add(cc.id)
             end
@@ -9761,17 +9848,17 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
     CloneExprRes(dst, id)
 end
 
-rule _clone_stmts(src ast.ProgramAst, dst ast.ProgramAst, ids [Int], subs {Text: Text}) CloneStmtsRes
+rule _clone_stmts(src ast.ProgramAst, dst ast.ProgramAst, ids [Int], subs {Text: Text}, src_mod Text, mod_syms [Text]) CloneStmtsRes
     out = [Int]()
     each sid from ids
-        cs = _clone_stmt(src, dst, sid, subs)
+        cs = _clone_stmt(src, dst, sid, subs, src_mod, mod_syms)
         dst = cs.prog
         out.add(cs.id)
     end
     CloneStmtsRes(dst, out)
 end
 
-rule _clone_stmt(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Text}) CloneStmtRes
+rule _clone_stmt(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Text}, src_mod Text, mod_syms [Text]) CloneStmtRes
     if id < 0 or id >= src.stmts.len
         return CloneStmtRes(dst, id)
     end
@@ -9779,19 +9866,19 @@ rule _clone_stmt(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
     ln = st.line
     when st.kind
         ast.SAssign(tgt, op, val) =>
-            ct = _clone_expr(src, dst, tgt, subs, false)
+            ct = _clone_expr(src, dst, tgt, subs, false, src_mod, mod_syms)
             dst = ct.prog
-            cv = _clone_expr(src, dst, val, subs, false)
+            cv = _clone_expr(src, dst, val, subs, false, src_mod, mod_syms)
             dst = cv.prog
             dst.stmts.add(ast.StmtNode(ast.SAssign(ct.id, op, cv.id), ln))
             return CloneStmtRes(dst, dst.stmts.len - 1)
         ast.SExpr(ex) =>
-            ce = _clone_expr(src, dst, ex, subs, false)
+            ce = _clone_expr(src, dst, ex, subs, false, src_mod, mod_syms)
             dst = ce.prog
             dst.stmts.add(ast.StmtNode(ast.SExpr(ce.id), ln))
             return CloneStmtRes(dst, dst.stmts.len - 1)
         ast.SReturn(ex) =>
-            ce = _clone_expr(src, dst, ex, subs, false)
+            ce = _clone_expr(src, dst, ex, subs, false, src_mod, mod_syms)
             dst = ce.prog
             dst.stmts.add(ast.StmtNode(ast.SReturn(ce.id), ln))
             return CloneStmtRes(dst, dst.stmts.len - 1)
@@ -9804,47 +9891,47 @@ rule _clone_stmt(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
         ast.SIf(conds, branches, else_b) =>
             nconds = [Int]()
             each cid from conds
-                cc = _clone_expr(src, dst, cid, subs, false)
+                cc = _clone_expr(src, dst, cid, subs, false, src_mod, mod_syms)
                 dst = cc.prog
                 nconds.add(cc.id)
             end
             nbranches = [[Int]]()
             each br from branches
-                cb = _clone_stmts(src, dst, br, subs)
+                cb = _clone_stmts(src, dst, br, subs, src_mod, mod_syms)
                 dst = cb.prog
                 nbranches.add(cb.ids)
             end
-            cel = _clone_stmts(src, dst, else_b, subs)
+            cel = _clone_stmts(src, dst, else_b, subs, src_mod, mod_syms)
             dst = cel.prog
             dst.stmts.add(ast.StmtNode(ast.SIf(nconds, nbranches, cel.ids), ln))
             return CloneStmtRes(dst, dst.stmts.len - 1)
         ast.SWhile(cond, bdy) =>
-            cc = _clone_expr(src, dst, cond, subs, false)
+            cc = _clone_expr(src, dst, cond, subs, false, src_mod, mod_syms)
             dst = cc.prog
-            cb = _clone_stmts(src, dst, bdy, subs)
+            cb = _clone_stmts(src, dst, bdy, subs, src_mod, mod_syms)
             dst = cb.prog
             dst.stmts.add(ast.StmtNode(ast.SWhile(cc.id, cb.ids), ln))
             return CloneStmtRes(dst, dst.stmts.len - 1)
         ast.SEach(vn, it, bdy) =>
-            ci = _clone_expr(src, dst, it, subs, false)
+            ci = _clone_expr(src, dst, it, subs, false, src_mod, mod_syms)
             dst = ci.prog
-            cb = _clone_stmts(src, dst, bdy, subs)
+            cb = _clone_stmts(src, dst, bdy, subs, src_mod, mod_syms)
             dst = cb.prog
             dst.stmts.add(ast.StmtNode(ast.SEach(vn, ci.id, cb.ids), ln))
             return CloneStmtRes(dst, dst.stmts.len - 1)
         ast.SWhen(hd, arms) =>
-            ch = _clone_expr(src, dst, hd, subs, false)
+            ch = _clone_expr(src, dst, hd, subs, false, src_mod, mod_syms)
             dst = ch.prog
             narms = [ast.ArmNode]()
             each arm from arms
-                cb = _clone_stmts(src, dst, arm.body, subs)
+                cb = _clone_stmts(src, dst, arm.body, subs, src_mod, mod_syms)
                 dst = cb.prog
                 narms.add(ast.ArmNode(arm.pat_mod, arm.pat_name, arm.pat_binds, cb.ids, arm.line, arm.pat_hi, arm.pat_subs))
             end
             dst.stmts.add(ast.StmtNode(ast.SWhen(ch.id, narms), ln))
             return CloneStmtRes(dst, dst.stmts.len - 1)
         ast.SDefer(call_id, ign) =>
-            cc = _clone_expr(src, dst, call_id, subs, false)
+            cc = _clone_expr(src, dst, call_id, subs, false, src_mod, mod_syms)
             dst = cc.prog
             dst.stmts.add(ast.StmtNode(ast.SDefer(cc.id, ign), ln))
             return CloneStmtRes(dst, dst.stmts.len - 1)
@@ -9872,7 +9959,11 @@ rule _mono_instantiate(src ast.ProgramAst, dst ast.ProgramAst, rd ast.RuleDecl, 
             nerr = _qualify_ty(src_mod, src, nerr)
         end
     end
-    cb = _clone_stmts(src, dst, rd.body, subs)
+    mod_syms = [Text]()
+    if src_mod != ""
+        mod_syms = _collect_mod_syms(src, rd)
+    end
+    cb = _clone_stmts(src, dst, rd.body, subs, src_mod, mod_syms)
     dst = cb.prog
     dst.rules.add(ast.RuleDecl(mname, nps, nret, nerr, cb.ids, rd.line, rd.end_line, [Text]()))
     dst
@@ -9920,7 +10011,11 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
     end
     each tp from rd.tparams
         if not ur.subs.contains(tp)
-            prog.errors.add(f"line {ln}: cannot infer type parameter `{tp}` of `{dname}`; write `{dname}<Type>(...)`")
+            prog.errors.add(f"line {ln}: cannot infer type parameter `{tp}` of `{dname}`; pass a typed value (e.g. `[Int]()`)")
+            return MonoCallRes(prog, "?")
+        end
+        if _ty_depth(ur.subs[tp]) > 12
+            prog.errors.add(f"line {ln}: generic rule `{dname}` exceeded maximum type nesting depth (12) while instantiating `{tp} = {ur.subs[tp]}`")
             return MonoCallRes(prog, "?")
         end
     end
@@ -9935,6 +10030,10 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
         end
     end
     mname = _mono_name(src_mod, rd.name, rd.tparams, ur.subs)
+    if mname.len > 120
+        prog.errors.add(f"line {ln}: generic rule `{dname}` instantiation name exceeded maximum depth")
+        return MonoCallRes(prog, "?")
+    end
     prog = _mono_instantiate(src, prog, rd, mname, ur.subs, src_mod)
     // Rewrite callee to the concrete monomorphized rule in `prog` and strip trailing type_arg from arg_names.
     prog.exprs[callee] = ast.ExprNode(ast.EIdent(mname), prog.exprs[callee].line, "")
@@ -11076,7 +11175,14 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
     end
     each ur from prog.rules
         dsubs = {Text: Text}()
+        seen_tp = [Text]()
         each tp_u from ur.tparams
+            if tp_u in ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "Buffer", "System", "Cell", "Option", "Result"] or env.datas.contains(tp_u) or env.choices.contains(tp_u) or env.variant_to_choice.contains(tp_u)
+                prog.errors.add(f"line {ur.line}: type parameter `{tp_u}` of rule `{ur.name}` shadows an existing type; choose another name like `T`")
+            else if tp_u in seen_tp
+                prog.errors.add(f"line {ur.line}: rule `{ur.name}` lists type parameter `{tp_u}` twice")
+            end
+            seen_tp.add(tp_u)
             dsubs[tp_u] = "Int"
         end
         each up from ur.params
@@ -11180,6 +11286,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             continue
         end
         env.rules[r.name] = r
+        n_err_before_r = prog.errors.len
         if f"rule {r.name}" in prog.natives
             prog = _check_native_rule(prog, env, r)
             continue
@@ -11300,6 +11407,11 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             end
             if eff_ret.contains("!")
                 prog = _check_tail_block(prog, r.body, r.name, eff_ret)
+            end
+        end
+        if r.name.contains("__M_") and prog.errors.len > n_err_before_r
+            each ei_r from n_err_before_r..prog.errors.len
+                prog.errors[ei_r] = prog.errors[ei_r] + f" (in generic instantiation `{r.name}`)"
             end
         end
     end

@@ -5,6 +5,10 @@ data Point
     y Int
 end
 
+rule helper(x Int) Int
+    x * 100
+end
+
 rule id<T>(x T) T
     x
 end
@@ -31,28 +35,35 @@ rule wrap_list<T>(x T) [T]
     out
 end
 
+rule both(a Bool, b Bool) Bool
+    a and b
+end
+
 >> id(42) == 42
 >> id("hi") == "hi"
->> id<Int>(7) == 7
 >> id(Point(3, 4)).x == 3
 >> first_or([10, 20], 0) == 10
 >> first_or(["a", "b"], "z") == "a"
->> first_or<Int>([Int](), 99) == 99
+>> first_or([Int](), 99) == 99
 >> pick_second(1, "ok") == "ok"
->> pick_second<Text, Int>("x", 5) == 5
+>> pick_second("x", 5) == 5
 >> get_or({"a": 1, "b": 2}, "b", 0) == 2
 >> get_or({"a": 1}, "z", 9) == 9
 >> wrap_list(123) == [123]
 >> wrap_list(Point(1, 2)).len == 1
 >> gutil.first([5, 6, 7]) == Hold(5)
 >> gutil.first(["x", "y"]) == Hold("x")
->> gutil.first<Int>([Int]()) == Absent
+>> gutil.first([Int]()) == Absent
 >> gutil.repeat_item(9, 3) == [9, 9, 9]
+>> gutil.wrap_helper("ok", 3) == 6
+>> helper(3) == 300
+>> both(1 < 2, 2 > (1 + 0))
 
 rule main(sys)
     a = id(100)
     b = pick_second("ignored", Point(7, 8))
     c = gutil.first([a, b.x]).or(0)
     d = gutil.repeat_item("hi", 2).join("-")
-    sys.print(f"{c} {b.y} {d}")
+    e = gutil.wrap_helper(a, 3)
+    sys.print(f"{c} {b.y} {d} {e}")
 end

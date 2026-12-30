@@ -792,11 +792,10 @@ rule _try_skip_type_args(p Parser, strict Bool) Parser
     p
 end
 
-// Type arguments `<T>` follow `json.parse<T>`, `csv.recs<T>`, `x.ask<T>`, or any generic rule call `foo<T>(...)` / `mod.foo<T>(...)`.
+// Type arguments `<T>` follow only these names (json.parse<T>, csv.recs<T>, x.ask<T>); anywhere else `<` is less-than.
 rule _generic_callee(p Parser, id Int) Bool
     when _expr_at(p, id).kind
-        ast.EField(_, nm) => return true
-        ast.EIdent(_) => return true
+        ast.EField(_, nm) => return nm in ["parse", "recs", "ask"]
         _ => return false
     end
     false
