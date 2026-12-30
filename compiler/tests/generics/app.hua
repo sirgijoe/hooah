@@ -56,6 +56,8 @@ end
 >> gutil.first([Int]()) == Absent
 >> gutil.repeat_item(9, 3) == [9, 9, 9]
 >> gutil.wrap_helper("ok", 3) == 6
+>> gutil.wrap_private("ok", 4) == 18
+>> gutil.repeat_item(Point(2, 3), 2).len == 2
 >> helper(3) == 300
 >> both(1 < 2, 2 > (1 + 0))
 
@@ -65,5 +67,6 @@ rule main(sys)
     c = gutil.first([a, b.x]).or(0)
     d = gutil.repeat_item("hi", 2).join("-")
     e = gutil.wrap_helper(a, 3)
-    sys.print(f"{c} {b.y} {d} {e}")
+    f = gutil.wrap_private(b, 4)
+    sys.print(f"{c} {b.y} {d} {e} {f}")
 end

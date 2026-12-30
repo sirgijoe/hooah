@@ -289,7 +289,7 @@ end
 
 // A set type `{T}` holds Text or Int items only (they are its keys at run time).
 rule _set_item_check(p Parser, ln Int, item Text) Parser
-    if item == "Text" or item == "Int"
+    if item == "Text" or item == "Int" or (item.len == 1 and item == item.upper and item.is_letters)
         return p
     end
     _err(p, ln, f"a set holds Text or Int items, not {item}; for other items keep a list and use `.unique`")

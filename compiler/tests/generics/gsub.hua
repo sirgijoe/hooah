@@ -1,0 +1,3 @@
+rule sub_scale(n Int) Int
+    n * 10
+end

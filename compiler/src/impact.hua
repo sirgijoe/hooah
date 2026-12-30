@@ -915,7 +915,11 @@ rule _sig(r ast.RuleDecl) Text
     each p from r.params
         ps.add(f"{p.name} {ast.show_types(p.ty)}")
     end
-    sig = f"rule {r.name}({ps.join(", ")})"
+    tp = ""
+    if r.tparams.len > 0
+        tp = f"<{r.tparams.join(", ")}>"
+    end
+    sig = f"rule {r.name}{tp}({ps.join(", ")})"
     if r.ret_ty != ""
         sig = f"{sig} {ast.show_types(r.ret_ty)}"
     end

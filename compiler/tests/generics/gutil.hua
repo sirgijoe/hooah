@@ -1,5 +1,11 @@
-rule helper(x Int) Int
+use gsub
+
+rule _priv_double(x Int) Int
     x * 2
+end
+
+rule helper(x Int) Int
+    _priv_double(x)
 end
 
 rule first<T>(xs [T]) T?
@@ -20,4 +26,9 @@ end
 rule wrap_helper<T>(x T, n Int) Int
     _ = x
     helper(n)
+end
+
+rule wrap_private<T>(x T, n Int) Int
+    _ = x
+    _priv_double(n) + gsub.sub_scale(1)
 end

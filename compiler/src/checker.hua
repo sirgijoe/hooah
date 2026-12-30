@@ -9451,8 +9451,23 @@ rule _subst_ty(ty Text, subs {Text: Text}) Text
         end
         return "{" + _subst_ty(inner, subs) + "}"
     end
+    if ast.is_cell_ty(t)
+        return ast.cell_ty(_subst_ty(ast.cell_inner(t), subs))
+    end
     if t.starts_with("Cell<") and t.ends_with(">")
         return "Cell<" + _subst_ty(t[5..(t.len - 1)], subs) + ">"
+    end
+    if t.starts_with("rule(=") and t.ends_with(")")
+        rt = ast.rule_ty_parts(t)
+        nps = [Text]()
+        each rp from rt.params
+            nps.add(_subst_ty(rp, subs))
+        end
+        res_t = ast.rule_ty(nps, _subst_ty(rt.ret, subs), _subst_ty(rt.err, subs))
+        if rt.action
+            return "rule(=*" + res_t.after("rule(=")
+        end
+        return res_t
     end
     t
 end
@@ -9504,8 +9519,25 @@ rule _unify_ty(pat Text, actual Text, tparams [Text], ur UnifyRes, ln Int, rname
         end
         return ur
     end
+    if ast.is_cell_ty(p) and ast.is_cell_ty(a)
+        return _unify_ty(ast.cell_inner(p), ast.cell_inner(a), tparams, ur, ln, rname)
+    end
     if p.starts_with("Cell<") and p.ends_with(">") and a.starts_with("Cell<") and a.ends_with(">")
         return _unify_ty(p[5..(p.len - 1)], a[5..(a.len - 1)], tparams, ur, ln, rname)
+    end
+    if p.starts_with("rule(=") and p.ends_with(")") and a.starts_with("rule(=") and a.ends_with(")")
+        prt = ast.rule_ty_parts(p)
+        art = ast.rule_ty_parts(a)
+        if prt.params.len == art.params.len
+            each pi from 0..prt.params.len
+                ur = _unify_ty(prt.params[pi], art.params[pi], tparams, ur, ln, rname)
+            end
+            ur = _unify_ty(prt.ret, art.ret, tparams, ur, ln, rname)
+            if prt.err != "" and art.err != ""
+                ur = _unify_ty(prt.err, art.err, tparams, ur, ln, rname)
+            end
+        end
+        return ur
     end
     pbi = _top_bang(p)
     abi = _top_bang(a)
@@ -9541,9 +9573,53 @@ rule _mangle_ty(ty Text) Text
             out += "_A_"
         else if ch == ">"
             out += "_Z"
+        else if ch == "="
+            out += "_EQ_"
+        else if ch == "|"
+            out += "_P_"
+        else if ch == "^"
+            out += "_X_"
+        else if ch == "~"
+            out += "_T_"
+        else if ch == "*"
+            out += "_ST_"
+        else if ch == ","
+            out += "_K_"
+        else if ch == "/"
+            out += "_S_"
+        else if ch == "\\"
+            out += "_BS_"
+        else if ch == ";"
+            out += "_SC_"
+        else if ch == "("
+            out += "_LP_"
+        else if ch == ")"
+            out += "_RP_"
+        else if ch == " "
+            out += "_SP_"
+        else
+            out += "_U_"
         end
     end
     out
+end
+
+rule _mono_hash(s Text) Text
+    // Deterministic 53-bit-safe polynomial hash for shortening long mangled suffixes (> 48 chars).
+    h1 = 5381
+    h2 = 2166136261
+    each ch from s.chars
+        c = ch.codes[0]
+        h1 = ((h1 * 33) + c) % 2147483647
+        h2 = ((h2 * 16777619) + c) % 2147483647
+    end
+    if h1 < 0
+        h1 = -h1
+    end
+    if h2 < 0
+        h2 = -h2
+    end
+    f"h{h1}_{h2}"
 end
 
 rule _mono_name(src_mod Text, rname Text, tparams [Text], subs {Text: Text}) Text
@@ -9551,11 +9627,52 @@ rule _mono_name(src_mod Text, rname Text, tparams [Text], subs {Text: Text}) Tex
     each tp from tparams
         parts.add(_mangle_ty(subs[tp]))
     end
+    suf = parts.join("__")
+    if suf.len > 48
+        suf = _mono_hash(suf)
+    end
     pre = ""
     if src_mod != ""
         pre = f"{src_mod}__G_"
     end
-    f"{pre}{rname}__M_{parts.join("__")}"
+    f"{pre}{rname}__M_{suf}"
+end
+
+rule _count_insts(prog ast.ProgramAst, rname Text) Int
+    pre = f"{rname}__M_"
+    n = 0
+    each r from prog.rules
+        if r.name.starts_with(pre)
+            n += 1
+        end
+    end
+    n
+end
+
+rule _resolve_mono_collision(prog ast.ProgramAst, mname Text, rd_line Int) Text
+    cand = mname
+    tries = 0
+    while tries < 32
+        clash = false
+        each r from prog.rules
+            if r.name == cand and r.line != rd_line
+                clash = true
+                break
+            end
+        end
+        if not clash
+            return cand
+        end
+        cand += "_g"
+        tries += 1
+    end
+    cand
+end
+
+rule _ty_mentions_param(ty Text, tp Text) Bool
+    probe = {Text: Text}()
+    probe[tp] = "__TP_PROBE__"
+    _subst_ty(ty, probe).contains("__TP_PROBE__")
 end
 
 rule _prog_has_rule(prog ast.ProgramAst, nm Text) Bool
@@ -10021,22 +10138,37 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
     end
     each ai from 0..args.len
         aty = prog.exprs[args[ai]].ty
-        pty = _subst_ty(rd.params[ai].ty, ur.subs)
+        raw_pty = rd.params[ai].ty
         if src_mod != ""
-            pty = _qualify_ty(src_mod, src, pty)
+            raw_pty = _qualify_ty(src_mod, src, raw_pty)
         end
+        pty = _subst_ty(raw_pty, ur.subs)
         if not _type_compat(aty, pty)
             prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{dname}` expects {pty}, found {aty}{_hold_hint(aty, pty)}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
         end
     end
-    mname = _mono_name(src_mod, rd.name, rd.tparams, ur.subs)
-    if mname.len > 120
-        prog.errors.add(f"line {ln}: generic rule `{dname}` instantiation name exceeded maximum depth")
-        return MonoCallRes(prog, "?")
+    mname = _mono_name("", rd.name, rd.tparams, ur.subs)
+    if src_mod == ""
+        mname = _resolve_mono_collision(prog, mname, rd.line)
+        if not _prog_has_rule(prog, mname) and _count_insts(prog, rd.name) >= 32
+            prog.errors.add(f"line {ln}: generic rule `{dname}` exceeded maximum instantiations (32); reduce type combinations or polymorphic recursion")
+            return MonoCallRes(prog, "?")
+        end
+        prog = _mono_instantiate(src, prog, rd, mname, ur.subs, "")
+        prog.exprs[callee] = ast.ExprNode(ast.EIdent(mname), prog.exprs[callee].line, "")
+    else
+        mname = _resolve_mono_collision(src, mname, rd.line)
+        // Defer cross-module instantiation to check_bundle so it runs inside `src_mod`'s own scope (private helpers, uses, types).
+        xparams = [ast.ParamDecl]()
+        each tp_x from rd.tparams
+            xparams.add(ast.ParamDecl(tp_x, ur.subs[tp_x]))
+        end
+        prog.rules.add(ast.RuleDecl("__XMONO__", xparams, mname, src_mod, [Int](), ln, 0, [rd.name, env.mod_name]))
+        when prog.exprs[callee].kind
+            ast.EField(cb_id, _) => prog.exprs[callee] = ast.ExprNode(ast.EField(cb_id, mname), prog.exprs[callee].line, "")
+            _ => prog.exprs[callee] = ast.ExprNode(ast.EIdent(mname), prog.exprs[callee].line, "")
+        end
     end
-    prog = _mono_instantiate(src, prog, rd, mname, ur.subs, src_mod)
-    // Rewrite callee to the concrete monomorphized rule in `prog` and strip trailing type_arg from arg_names.
-    prog.exprs[callee] = ast.ExprNode(ast.EIdent(mname), prog.exprs[callee].line, "")
     clean_an = [Text]()
     each ai from 0..args.len
         if ai < arg_names.len
@@ -10046,18 +10178,78 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
         end
     end
     prog.exprs[call_id] = ast.ExprNode(ast.ECall(callee, args, clean_an), prog.exprs[call_id].line, "")
-    rty = _subst_ty(rd.ret_ty, ur.subs)
-    ety = _subst_ty(rd.err_ty, ur.subs)
+    raw_rty = rd.ret_ty
+    raw_ety = rd.err_ty
     if src_mod != ""
-        rty = _qualify_ty(src_mod, src, rty)
-        if ety != ""
-            ety = _qualify_ty(src_mod, src, ety)
+        raw_rty = _qualify_ty(src_mod, src, raw_rty)
+        if raw_ety != ""
+            raw_ety = _qualify_ty(src_mod, src, raw_ety)
         end
     end
+    rty = _subst_ty(raw_rty, ur.subs)
+    ety = _subst_ty(raw_ety, ur.subs)
     if ety != ""
         return MonoCallRes(prog, f"{rty}!{ety}")
     end
     MonoCallRes(prog, rty)
+end
+
+rule _check_instantiated_rules(mod_name Text, prog ast.ProgramAst, env Env, start_idx Int) ast.ProgramAst
+    ridx = start_idx
+    while ridx < prog.rules.len
+        r = prog.rules[ridx]
+        ridx += 1
+        if r.tparams.len > 0 or r.name == "__XMONO__"
+            continue
+        end
+        env.rules[r.name] = r
+        n_err_before_r = prog.errors.len
+        renv = env
+        renv.cur_rule = r.name
+        renv.cur_ret = r.ret_ty
+        renv.cur_err = r.err_ty
+        renv.resvars = _collect_result_vars(prog, r.body)
+        each pm from r.params
+            renv.names[pm.name] = pm.ty
+        end
+        eff_ret = r.ret_ty
+        if r.err_ty != ""
+            eff_ret = f"{r.ret_ty}!{r.err_ty}"
+        end
+        prog = _check_block(prog, renv, r.body, eff_ret)
+        prog = _check_last_defer(prog, r.body, f"the rule `{r.name}`", {Text: Int}())
+        prog = _dropped_results(prog, r.body, (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != "")
+        prog = _coerce_tail(prog, r.body, eff_ret)
+        prog = _float_inits(prog, renv, r.body)
+        value_rule = r.ret_ty != "Nothing" and r.ret_ty != ""
+        prog = _walk_flow(prog, r.body, false, r.name, value_rule, eff_ret)
+        prog = _check_dropped(prog, r.body, true, eff_ret.contains("!"), eff_ret != "Nothing", r.name)
+        if value_rule and r.body.len > 0
+            last_sid = r.body[r.body.len - 1]
+            if last_sid >= 0 and last_sid < prog.stmts.len
+                when prog.stmts[last_sid].kind
+                    ast.SExpr(lex) =>
+                        if lex >= 0 and lex < prog.exprs.len
+                            lty = prog.exprs[lex].ty
+                            if not _type_compat(lty, eff_ret) and not _bare_for_opt(lty, eff_ret)
+                                prog.errors.add(f"line {prog.stmts[last_sid].line}: rule `{r.name}` returns {lty}, expected {eff_ret}")
+                            end
+                        end
+                    _ => _ = 0
+                end
+            end
+            prog = _check_paths(prog, renv, r.body, r.name, eff_ret, r.line, true)
+        end
+        if eff_ret.contains("!")
+            prog = _check_tail_block(prog, r.body, r.name, eff_ret)
+        end
+        if r.name.contains("__M_") and prog.errors.len > n_err_before_r
+            each ei_r from n_err_before_r..prog.errors.len
+                prog.errors[ei_r] = ast.show_types(prog.errors[ei_r] + f" (in generic instantiation `{r.name}`)")
+            end
+        end
+    end
+    prog
 end
 
 rule _build_env(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}) Env
@@ -11174,6 +11366,9 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         end
     end
     each ur from prog.rules
+        if ur.name == "main" and ur.tparams.len > 0
+            prog.errors.add(f"line {ur.line}: `main` cannot have type parameters")
+        end
         dsubs = {Text: Text}()
         seen_tp = [Text]()
         each tp_u from ur.tparams
@@ -11184,6 +11379,15 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             end
             seen_tp.add(tp_u)
             dsubs[tp_u] = "Int"
+            in_param = false
+            each up_chk from ur.params
+                if _ty_mentions_param(up_chk.ty, tp_u)
+                    in_param = true
+                end
+            end
+            if not in_param and ur.name != "main"
+                prog.errors.add(f"line {ur.line}: type parameter `{tp_u}` of rule `{ur.name}` does not appear in any parameter type, so it cannot be inferred at a call")
+            end
         end
         each up from ur.params
             upty = _subst_ty(up.ty, dsubs)
@@ -11460,6 +11664,105 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
             bundle.errors.add(f"{m.name}: {e}")
         end
     end
+    // Resolve deferred cross-module generic instantiations inside their defining module's own scope.
+    xpass = 0
+    while xpass < 16
+        xpass += 1
+        reqs = [ast.RuleDecl]()
+        each idx from 0..bundle.modules.len
+            m = bundle.modules[idx]
+            kept = [ast.RuleDecl]()
+            found_x = false
+            each r from m.prog.rules
+                if r.name == "__XMONO__"
+                    reqs.add(r)
+                    found_x = true
+                else
+                    kept.add(r)
+                end
+            end
+            if found_x
+                p2 = m.prog
+                p2.rules = kept
+                mods[m.name] = p2
+                bundle.modules[idx] = ast.LoadedModule(m.name, p2, m.origin, m.file)
+            end
+        end
+        if reqs.len == 0
+            break
+        end
+        each xreq from reqs
+            tmod = xreq.err_ty
+            mname = xreq.ret_ty
+            orig_rn = xreq.tparams[0]
+            caller_mod = xreq.tparams[1]
+            if not mods.contains(tmod)
+                continue
+            end
+            tprog = mods[tmod]
+            if _prog_has_rule(tprog, mname)
+                continue
+            end
+            found_rd = false
+            rd_idx = -1
+            each ri from 0..tprog.rules.len
+                if tprog.rules[ri].name == orig_rn and tprog.rules[ri].tparams.len > 0
+                    found_rd = true
+                    rd_idx = ri
+                    break
+                end
+            end
+            if not found_rd
+                continue
+            end
+            subs = {Text: Text}()
+            each xp from xreq.params
+                cty = xp.ty
+                if cty.contains(f"{tmod}.")
+                    cty = cty.replace(f"{tmod}.", "")
+                end
+                subs[xp.name] = cty
+            end
+            start_r = tprog.rules.len
+            err_before = tprog.errors.len
+            tprog = _mono_instantiate(tprog, tprog, tprog.rules[rd_idx], mname, subs, "")
+            tenv = _build_env(tmod, tprog, mods)
+            tenv.caps = caps
+            each u from tprog.uses
+                if tenv.mods.contains(u)
+                    ftys = _mod_const_types(tenv.mods[u], u, tenv.mods, 0)
+                    each key from ftys.keys
+                        tenv.mod_consts[key] = ftys[key]
+                    end
+                end
+            end
+            // Allow caller-defined types passed as concrete type arguments (e.g. `Point` in `entry`) inside `[T]()`.
+            if mods.contains(caller_mod)
+                cp = mods[caller_mod]
+                each cd from cp.datas
+                    if not tenv.datas.contains(cd.name)
+                        tenv.datas[cd.name] = cd
+                    end
+                end
+                each cc from cp.choices
+                    if not tenv.choices.contains(cc.name)
+                        tenv.choices[cc.name] = cc
+                    end
+                end
+            end
+            tprog = _check_instantiated_rules(tmod, tprog, tenv, start_r)
+            mods[tmod] = tprog
+            each tidx from 0..bundle.modules.len
+                if bundle.modules[tidx].name == tmod
+                    tm = bundle.modules[tidx]
+                    bundle.modules[tidx] = ast.LoadedModule(tm.name, tprog, tm.origin, tm.file)
+                end
+            end
+            each ei from err_before..tprog.errors.len
+                bundle.errors.add(f"{tmod}: {tprog.errors[ei]}")
+            end
+        end
+    end
     if bundle.errors.len == 0
         each lm from bundle.modules
             each lc from _lost_changes(lm.name, lm.prog, mods, caps)
@@ -11474,6 +11777,9 @@ end
 rule _lost_changes(modn Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}, caps {Text: Text}) [Text]
     res = [Text]()
     each r from prog.rules
+        if r.tparams.len > 0 or r.name == "__XMONO__"
+            continue
+        end
         if r.body.len > 0
             value_rule = (r.ret_ty != "" and r.ret_ty != "Nothing") or r.err_ty != ""
             sids = _rule_stmts(prog, r.body)

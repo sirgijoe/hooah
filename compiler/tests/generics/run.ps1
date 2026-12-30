@@ -14,19 +14,19 @@ function Hua([string]$line) { $script:out = @(& cmd /c "`"$Hua`" $line 2>&1" | F
 function Ok($good, $what) { $script:n++; if (-not $good) { Write-Host "FAIL generics (Windows): ${what}: exit $($script:rc): $((($script:out) | Select-Object -First 6) -join ' | ')"; $script:fail = 1 } }
 
 Hua "test `"$D\app.hua`""
-Ok ($rc -eq 0 -and $all.Contains("19 examples: 19 passed, 0 failed")) "test app.hua"
+Ok ($rc -eq 0 -and $all.Contains("21 examples: 21 passed, 0 failed")) "test app.hua"
 
 Hua "run `"$D\app.hua`""
-Ok ($rc -eq 0 -and $out[-1] -ceq "100 8 hi-hi 6") "run app.hua (cross-module helper = 6, not 300)"
+Ok ($rc -eq 0 -and $out[-1] -ceq "100 8 hi-hi 6 18") "run app.hua (cross-module helper=6, private+transitive=18)"
 
 Hua "outline `"$D\app.hua`""
 Ok ($rc -eq 0 -and $all.Contains("rule id<T>(x T) T")) "outline shows <T> on generic rule"
 
 # Cross-module generic rule when caller has NO helper of its own
-Copy-Item "$D\gutil.hua" "$T\gutil.hua"
-Put "$T\no_helper.hua" "use gutil`nrule main(sys)`n    sys.print(f`"{gutil.wrap_helper(1, 3)}`")`nend`n"
+Copy-Item "$D\gutil.hua", "$D\gsub.hua" "$T\"
+Put "$T\no_helper.hua" "use gutil`nrule main(sys)`n    sys.print(f`"{gutil.wrap_helper(1, 3)} {gutil.wrap_private(1, 4)}`")`nend`n"
 Hua "run `"$T\no_helper.hua`""
-Ok ($rc -eq 0 -and $out[-1] -ceq "6") "cross-module generic without caller helper"
+Ok ($rc -eq 0 -and $out[-1] -ceq "6 18") "cross-module generic (public + private + transitive use) without caller helper"
 
 # Finding 3: less-than + greater-than before ( must not parse as generic call
 Put "$T\less_than.hua" "rule both(x Bool, y Bool) Bool`n    x and y`nend`nrule main(sys)`n    a = 1`n    b = 2`n    sys.print(f`"{both(a < b, b > (a + 0))}`")`nend`n"
