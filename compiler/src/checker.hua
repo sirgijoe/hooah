@@ -6384,6 +6384,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     ty = "json.Value"
                 else if bt == "StdMod:event" and fname in ["Stop", "Idle"]
                     ty = "event.Event"
+                else if bt == "StdMod:math" and fname in ["pi", "e"]
+                    ty = "Float"
                 else if bt.starts_with("StdMod:")
                     ty = "Method"
                 else if bt == "json.Value"

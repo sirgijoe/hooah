@@ -14,7 +14,9 @@ rule t_empty() Bool
     each i from 5..5
         n = n + 1
     end
-    each i from 7..3
+    lo = 7
+    hi = 3
+    each i from lo..hi
         n = n + 1
     end
     n == 0

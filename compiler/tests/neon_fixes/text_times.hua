@@ -1,0 +1,3 @@
+rule main(sys)
+    sys.print("a" * 3)
+end

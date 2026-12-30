@@ -1,0 +1,13 @@
+use math
+
+rule pies() Bool
+    math.pi > 3.14 and math.e > 2.71
+end
+
+rule main(sys)
+    sys.print(math.pi)
+end
+
+>> pies()
+>> "\u{a0}hi\u{3000}".trim == "hi"
+>> [3, 1, 2].sorted == [1, 2, 3]

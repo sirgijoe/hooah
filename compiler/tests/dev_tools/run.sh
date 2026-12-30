@@ -106,5 +106,12 @@ printf '>> (1) == 3\nrule inc(x Int) Int\n    x + 1\nend\n' >"$T/lab.hua"; "$ROO
 grep -q '^FAIL lab.hua: ' "$T/lab.txt" || bad "a failing example does not name its file: $(grep FAIL "$T/lab.txt" | head -n 1)"
 "$ROOT/hua.sh" check compiler/tests/py_hints/map_get_default.hua >"$T/mg.txt" 2>&1; [ "$(tail -n 1 "$T/mg.txt")" = "1 error(s)" ] || bad "m.get(k, 0) is not one error: $(tr '\n' '|' <"$T/mg.txt" | head -c 300)"
 "$ROOT/hua.sh" check compiler/tests/py_hints/errors_capped.hua >"$T/ec.txt" 2>&1; [ "$(grep -c 'unknown name' "$T/ec.txt")" -eq 5 ] && grep -q '^7 error(s), 5 shown$' "$T/ec.txt" || bad "errors not capped at 5: $(tr '\n' '|' <"$T/ec.txt" | head -c 300)"
+# 16 `hua lsp` answers initialize and reports a type error for an opened file
+lsp_send() { printf 'Content-Length: %d\r\n\r\n%s' "${#1}" "$1"; }
+{ lsp_send '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
+  lsp_send '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///x.hua","text":"rule main(sys)\n    sys.print(1 + true)\nend\n"}}}'
+  lsp_send '{"jsonrpc":"2.0","id":2,"method":"shutdown"}'; lsp_send '{"jsonrpc":"2.0","method":"exit"}'; } | "$H" lsp >"$T/lsp.out" 2>&1
+grep -aq '"capabilities"' "$T/lsp.out" || bad "lsp initialize: $(head -c 300 "$T/lsp.out")"
+grep -aq 'publishDiagnostics' "$T/lsp.out" && grep -aq 'needs Int or Float' "$T/lsp.out" || bad "lsp diagnostics: $(head -c 600 "$T/lsp.out")"
 [ $fail -eq 0 ] && echo "dev_tools: ok ($n files formatted)"
 exit $fail

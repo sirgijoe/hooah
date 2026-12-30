@@ -56,9 +56,11 @@ Blocks do **not** rely on indentation to close; every compound header closes wit
 ## 5. Control Flow & Tests
 - **Parameters are copies:** a list, map, set or record parameter changed in a rule does not change at the call. A change nobody can see is a check error: the parameter (for a record, the changed field) is not read after it, or a call that drops the result goes to a rule without capabilities that changes the variable it was given. An `each` item, a name a `when` arm binds and a local copied from a place (`first = xs[0]`, `it = m.get(k).or(d)`) follow the same rule: changed and then used is legal, changed and never read is an error that names the place to change.
 - **Conditionals:** `if cond` / `else if cond` / `else` ... `end`.
-- **Loops:** `while cond ... end`, `each x from xs ... end`, `each i from 0..n ... end`, `each x from f ... end`, `break`, `continue`.
+- **Loops:** `while cond ... end`, `each x from xs ... end`, `each i from 0..n ... end`, `each x from f ... end`, `break`, `continue`. A range written with two literals that runs downward (`10..0`) is a check error; a range from variables that runs downward runs zero times.
 - **Values that hold a capability:** a type with a capability in it at any depth is treated as a capability: no `==`, order, membership, sort key, map key or JSON, and no per-item rule takes it (`.map`, `.keep`, `.any`, `.all`, `.sorted(rule)`, `.fold`). Its plain fields can be used for all of these.
 - **Cleanup:** `defer <call>` runs the call (a rule, or a method of a capability) when its enclosing block ends, on every way out except a fault and `sys.exit`; last `defer` first; receiver and arguments are evaluated on the `defer` line; its result and failure are dropped. `check` warns when the call can fail; `defer _ = <call>` drops the failure on purpose, runs the same, and is an error when the call cannot fail. A `defer` that is the last statement of its block is an error (it would run at once). `defer` is a word only at the start of a statement with a name after it.
+- **Unicode in `.trim`:** `.trim` also removes Unicode spaces (no-break space, ideographic space and the like), not only ASCII ones.
+- **Fused `map` / `keep` / `fold`:** a chain may run as one loop, so when more than one item would fault, the fault reported can be a different one from running each step over the whole list first.
 - **Pattern matching (`when`):**
   ```text
   when res

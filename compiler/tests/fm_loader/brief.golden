@@ -1,8 +1,8 @@
 #### brief
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -14,7 +14,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -23,8 +23,8 @@
 #### topic core_brief
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -36,7 +36,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -45,8 +45,8 @@
 #### topic core_notes
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -58,7 +58,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -67,8 +67,8 @@
 #### topic data
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -80,7 +80,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -92,8 +92,8 @@
 #### topic when
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -105,7 +105,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -117,8 +117,8 @@
 #### topic use
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -130,7 +130,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -142,8 +142,8 @@
 #### topic result
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -155,7 +155,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -167,8 +167,8 @@
 #### topic defer
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -180,7 +180,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -192,8 +192,8 @@
 #### topic lists
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -205,7 +205,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -217,8 +217,8 @@
 #### topic round
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -230,7 +230,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -242,8 +242,8 @@
 #### topic peritem
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -255,7 +255,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -267,8 +267,8 @@
 #### topic rulevalues
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -280,7 +280,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -292,8 +292,8 @@
 #### topic inline
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -305,7 +305,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -314,11 +314,11 @@
 
 ## FM Containers & Sorting
 - Inline rules: `x => e`, `(a, b) => e`, `() => e`, one expression. Types come from the place it goes to; else write them: `f = (x Int) => x + n`. Outer locals are copied when it is made and cannot be changed inside. `action(Int)` is a rule value that may hold a capability: `Button("go", n => out.print(n))` with a field `on_press action(Int)`. `each x from f` calls `f`, a `rule() T?` or `action() T?`, until it gives `Absent`; `each x from f?` when it can fail.
-#### topic cell
+#### topic generics
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -330,7 +330,32 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
+  - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
+  - Bind side-effect calls (`v = xs.pop()`) first.
+  - Inline rules: `xs.keep(x => x > n)`, `.map`, `.any`, `.all`, `xs.fold(0, (a, x) => a + x)`.
+  - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
+
+## FM Containers & Sorting
+- Generic rules: `rule first<T>(xs [T]) T?`, `rule get_or<K, V>(m {K: V}, k K, d V) V`. Type arguments are inferred from call arguments (`first([1, 2])`, `first([Int]())`). Monomorphized to specialized native code per concrete type; works across `use` modules.
+#### topic cell
+## FM Core (Always Loaded)
+- **Syntax & Blocks:**
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
+  - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
+  - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
+  - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
+- **Types & Values:**
+  - `Int` (64-bit), `Float` (64-bit), `Bool` (`true`/`false`), `Text`, `Nothing`, `[T]`, `{K: V}`, `{T}` (set), `T?`, `T fails E`.
+  - `/` ALWAYS returns `Float`; use `div` for integer division. `%` keeps dividend sign. Hex `0xff`. No exponent literals (`1e3` -> `1000.0`).
+  - `Int` assigned to `Float` converts; a variable keeps one type. Empty `[]`, `{}`, `Absent` need a first store or `[T]()` / `{K: V}()`.
+  - Text: `+` or `f"...{expr}..."`. Conversions: `Text(v)`, `Float(n)`, `Int(s)` -> `Int?`, `Float(s)` -> `Float?`.
+- **Control Flow & Traps:**
+  - `if` is a statement, not a value. Value-returning rules must return on every path.
+  - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -342,8 +367,8 @@
 #### topic sorting
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -355,7 +380,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -367,8 +392,8 @@
 #### topic maps
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -380,7 +405,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -392,8 +417,8 @@
 #### topic sets
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -405,7 +430,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -417,8 +442,8 @@
 #### topic bytes
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -430,7 +455,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -442,8 +467,8 @@
 #### topic buffer
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -455,7 +480,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -467,8 +492,8 @@
 #### topic text
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -480,7 +505,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -493,8 +518,8 @@
 #### topic io
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -506,7 +531,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -518,8 +543,8 @@
 #### topic appdir
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -531,7 +556,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -543,8 +568,8 @@
 #### topic fs
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -556,7 +581,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -568,8 +593,8 @@
 #### topic fsstream
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -581,7 +606,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -594,8 +619,8 @@
 #### topic path
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -607,7 +632,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -619,8 +644,8 @@
 #### topic time
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -632,7 +657,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -644,8 +669,8 @@
 #### topic rand
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -657,7 +682,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -669,8 +694,8 @@
 #### topic json
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -682,7 +707,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -694,8 +719,8 @@
 #### topic csv
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -707,7 +732,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -719,8 +744,8 @@
 #### topic regex
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -732,7 +757,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -744,8 +769,8 @@
 #### topic http
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -757,7 +782,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -769,8 +794,8 @@
 #### topic proc
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -782,7 +807,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -794,8 +819,8 @@
 #### topic net
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -807,7 +832,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -819,8 +844,8 @@
 #### topic local
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -832,7 +857,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -844,8 +869,8 @@
 #### topic signal
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -857,7 +882,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -869,8 +894,8 @@
 #### topic event
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -882,7 +907,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -895,8 +920,8 @@
 #### topic dialogs
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -908,7 +933,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -920,8 +945,8 @@
 #### topic hash
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -933,7 +958,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -945,8 +970,8 @@
 #### topic math
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -958,7 +983,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -970,8 +995,8 @@
 #### topic bits
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -983,7 +1008,7 @@
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1001,8 +1026,8 @@ end
 #### topic ai
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1014,7 +1039,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1026,8 +1051,8 @@ end
 #### topic gzip
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1039,7 +1064,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1051,8 +1076,8 @@ end
 #### topic env
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1064,7 +1089,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1076,8 +1101,8 @@ end
 #### topic keyring
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1089,7 +1114,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1101,8 +1126,8 @@ end
 #### topic sound
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1114,7 +1139,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1126,8 +1151,8 @@ end
 #### topic ui
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1139,7 +1164,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1151,8 +1176,8 @@ end
 #### topic commands
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1164,7 +1189,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1176,8 +1201,8 @@ end
 #### topic native
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1189,7 +1214,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1203,8 +1228,8 @@ end
 #### topic history
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1216,7 +1241,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1228,8 +1253,8 @@ end
 #### file core_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1241,7 +1266,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1250,8 +1275,8 @@ end
 #### file local_bits
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1263,7 +1288,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1272,8 +1297,8 @@ end
 #### file math_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1285,7 +1310,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1300,8 +1325,8 @@ end
 #### file sys_files_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1313,7 +1338,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1325,8 +1350,8 @@ end
 #### file proc_only
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1338,7 +1363,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1361,8 +1386,8 @@ end
 #### file fstring_method
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1374,7 +1399,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.
@@ -1387,8 +1412,8 @@ end
 #### file filetool
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**
-  - `rule name(x Int, y Text) Text ... end` (omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
-  - `data Item ... end`, `choice Status ... end`, top-level `UPPER = value`, leading `_` = file-private.
+  - `rule name(x Int, y Text) Text` or generic `rule first<T>(xs [T]) T?` (body on next lines, closed with `end`; omit return for `Nothing`; `fails E` for fallible). Entry: `rule main(sys)` or `fails Text` (`sys.args[0]`, `sys.print`, `sys.warn`, `sys.exit(n)`, `Pass(Nothing)`).
+  - `data Item` / `choice Status` (fields/variants on next lines, closed with `end`), top-level `UPPER = value`, leading `_` = file-private.
   - Multi-file: `use util` loads util.hua from the nearest `hua.toml` folder, or the entry folder if none exists. Call `util.rule(...)`, `util.CONST`.
   - `end` closes `rule`, `data`, `choice`, `if`/`else if`/`else`, `while`, `each`, `when`. Statements end at newlines; lines continue in `()`, `[]`, `{}`.
   - Comments: `//` only (`#` and `--` are errors; `a // b` is rejected: use `a div b`).
@@ -1400,7 +1425,7 @@ end
 - **Control Flow & Traps:**
   - `if` is a statement, not a value. Value-returning rules must return on every path.
   - `fails E` rules return `Pass(v)` or `Fail(e)` (never bare `T`); propagate with `?`.
-  - `each x from xs ... end`, `each i from 0..n ... end` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
+  - Loops (body on next lines, closed with `end`): `each x from xs`, `each i from 0..n` (`n` excluded; `xs[a..b]` excludes `b`). No shadowing in `each`/`when`.
   - `return x` exits early; `break`/`continue` in loops; `defer f(x)`; Bool: `and` `or` `not`.
   - Properties have no `()` (`s.trim`, `xs.len`). `.remove(k)` is for maps; `.remove_at(i)` for lists. `.pop()` gives `T?` (`xs.pop().or(d)`). In-place `.add`/`.pop`/`.remove_at` only on a variable, field or item.
   - Bind side-effect calls (`v = xs.pop()`) first.

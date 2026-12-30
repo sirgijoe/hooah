@@ -1,0 +1,8 @@
+rule main(sys)
+    a = 1
+    if a == 0
+        sys.print(a)
+    elif a == 1
+        sys.print(a)
+    end
+end

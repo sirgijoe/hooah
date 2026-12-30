@@ -1,0 +1,6 @@
+rule main(sys)
+    a = 1
+    match a
+        1 => sys.print(a)
+    end
+end

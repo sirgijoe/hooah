@@ -28,7 +28,7 @@ printf 'rule go(xs [Int], ys [Int]) [Int]\n    xs.map(i => ys[i])\nend\n\nrule m
 sh "$HS" run "$T/flt.hua" >"$T/o" 2>&1; has "$T/o" "R803" "a fault inside an inline rule"; has "$T/o" "(line 2) <- go" "the trace of a fault inside an inline rule"
 # one that captures nothing costs what a named rule costs: no closure is made
 printf 'rule go(xs [Int]) [Int]\n    xs.map(i => i + 1).keep(i => i > 1)\nend\n>> go([1]) == [2]\n' >"$T/none.hua"
-"$ROOT/bin/hua" test "$T/none.hua" "$T/none.c" >/dev/null 2>&1; hasnt "$T/none.c" "hua_closure(" "no capture"; has "$T/none.c" "hua_list_map_fn(" "no capture"
+"$ROOT/bin/hua" test "$T/none.hua" "$T/none.c" >/dev/null 2>&1; hasnt "$T/none.c" "hua_closure(" "no capture"; has "$T/none.c" "hua_list_map_ii(" "no capture"
 
 # the tools: a parameter of an inline rule is its own name, a rule called in one is a use
 mkdir "$T/p"; cp $D/tools/*.hua "$T/p/"; : >"$T/p/hua.toml"; A="$T/p/app.hua"

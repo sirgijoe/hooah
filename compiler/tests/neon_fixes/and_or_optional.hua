@@ -1,0 +1,4 @@
+rule main(sys)
+    m = {"a": true}
+    sys.print(m.get("a") or false)
+end

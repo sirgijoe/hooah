@@ -2889,3 +2889,14 @@ reject	compiler/tests/type_holes/key_json.hua	a map key must be Text or Int, fou
 reject	compiler/tests/type_holes/set_in_list_type.hua	a set holds Text or Int items, not P;
 reject	compiler/tests/type_holes/set_in_map_type.hua	a set holds Text or Int items, not Float;
 reject	compiler/tests/type_holes/set_json.hua	a set holds Text or Int items, not Bool;
+reject	compiler/tests/neon_fixes/and_or_optional.hua	needs Bool operands
+reject	compiler/tests/neon_fixes/empty_range.hua	is empty because
+reject	compiler/tests/neon_fixes/text_times.hua	use `.repeat(n)`
+reject	compiler/tests/neon_fixes/msg_let.hua	has no `let` keyword
+reject	compiler/tests/neon_fixes/msg_elif.hua	write `else if`
+reject	compiler/tests/neon_fixes/msg_match.hua	write `when`
+pass	compiler/tests/neon_fixes/fixes.hua
+pass	compiler/src/lsp.hua
+pass	compiler/tests/generics/app.hua
+pass	compiler/tests/generics/gsub.hua
+pass	compiler/tests/generics/gutil.hua
