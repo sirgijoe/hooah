@@ -9448,7 +9448,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
     // A variable still open at the end of its block (an empty list or map, or `Absent`, that nothing has filled in) is an error:
     // later code could put anything into it.
     each dn from declared.keys
-        if prog.errors.len == 0 and env.names.contains(dn) and _top_bang(env.names[dn]) < 0 and (_open_ty(env.names[dn]) or _has_unknown(env.names[dn])) and not env.cur_rule.starts_with("__genpre__")
+        if prog.errors.len == 0 and env.names.contains(dn) and (_open_ty(env.names[dn]) or ((env.names[dn].contains("[") or env.names[dn].contains("{")) and _has_unknown(env.names[dn]))) and not env.cur_rule.starts_with("__genpre__")
             dty = env.names[dn]
             dfix = f"write `{dn} = [Int]()` (or the item type you mean)"
             if dty.contains("{")
