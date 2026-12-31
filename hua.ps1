@@ -28,15 +28,22 @@ function Format-WinArg([string]$Arg) {
     [void]$sb.Append('"')
     return $sb.ToString()
 }
-function Invoke-NativeExact([string]$Exe, [string[]]$ArgList, [switch]$CaptureStdout) {
+function Invoke-NativeExact([string]$Exe, [string[]]$ArgList, [switch]$CaptureStdout, [switch]$Inherit) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Exe
     $psi.WorkingDirectory = (Get-Location).Path
     $psi.Arguments = (($ArgList | ForEach-Object { Format-WinArg $_ }) -join ' ')
     $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    if (-not $Inherit) {
+        $psi.RedirectStandardOutput = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    }
     $p = [System.Diagnostics.Process]::Start($psi)
+    if ($Inherit) {
+        $p.WaitForExit()
+        $script:NativeExitCode = $p.ExitCode
+        return
+    }
     if ($CaptureStdout) {
         $out = $p.StandardOutput.ReadToEnd()
         $p.WaitForExit()
@@ -704,7 +711,12 @@ try {
         # group 15c: a failing `test` ends with one `hua diagnose` hint line (HUA_TEST_HINT=0: none). UNTESTED-WIN
         if ($Command -eq "test" -and -not $Fuzz -and $code -ne 124 -and $env:HUA_TEST_HINT -ne "0" -and $so -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$') { Write-Host "hint: run hua diagnose $EntryHua to group failures by rule" }
     } else {
-        Invoke-NativeExact $Built $PassArgs
+        # Started with -File (hua.cmd, hua.exe), nothing in PowerShell can be reading the output: give the program our own
+        # standard output, so its bytes arrive as written. Otherwise read lines, so `$x = .\hua.ps1 run ..` still works.
+        $argv = [Environment]::GetCommandLineArgs()
+        $at = 0..($argv.Count - 1) | Where-Object { $argv[$_] -eq "-File" } | Select-Object -First 1
+        $asFile = $null -ne $at -and $argv.Count -gt $at + 1 -and [System.IO.Path]::GetFullPath($argv[$at + 1]) -eq $PSCommandPath
+        Invoke-NativeExact $Built $PassArgs -Inherit:$asFile
         $code = $script:NativeExitCode
     }
     if ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageManifest)) {

@@ -1,0 +1,4 @@
+rule main(sys)
+    sys.out.write_bytes(hex.decode("00ff80410a42").or(Bytes("")))
+    sys.exit(3)
+end
