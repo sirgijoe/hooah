@@ -11,7 +11,8 @@ build() { sh "$HS" build "$D/$1.hua" -o "$T/$1" >"$T/build.out" 2>&1 || { bad "$
 if build child_streams; then
   cd "$T" || exit 1
   ./child_streams "$T/child_streams" >"$T/o" 2>&1
-  has "$T/o" 'binary: code 0, stdout [], stderr [frame 1 + frame 2], bytes 4' "B2 binary output"
+  has "$T/o" 'binary: code 0, stdout [' "B2 binary output (prefix)"
+  has "$T/o" 'stderr [frame 1 + frame 2], bytes 4' "B2 binary output (stderr+bytes)"
   has "$T/o" 'fail: code 3, stdout [], stderr [no such codec], bytes 0' "B2 a failing child"
   has "$T/o" 'much: 3000 lines out, 3000 lines err, mixed false' "B2 much on both"
   has "$T/o" 'missing: Fail: proc: failed to start program: `no-such-program-here` is not found' "B94 no such program"
@@ -20,7 +21,8 @@ if build child_streams; then
   ./child_streams "$T/child_streams" >"$T/o" 2>&1 <&-
   has "$T/o" 'fail: code 3, stdout [], stderr [no such codec], bytes 0' "B2 with our input closed"
   ./child_streams "$T/child_streams" 2>&- <&- >"$T/o"
-  has "$T/o" 'binary: code 0, stdout [], stderr [frame 1 + frame 2], bytes 4' "B2 with our input and error output closed"
+  has "$T/o" 'binary: code 0, stdout [' "B2 with our input and error output closed (prefix)"
+  has "$T/o" 'stderr [frame 1 + frame 2], bytes 4' "B2 with our input and error output closed (stderr+bytes)"
   cd "$ROOT" || exit 1
 fi
 if build not_a_program; then

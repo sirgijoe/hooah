@@ -23,7 +23,7 @@
     },
     "dns": {
       "version": "0.1.0",
-      "manifest": "sha256:2f0e3142f08940448346d0529bdd0066914d9d097e8481d3d60482485e71e72f"
+      "manifest": "sha256:af3ff9d2f004f444aeb54f46bc9b616e533679623b560e7584635baed6751133"
     },
     "flags": {
       "version": "0.1.0",
@@ -123,7 +123,7 @@
     },
     "sysinfo": {
       "version": "0.1.0",
-      "manifest": "sha256:b567db215ffafae96c5fccd9bd3b70379dd7ba24e3bc37077eb4778feca15e57"
+      "manifest": "sha256:4ba76dcd2769b5453ae3eb7e9cfc330f4fbbb18a351f80921f4373fcc3901884"
     },
     "tar": {
       "version": "0.1.0",
@@ -135,7 +135,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:07e7967fddb4bb7ce33c6199d0b73614e8186ef2ae84035abd07ca6a95ae72cc"
+      "manifest": "sha256:f08d52d4ad87d544c295bdab7ea4e2f09745797b515f624e98b0f0e37658e8c6"
     },
     "toml": {
       "version": "0.1.0",
@@ -159,7 +159,7 @@
     },
     "watch": {
       "version": "0.1.0",
-      "manifest": "sha256:9ff105de0813b1ac9493449334adf5eb5f4d16fb43bd3099be57cf75f33b50e3"
+      "manifest": "sha256:0440bab048ea8e6a9e4ecf0219375815f75ccc339327a8f4f71e3d17809199f1"
     },
     "websocket": {
       "version": "0.1.0",

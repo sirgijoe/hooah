@@ -66,6 +66,7 @@ step "tls plugin"                sh compiler/tests/tls_plugin/run.sh
 step "postgres plugin"            sh compiler/tests/postgres_plugin/run.sh
 step "ui real window (Xvfb)"     sh compiler/tests/ui_real/run.sh
 step "generics"                  sh compiler/tests/generics/run.sh
+step "M3 trust & plugin safety"  sh hua.sh test compiler/tests/m3_pinning_win/m3_trust_safety.hua
 step "FM discover10"             sh compiler/tests/discover10/run.sh
 step "FM fm16"                   sh compiler/tests/fm16/run.sh
 step "FM hints11"                sh compiler/tests/hints11/run.sh

@@ -277,6 +277,7 @@
     "vendor/mbedtls/LICENSE": "sha256:9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b",
     "vendor/mbedtls/tf-psa-crypto/LICENSE": "sha256:da8c58f05f135a9d15e9ffad4ecf854cfcc1f014c8abfd75ba05f62630ccc118",
     "native/checksig.c": "sha256:f8e80f8dcbfa55cda74820114767a0e4c16fe0892b2890d9aaee020e26ed3cc3",
-    "tls_stream.hua": "sha256:fbe15c83858e321f04cc541c10c822a5e8f384b90bd80550d946e5df4d05e2a0"
+    "tls_stream.hua": "sha256:fbe15c83858e321f04cc541c10c822a5e8f384b90bd80550d946e5df4d05e2a0",
+    "native/AUDIT-EXTRA.txt": "sha256:43e162ff4b5dce9694d4794549d01ed3b0958c02b2f2d08d0afd4b87d50f5e92"
   }
 }

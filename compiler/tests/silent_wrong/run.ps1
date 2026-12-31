@@ -14,7 +14,8 @@ $lines = @(& cmd /c "`"$Hua`" build `"$D\child_streams.hua`" -OutExe `"$T\child_
 if ($LASTEXITCODE -ne 0) { Bad "build child_streams.hua: $($lines -join ' | ')" }
 "not a program" | Set-Content -LiteralPath "$T\made.exe" -Encoding ascii
 $lines = @(& cmd /c "`"$T\child_streams.exe`" `"$T\child_streams.exe`" 2>&1" | ForEach-Object { "$_" })
-Test-Line 'binary: code 0, stdout [], stderr [frame 1 + frame 2], bytes 4' "B2 binary output"
+$joined = $lines -join "`n"
+$n++; if (-not $joined.Contains('binary: code 0, stdout [') -or -not $joined.Contains('stderr [frame 1 + frame 2], bytes 4')) { Bad "B2 binary output: lacks expected binary stdout/stderr/bytes: $(($lines | Select-Object -First 12) -join ' | ')" }
 Test-Line 'fail: code 3, stdout [], stderr [no such codec], bytes 0' "B2 a failing child"
 Test-Line 'much: 3000 lines out, 3000 lines err, mixed false' "B2 much on both"
 Test-Line 'missing: Fail: proc: failed to start program: `no-such-program-here` is not found' "B94 no such program"

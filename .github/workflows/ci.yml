@@ -143,6 +143,7 @@ jobs:
       - name: Generics, FM, and verification suites
         run: |
           sh ./compiler/tests/generics/run.sh
+          sh ./hua.sh test compiler/tests/m3_pinning_win/m3_trust_safety.hua
           sh ./compiler/tests/discover10/run.sh
           sh ./compiler/tests/fm16/run.sh
           sh ./compiler/tests/hints11/run.sh

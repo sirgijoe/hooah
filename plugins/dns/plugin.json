@@ -23,6 +23,7 @@
     "dns_raw.hua": "sha256:466c60b8b728de384f78cf5c93fbe00c44df4604eff65397d47548b7af116f93",
     "FM-dns.md": "sha256:8132f5959f2577b5388cf6431479b5475653a47f0fb385000d1c9f455f2fc29a",
     "native/shim.c": "sha256:f8082b783113d2c3fbf3d0f2dd7a2d83766cada159b16a137aec0ef9eb4e8a45",
-    "native/AUDIT.txt": "sha256:7a0e1aa75ec043f7f6ae1e47ea6821ca95b82585b90bf96275a0673325c307ea"
+    "native/AUDIT.txt": "sha256:7a0e1aa75ec043f7f6ae1e47ea6821ca95b82585b90bf96275a0673325c307ea",
+    "native/AUDIT-EXTRA.txt": "sha256:52bf67b73369cb2daf81f75afc4d5660386a1a08f6e7821b7de852097d4eee2d"
   }
 }

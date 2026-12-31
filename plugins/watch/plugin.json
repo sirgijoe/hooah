@@ -20,6 +20,7 @@
     "watch_raw.hua": "sha256:fb8e73def4f0608610e57fbf748099cbf493b9c6f3007544736703daf8d9c15a",
     "FM-watch.md": "sha256:f40bac653b236925b2202481c87bd0c470a926fac26c949783888c96b1762e6c",
     "native/shim.c": "sha256:393a9b2a8547a27e871b88f948c202404b0cab358907efe7b5fea736c042dcd5",
-    "native/AUDIT.txt": "sha256:c40e266e894184deaee49d4cf8eddeca9c54d09baa77b145b71d1deace0fb73a"
+    "native/AUDIT.txt": "sha256:c40e266e894184deaee49d4cf8eddeca9c54d09baa77b145b71d1deace0fb73a",
+    "native/AUDIT-EXTRA.txt": "sha256:d78f09b5f0b9a8c85fca0e362aea21ca13b59ca92ca3cd3922e2c467f72eae4a"
   }
 }
