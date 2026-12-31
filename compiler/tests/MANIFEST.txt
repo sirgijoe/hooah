@@ -2908,3 +2908,26 @@ pass	compiler/tests/regex_replace_groups.hua
 pass	compiler/tests/m3_pinning_win/m3_trust_safety.hua
 pass	compiler/tests/regex_class_range.hua
 support	compiler/tests/run_bytes_win/probe.hua
+reject	compiler/tests/messages/module_name_hidden.hua	which hides the module `path`
+reject	compiler/tests/messages/reserved_data.hua	`data` is a reserved word in Hooah and cannot be used as a variable name; rename it
+reject	compiler/tests/messages/reserved_choice.hua	`choice` is a reserved word in Hooah and cannot be used as a variable name
+reject	compiler/tests/messages/reserved_rule.hua	`rule` is a reserved word in Hooah and cannot be used as a variable name
+reject	compiler/tests/messages/reserved_end.hua	`end` is a reserved word in Hooah and cannot be used as a variable name
+reject	compiler/tests/messages/reserved_when.hua	`when` is a reserved word in Hooah and cannot be used as a variable name
+reject	compiler/tests/messages/reserved_const.hua	`data` is a reserved word in Hooah and cannot be used as a constant name
+reject	compiler/tests/messages/filter_no_hint.hua	use `.keep(x => ...)` on lists
+reject	compiler/tests/messages/is_present_message.hua	use `.is_hold` on an Option
+reject	compiler/tests/messages/mod_message.hua	Hooah writes the remainder with `%`
+reject	compiler/tests/messages/mod_call_message.hua	there is no `mod(..)` in Hooah; write the remainder as `a % b`
+reject	compiler/tests/messages/tuple_list_message.hua	Hooah has no tuples; declare a record
+reject	compiler/tests/messages/tuple_return_message.hua	Hooah has no tuples; declare a record
+reject	compiler/tests/messages/rule_in_record_message.hua	a rule cannot be written inside `data R`; move `rule twice` below the `end`
+reject	compiler/tests/messages/rule_in_choice_message.hua	a rule cannot be written inside `choice C`
+reject	compiler/tests/messages/msg_var.hua	Hooah has no `var` keyword; assign directly (`x = ...`)
+reject	compiler/tests/messages/msg_mut.hua	Hooah has no `mut` keyword; assign directly (`x = ...`)
+reject	compiler/tests/messages/msg_typed_colon.hua	write the parameter as `x Type`, without `:`
+reject	compiler/tests/messages/msg_typed_field.hua	write the field as `v Type`, without `:`
+reject	compiler/tests/messages/msg_typed_inline.hua	write the parameter as `x Type`, without `:`
+probe	compiler/tests/messages/words_ok.hua
+reject	compiler/tests/messages/is_present_call.hua	use `.is_hold` on an Option
+reject	compiler/tests/messages/tuple_type_message.hua	Hooah has no tuples; declare a record

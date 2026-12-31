@@ -1,0 +1,7 @@
+data R
+    v: Int
+end
+
+rule main(sys)
+    sys.print(R(1).v)
+end

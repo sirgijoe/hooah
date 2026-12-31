@@ -336,6 +336,27 @@ rule _mod_variant_field_ty(env Env, modn Text, vname Text, idx Int) Text
     "?"
 end
 
+// A local named like a module: `path.name(..)` then looks at the local's type. "" when expression `id` is not such a name.
+rule _hidden_mod_hint(prog ast.ProgramAst, env Env, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return ""
+    end
+    when prog.exprs[id].kind
+        ast.EIdent(nm) =>
+            if nm in env.uses or is_std_mod(nm)
+                return f"; here `{nm}` is your local, which hides the module `{nm}`: rename the local (for example `{nm}_val`)"
+            end
+        _ => _ = 0
+    end
+    ""
+end
+
+// The method does not exist, so an inline rule passed to it has no type to take: that second message only hides the first.
+rule _drop_untyped_param_errors(errors [Text], ln Int) [Text]
+    head = f"line {ln}: the type of `"
+    errors.keep(e => not (e.starts_with(head) and e.contains("is not known here; write it")))
+end
+
 rule _foreign_hint(name Text) Text
     when name
         "Ok" => "use `Pass(...)` in Hooah"
@@ -3892,6 +3913,12 @@ rule _wrap_msg(prog ast.ProgramAst, id Int, what Text, need Text, t Text) Text
     if what in ["`.err`", "`.error`"]
         return _no_err_msg(what, lbl, _shape_kind(t))
     end
+    // another language's name for an Option or Result test: unwrapping first would not make it exist
+    each nm from ["is_present", "is_some", "is_none", "is_ok", "is_err", "unwrap", "unwrap_or", "expect"]
+        if what == f"`.{nm}`"
+            return f"`{_ty_show(t)}` has no `.{nm}` ({_method_hint(nm)})"
+        end
+    end
     if _shape_kind(t) == "result"
         return f"{what} needs {need}, found `{_ty_show(t)}` ({shown} can fail); unwrap it first: `v = {lbl}?` in a rule that `fails`, `{lbl}.or(d)`, or `when` with `Pass(v) =>` and `Fail(e) =>` arms"
     end
@@ -6605,7 +6632,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 if near != ""
                                     rec_list = rec_list + f"; did you mean `{near}`?"
                                 end
-                                prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; its fields are: {rec_list}")
+                                prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; its fields are: {rec_list}{_hidden_mod_hint(prog, env, base)}")
                             end
                         Absent => _ = 0
                     end
@@ -6684,9 +6711,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else
                             mhint = _method_hint(fname)
                             if mhint != ""
-                                prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}` ({mhint})")
+                                prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}` ({mhint}){_hidden_mod_hint(prog, env, base)}")
                             else
-                                prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`")
+                                prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`{_hidden_mod_hint(prog, env, base)}")
                             end
                         end
                     end
@@ -6855,6 +6882,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     hint = _foreign_hint(cname)
                     if hint != ""
                         prog.errors.add(f"line {ln}: `{cname}(..)` is not valid here ({hint})")
+                    else if cname == "mod" and not env.rules.contains(cname) and not env.names.contains(cname)
+                        prog.errors.add(f"line {ln}: there is no `mod(..)` in Hooah; write the remainder as `a % b`")
                     else if cname == "Int"
                         if args.len != 1
                             prog.errors.add(f"line {ln}: `Int(..)` takes 1 argument (a Text, Float or Int), found {args.len}")
@@ -7945,10 +7974,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if phint != ""
                             prog.errors.add(f"line {ln}: {phint}")
                         else if mhint != ""
-                            prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)` ({mhint})")
+                            prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)` ({mhint}){_hidden_mod_hint(prog, env, base_id)}")
                         else
-                            prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`{_field_call_hint(env, bt, mname)}")
+                            prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`{_field_call_hint(env, bt, mname)}{_hidden_mod_hint(prog, env, base_id)}")
                         end
+                        prog.errors = _drop_untyped_param_errors(prog.errors, ln)
                     end
                 ast.EList(el_items) =>
                     if args.len == 0 and el_items.len == 1
@@ -12218,6 +12248,7 @@ rule _check_set_method(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [I
     else
         prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`")
     end
+    prog.errors = _drop_untyped_param_errors(prog.errors, ln)
     prog
 end
 

@@ -1,0 +1,4 @@
+rule main(sys)
+    v = [1].first
+    sys.print(v.is_present())
+end

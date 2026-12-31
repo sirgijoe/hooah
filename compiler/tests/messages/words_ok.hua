@@ -1,0 +1,33 @@
+// valid programs that use the words the messages are about
+use path
+
+data R
+    data Int
+    when Text
+    end Int
+    mod Int
+end
+
+choice C
+    One(v Int)
+    Two
+end
+
+rule total(mod Int, keep Int) Int
+    mod % keep
+end
+
+rule main(sys)
+    r = R(1, "now", 2, 3)
+    mod = r.data + r.mod
+    sys.print(total(mod, 3))
+    sys.print([1, 2].keep(x => x > 1))
+    sys.print([1].first.is_hold)
+    sys.print((mod + 1) % 2)
+    sys.print(path.name("a/b"))
+    sys.print(r.when)
+    sys.print(r.end)
+    each i from 0..mod
+        sys.print(i % mod)
+    end
+end

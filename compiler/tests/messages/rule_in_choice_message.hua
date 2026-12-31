@@ -1,0 +1,11 @@
+choice C
+    A
+    rule twice() Int
+        2
+    end
+    B
+end
+
+rule main(sys)
+    sys.print("x")
+end

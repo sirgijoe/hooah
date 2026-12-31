@@ -1,0 +1,3 @@
+rule main(sys)
+    sys.print(mod(7, 2))
+end

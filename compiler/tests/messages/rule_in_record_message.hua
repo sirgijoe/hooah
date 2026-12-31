@@ -1,0 +1,16 @@
+data R
+    v Int
+    rule twice() Int
+        if true
+            1
+        else if false
+            2
+        else
+            3
+        end
+    end
+end
+
+rule main(sys)
+    sys.print(R(1).v)
+end

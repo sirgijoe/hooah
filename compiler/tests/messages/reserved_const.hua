@@ -1,0 +1,5 @@
+data = 1
+
+rule main(sys)
+    sys.print("x")
+end

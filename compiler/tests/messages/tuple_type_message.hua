@@ -1,0 +1,7 @@
+rule pair() (Int, Text)
+    1
+end
+
+rule main(sys)
+    sys.print("x")
+end

@@ -1,0 +1,7 @@
+rule pair() Int
+    return (1, 2)
+end
+
+rule main(sys)
+    sys.print(pair())
+end

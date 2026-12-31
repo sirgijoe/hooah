@@ -197,7 +197,7 @@ rule _skip_to_end(p Parser) Parser
     p = _skip_line(p)
     while _tok(p).kind != "EOF" and depth > 0
         t = _tok(p)
-        if t.kind == "KW" and t.val in ["rule", "data", "choice", "if", "while", "each", "when"] and not _is_rule_ty_at(p, p.pos)
+        if t.kind == "KW" and t.val in ["rule", "data", "choice", "if", "while", "each", "when"] and not _is_rule_ty_at(p, p.pos) and not (t.val == "if" and p.tokens[p.pos - 1].val == "else")
             depth += 1
         else if t.kind == "KW" and t.val == "end"
             depth -= 1
@@ -261,6 +261,35 @@ end
 
 rule _reserved_msg(w Text, what Text) Text
     f"`{w}` is a reserved word in Hooah and cannot be used as a {what}; rename it (for example `{w}_val`)"
+end
+
+// `data = 1`, `end += 1`, `rule.add(x)`: a block word written where a name goes
+rule _kw_as_name(p Parser) Bool
+    t = _tok(p)
+    nt = _tok_at(p, 1)
+    if t.kind != "KW" or t.val not in ["data", "choice", "rule", "end", "when"] or nt.line != t.line
+        return false
+    end
+    (nt.kind == "OP" and nt.val in ["=", "+=", "-=", "*=", "/="]) or (nt.kind in [".", "["] and t.val in ["data", "choice", "rule"])
+end
+
+rule _no_colon(p Parser, nm Text, what Text) Parser
+    if _tok(p).kind != ":"
+        return p
+    end
+    _bump(_err(p, _tok(p).line, f"write the {what} as `{nm} Type`, without `:` (`{nm} Int`)"))
+end
+
+rule _tuple_msg() Text
+    "Hooah has no tuples; declare a record (`data Pair`, one field per line, `end`) and write `Pair(a, b)`"
+end
+
+// what is wrong where the `)` of `(value)` should be
+rule _close_msg(found Text) Text
+    if found == ","
+        return _tuple_msg()
+    end
+    "expected `)`"
 end
 
 rule _expr_at(p Parser, id Int) ast.ExprNode
@@ -702,8 +731,18 @@ rule _parse_add(p Parser) ExprParse
     ExprParse(p, cur, true)
 end
 
+// `7 mod 2`: the word `mod` between two values on one line
+rule _is_word_mod(p Parser) Bool
+    t = _tok(p)
+    nt = _tok_at(p, 1)
+    t.kind == "IDENT" and t.val == "mod" and nt.line == t.line and nt.kind in ["INT", "FLOAT", "IDENT", "("]
+end
+
 rule _parse_mul(p Parser) ExprParse
     lhs = _parse_unary(p)
+    if lhs.ok and _is_word_mod(lhs.p)
+        return ExprParse(_err(lhs.p, _tok(lhs.p).line, "Hooah writes the remainder with `%`: `a % b`, not `a mod b`"), -1, false)
+    end
     if not lhs.ok
         return lhs
     end
@@ -1091,7 +1130,7 @@ rule _parse_inline(p Parser) ExprParse
             if nt.kind != "IDENT"
                 return ExprParse(_err(p, nt.line, f"expected a parameter name, found `{nt.val}`; an inline rule is `x => x + 1`, `(a, b) => a + b` or `(x Int) => x + 1`"), -1, false)
             end
-            p = _bump(p)
+            p = _no_colon(_bump(p), nt.val, "parameter")
             pty = ""
             if not (_tok(p).kind in [",", ")"])
                 tr = _read_type_str(p)
@@ -1236,7 +1275,7 @@ rule _parse_primary(p Parser) ExprParse
         end
         p = inner.p
         if _tok(p).kind != ")"
-            p = _err(p, t.line, "expected `)`")
+            p = _err(p, t.line, _close_msg(_tok(p).kind))
             return ExprParse(p, -1, false)
         end
         p = _bump(p)
@@ -1310,6 +1349,8 @@ rule _parse_primary(p Parser) ExprParse
     else if t.kind == "NL" and p.pos > 0 and p.tokens[p.pos - 1].kind in [",", "(", "[", "{"]
         // group 22: the lexer closes a bracket left open before a line that starts with `end`, `else` or a declaration
         p = _err(p, t.line, "the value on this line is not finished; close its `(` or `[`, or write the value")
+    else if t.kind == "KW" and t.val == "end" and p.pos > 0 and p.tokens[p.pos - 1].kind != "NL" and _tok_at(p, 1).kind not in ["NL", "EOF"]
+        p = _err(p, t.line, _reserved_msg(t.val, "variable name"))
     else if t.kind == "KW" and t.val in ["end", "else"]
         // group 22: a value cut short (an open `(` or `[`, `=>` with no value) ran into the next block word; name the line it is on
         k = p.pos - 1
@@ -1910,10 +1951,10 @@ rule _parse_block(p Parser, stop_words [Text]) BlockParse
         if t.kind == "EOF"
             break
         end
-        if t.kind == "KW" and t.val in stop_words
+        if t.kind == "KW" and t.val in stop_words and not _kw_as_name(p)
             break
         end
-        if _is_decl_start(t)
+        if _is_decl_start(t) and not _kw_as_name(p)
             break
         end
         // group 22: a `>>` example never starts a statement; a block that reaches one lost its `end`
@@ -1989,6 +2030,9 @@ end
 
 rule _parse_stmt(p Parser) StmtParse
     t = _tok(p)
+    if _kw_as_name(p)
+        return StmtParse(_err(p, t.line, _reserved_msg(t.val, "variable name")), -1, false)
+    end
     if t.kind == "IDENT"
         nt = _tok_at(p, 1)
         if nt.line == t.line
@@ -2262,6 +2306,24 @@ rule _parse_stmt(p Parser) StmtParse
     _add_stmt(p, ast.SExpr(lhs.id), t.line)
 end
 
+// Is `rule name(..)` here written inside a `data` or `choice`? Then a field, a variant or the closing `end` follows the rule's own `end`; after a missing `end` comes the next declaration or the end of the file.
+rule _is_inner_rule(p Parser) Bool
+    if _tok(p).val != "rule" or _tok_at(p, 1).kind != "IDENT"
+        return false
+    end
+    q = p
+    while _tok(q).kind == "KW" and _tok(q).val == "rule" and not _is_rule_ty_at(q, q.pos)
+        q = _skip_nl(_skip_to_end(q))
+    end
+    t = _tok(q)
+    (t.kind == "KW" and t.val == "end") or (t.kind == "IDENT" and t.val != "native" and _tok_at(q, 1).val != "=")
+end
+
+rule _inner_rule_msg(p Parser, kind Text, name Text) Text
+    rn = _tok_at(p, 1).val
+    f"a rule cannot be written inside `{kind} {name}`; move `rule {rn}` below the `end` of `{kind} {name}` and pass the value as a parameter (`rule {rn}(v {name}) ..`)"
+end
+
 rule _parse_data(p Parser) Parser
     t = _tok(p)
     p = _bump(p)
@@ -2276,6 +2338,10 @@ rule _parse_data(p Parser) Parser
     while true
         p = _skip_nl(p)
         ft = _tok(p)
+        if ft.kind == "KW" and _is_inner_rule(p)
+            p = _skip_to_end(_err(p, ft.line, _inner_rule_msg(p, "data", name)))
+            continue
+        end
         if ft.kind == "EOF" or (ft.kind == "KW" and ft.val == "end" and _tok_at(p, 1).kind in ["NL", "EOF"]) or (ft.kind == "KW" and ft.val in ["rule", "choice"])
             break
         end
@@ -2284,7 +2350,7 @@ rule _parse_data(p Parser) Parser
             p = _skip_line(p)
             continue
         end
-        p = _bump(p)
+        p = _no_colon(_bump(p), ft.val, "field")
         tp = _read_type_str(p)
         p = tp.p
         if tp.stmts.len == 0
@@ -2320,6 +2386,10 @@ rule _parse_choice(p Parser) Parser
     while true
         p = _skip_nl(p)
         vt = _tok(p)
+        if vt.kind == "KW" and _is_inner_rule(p)
+            p = _skip_to_end(_err(p, vt.line, _inner_rule_msg(p, "choice", name)))
+            continue
+        end
         if vt.kind == "EOF" or (vt.kind == "KW" and vt.val == "end")
             break
         end
@@ -2340,7 +2410,7 @@ rule _parse_choice(p Parser) Parser
                     p = _err(p, fnm.line, "expected variant field name")
                     break
                 end
-                p = _bump(p)
+                p = _no_colon(_bump(p), fnm.val, "field")
                 tp = _read_type_str(p)
                 p = tp.p
                 if tp.stmts.len == 0
@@ -2441,7 +2511,7 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
             p = _err(p, pt.line, "expected parameter name")
             break
         end
-        p = _bump(p)
+        p = _no_colon(_bump(p), pt.val, "parameter")
         ptype = "System"
         if pt.val != "sys" or (_tok(p).kind != ")" and _tok(p).kind != ",")
             tp = _read_type_str(p)
@@ -2480,6 +2550,13 @@ rule _parse_rule(p Parser, pending_tests [Int], pending_lines [Int], is_native B
     end
     ret_ty = "Nothing"
     err_ty = ""
+    if not hdr_bad and _tok(p).kind == "(" and _tok_at(p, 2).kind == "," and not _is_fn_ty_at(p, p.pos + 1)
+        p = _err(p, t.line, _tuple_msg())
+        while _tok(p).kind != "NL" and _tok(p).kind != "EOF"
+            p = _bump(p)
+        end
+        hdr_bad = true
+    end
     if not hdr_bad and _tok(p).kind != "NL" and _tok(p).kind != "EOF" and not (_tok(p).kind == "KW" and _tok(p).val == "fails")
         tp = _read_type_str(p)
         p = tp.p
@@ -2843,6 +2920,10 @@ rule parse(src Text) ast.ProgramAst
             else
                 p = _skip_line(p)
             end
+            continue
+        end
+        if _kw_as_name(p)
+            p = _skip_line(_err(p, t.line, _reserved_msg(t.val, "constant name")))
             continue
         end
         if t.kind == "KW" and t.val == "data"
