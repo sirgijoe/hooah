@@ -8,6 +8,7 @@ step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
 step "repo language policy"    sh hua.sh run tools/check_lang_policy.hua
 step "compiler strict check"   sh hua.sh check --strict compiler/src/main.hua
+step "compiler sources formatted" sh -c 'for f in compiler/src/*.hua; do sh hua.sh fmt "$f" --check || exit 1; done'
 step "strict check, every .hua file" sh hua.sh run tools/check_repo_hua.hua
 step "unicode data byte-identical" sh -c 'sh hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_gate.bin 17.0.0 && cmp -s plugins/unicode/data/unidata.bin build/unidata_gate.bin && rm -f build/unidata_gate.bin'
 step "run_manifest"            sh tools/run_manifest.sh -j "$J"
@@ -64,6 +65,11 @@ step "audio plugin"              sh compiler/tests/audio_plugin/run.sh
 step "tls plugin"                sh compiler/tests/tls_plugin/run.sh
 step "postgres plugin"            sh compiler/tests/postgres_plugin/run.sh
 step "ui real window (Xvfb)"     sh compiler/tests/ui_real/run.sh
+step "generics"                  sh compiler/tests/generics/run.sh
+step "FM discover10"             sh compiler/tests/discover10/run.sh
+step "FM fm16"                   sh compiler/tests/fm16/run.sh
+step "FM hints11"                sh compiler/tests/hints11/run.sh
+step "FM temp17"                 sh compiler/tests/temp17/run.sh
 # Sizes and speed against the fixed start, Dec 23 (tools/budgets.tsv). Last, so nothing else runs while it times.
 # Timing is skipped when CI is set; by hand: sh hua.sh run tools/budget.hua -- --no-timing
 step "size and speed budgets"   sh hua.sh run tools/budget.hua

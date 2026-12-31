@@ -269,6 +269,11 @@ RTO="$ROOT/build/rt/$KEY/hua_rt.o"
 if [ ! -f "$RTO" ]; then
   hua_cc $CFLAGS -I"$RT" -c "$RT/hua_rt.c" -o "$WORK/hua_rt.o" || exit $?
   mkdir -p "$ROOT/build/rt/$KEY" && mv -f "$WORK/hua_rt.o" "$RTO.$$" && mv -f "$RTO.$$" "$RTO" || exit 1
+  for _cdir in "$ROOT/build/rt" "$ROOT/build/plug"; do
+    if [ -d "$_cdir" ] && [ "$(ls -1 "$_cdir" 2>/dev/null | wc -l)" -gt 32 ]; then
+      ls -1t "$_cdir" 2>/dev/null | tail -n +17 | while IFS= read -r _old; do [ -n "$_old" ] && rm -rf "$_cdir/$_old"; done
+    fi
+  done
 fi
 # Native plugins: the compiler wrote <gen.c>.plan (see main.hua, _write_native). Each `cc` line is compiled once into build/plug/<key>-<compiler and flags>/
 # (built in this run's work directory, then moved into place, like the runtime object); `lib` lines add system libraries. No plan: nothing changes.

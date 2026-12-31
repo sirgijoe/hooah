@@ -437,7 +437,18 @@ try {
     $RtObj = Join-Path $RtCache $(if ($CcKind -eq "gnu") { "hua_rt.o" } else { "hua_rt.obj" })
     $NeedRt = -not (Test-Path -LiteralPath $RtObj)
     $RtTmp = Join-Path $Work "rt"
-    if ($NeedRt) { New-Item -ItemType Directory -Force -Path $RtTmp | Out-Null }
+    if ($NeedRt) {
+        New-Item -ItemType Directory -Force -Path $RtTmp | Out-Null
+        foreach ($csub in @("build\rt", "build\plug")) {
+            $cdir = Join-Path $RepoRoot $csub
+            if (Test-Path -LiteralPath $cdir) {
+                $citems = @(Get-ChildItem -LiteralPath $cdir -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+                if ($citems.Count -gt 32) {
+                    $citems | Select-Object -Skip 16 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+    }
 
     $OutAbs = $null
     $Built = Join-Path $Work "$Stem.exe"
