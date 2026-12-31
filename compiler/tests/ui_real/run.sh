@@ -17,6 +17,7 @@ trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 bad=0
 fail() { echo "FAIL ui_real: $1"; bad=1; }
 # a free display number
+if [ -d /tmp/.X11-unix ] && [ ! -w /tmp/.X11-unix ]; then echo "SKIP ui_real: Xvfb would not start: /tmp/.X11-unix is read-only, as under WSLg"; exit 0; fi
 N=""; for i in 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80; do
   [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue
   Xvfb ":$i" -screen 0 1024x768x24 -nolisten tcp >"$T/xvfb.log" 2>&1 &

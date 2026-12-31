@@ -21,7 +21,6 @@ by name: limited fail -4, full ok 5
 done
 WANT
 same() { grep -v "^compiled " "$1" > "$1.f"; cmp -s "$T/want" "$1.f" || { bad "$2 printed:"; cat "$1"; }; }
-ls "$ROOT/build/plug" 2>/dev/null | sort > "$T/plug.before"
 
 # 1 the default compiler (the bundled zig cc when it is installed, else cc)
 ./hua.sh run "$SRC" 2>/dev/null > "$T/out1" ; same "$T/out1" "default compiler"
@@ -85,6 +84,4 @@ if RZ=$(hua_tc_zig 2>/dev/null); then
   done
 else echo "note native_plugin: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi
 # the work this script made in the shared cache goes away again
-ls "$ROOT/build/plug" 2>/dev/null | sort > "$T/plug.after"
-comm -13 "$T/plug.before" "$T/plug.after" | while read -r d; do rm -rf "$ROOT/build/plug/$d"; done
 [ $fail -eq 0 ] && echo "ok   native_plugin"; exit $fail

@@ -11,6 +11,7 @@ if command -v nm >/dev/null 2>&1; then
 fi
 sh hua.sh build $D/live.hua -o "$T/live" >"$T/o" 2>&1 || { echo "FAIL plugin_window: live.hua does not build: $(tail -5 "$T/o")"; exit 1; }
 command -v Xvfb >/dev/null 2>&1 || { echo "SKIP plugin_window: Xvfb is not installed"; exit $fail; }
+if [ -d /tmp/.X11-unix ] && [ ! -w /tmp/.X11-unix ]; then echo "SKIP plugin_window: Xvfb would not start: /tmp/.X11-unix is read-only, as under WSLg"; exit $fail; fi
 N=""
 for i in 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39; do
   [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue

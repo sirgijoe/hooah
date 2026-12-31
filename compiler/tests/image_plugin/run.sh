@@ -16,7 +16,6 @@ same() {   # same <output file> <label>
   grep -v "^compiled " "$1" > "$1.f"; cmp -s "$WANT" "$1.f" || { bad "$2 printed a different list than $WANT:"; diff "$WANT" "$1.f" | head -8; }
 }
 newdir() { d="$T/d$$.$1"; rm -rf "$d"; mkdir -p "$d"; echo "$d"; }
-ls "$ROOT/build/plug" 2>/dev/null | sort > "$T/plug.before"
 
 # 1 the default compiler (the bundled zig cc when it is installed, else cc); this also compiles stb for the first time unless it is cached
 D=$(newdir 1); s0=$(date +%s)
@@ -88,6 +87,4 @@ if RZ=$(hua_tc_zig 2>/dev/null); then
   fi
 else echo "note image_plugin: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi
 # the work this script made in the shared cache goes away again
-ls "$ROOT/build/plug" 2>/dev/null | sort > "$T/plug.after"
-comm -13 "$T/plug.before" "$T/plug.after" | while read -r d; do rm -rf "$ROOT/build/plug/$d"; done
 [ $fail -eq 0 ] && echo "ok   image_plugin"; exit $fail

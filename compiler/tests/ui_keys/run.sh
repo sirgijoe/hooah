@@ -15,6 +15,7 @@ libs="-lm"; [ "$(uname)" = Linux ] && libs="-lm -ldl -lpthread"
 [ "$(uname)" = Linux ] || { [ $bad -eq 0 ] && echo "ok   ui_keys (rules only: the real window needs a person, see BY-HAND.txt)"; exit $bad; }
 for p in Xvfb setxkbmap xkbcomp; do command -v $p >/dev/null 2>&1 || { echo "SKIP ui_keys: $p is not installed"; exit $bad; }; done
 "$CC" -O1 "$D/x_keys.c" -o "$T/x_keys" -lX11 -ldl >"$T/cc.out" 2>&1 || { echo "SKIP ui_keys: cannot build x_keys.c: $(head -1 "$T/cc.out")"; exit $bad; }
+if [ -d /tmp/.X11-unix ] && [ ! -w /tmp/.X11-unix ]; then echo "SKIP ui_keys: Xvfb would not start: /tmp/.X11-unix is read-only, as under WSLg"; exit $bad; fi
 N=""; for i in 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99; do
   [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue
   # -noreset: else the keyboard goes back to us when setxkbmap, the only client, ends

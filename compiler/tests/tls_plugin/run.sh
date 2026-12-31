@@ -17,7 +17,6 @@ trap cleanup EXIT
 bad() { echo "FAIL tls_plugin: $1"; fail=1; }
 command -v openssl >/dev/null 2>&1 || { echo "note tls_plugin: openssl is not installed; the real-socket checks are skipped"; exit 0; }
 PY=$(command -v python3 || true)
-ls "$ROOT/build/plug" 2>/dev/null | sort > "$T/plug.before"
 BASE=$((20000 + $$ % 20000)); NP=0
 nextport() { NP=$((NP + 1)); PORT=$((BASE + NP)); }
 waitport() { i=0; while [ $i -lt 60 ]; do
@@ -187,6 +186,4 @@ if RZ=$(hua_tc_zig 2>/dev/null); then
     grep -E 'shim\.c:[0-9]+:[0-9]+: (warning|error)' "$T/w.out" > "$T/w.lines" && bad "the shim has warnings: $(head -3 "$T/w.lines")"
   fi
 else echo "note tls_plugin: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi
-ls "$ROOT/build/plug" 2>/dev/null | sort > "$T/plug.after"
-comm -13 "$T/plug.before" "$T/plug.after" | while read -r d; do rm -rf "$ROOT/build/plug/$d"; done
 [ $fail -eq 0 ] && echo "ok   tls_plugin"; exit $fail

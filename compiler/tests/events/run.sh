@@ -61,6 +61,7 @@ window() {
   command -v Xvfb >/dev/null 2>&1 || { echo "SKIP events: the window part (Xvfb is not installed)"; return; }
   cc -O1 $D/send.c -o "$T/send" -lX11 >"$T/o" 2>&1 || { echo "SKIP events: the window part (no X11 headers)"; return; }
   XPID=""; N=""
+  if [ -d /tmp/.X11-unix ] && [ ! -w /tmp/.X11-unix ]; then echo "SKIP events: the window part (Xvfb would not start): /tmp/.X11-unix is read-only, as under WSLg"; return; fi
   for i in 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59; do
     [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue
     Xvfb ":$i" -screen 0 640x480x24 -nolisten tcp -noreset >"$T/xvfb.log" 2>&1 & XPID=$!

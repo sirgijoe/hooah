@@ -3,7 +3,15 @@
 # Usage: sh tools/gate [-j N]   Prints only a short summary; full logs go to build/gate.log.
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
 J=${2:-4}; LOG=build/gate.log; mkdir -p build; : > "$LOG"; FAIL=0
-step() { printf '%-28s' "$1"; shift; if "$@" >>"$LOG" 2>&1; then echo ok; else echo FAILED; FAIL=1; fi; }
+step() { printf '%-28s' "$1"; shift; t=$(date +%s); if "$@" >>"$LOG" 2>&1; then r=ok; else r=FAILED; FAIL=1; fi; echo "$r $(($(date +%s) - t))s"; }
+# pstep: a suite that shares nothing with the others. run_pool runs those side by side, then prints them in this order.
+P=$J; [ "$P" -gt 8 ] && P=8
+PD=build/gate_par; rm -rf "$PD"; mkdir -p "$PD"; PN=0
+pstep() { PN=$((PN+1)); printf '%s' "$1" >"$PD/$PN.name"; shift; printf '%s\n' "$*" >"$PD/$PN.cmd"; }
+run_pool() {
+  i=0; while [ $i -lt $PN ]; do i=$((i+1)); echo $i; done | xargs -P "$P" -I{} sh -c 'd=build/gate_par; t=$(date +%s); if sh "$d/$1.cmd" >"$d/$1.log" 2>&1; then r=ok; else r=FAILED; fi; echo "$r $(($(date +%s) - t))s" >"$d/$1.res"' _ {}
+  i=0; while [ $i -lt $PN ]; do i=$((i+1)); res=$(cat "$PD/$i.res" 2>/dev/null || echo FAILED); printf '%-28s%s\n' "$(cat "$PD/$i.name")" "$res"; cat "$PD/$i.log" >>"$LOG"; case $res in FAILED*) FAIL=1;; esac; done
+}
 step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
 step "repo language policy"    sh hua.sh run tools/check_lang_policy.hua
@@ -12,65 +20,68 @@ step "compiler sources formatted" sh -c 'for f in compiler/src/*.hua; do sh hua.
 step "strict check, every .hua file" sh hua.sh run tools/check_repo_hua.hua
 step "unicode data byte-identical" sh -c 'sh hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_gate.bin 17.0.0 && cmp -s plugins/unicode/data/unidata.bin build/unidata_gate.bin && rm -f build/unidata_gate.bin'
 step "run_manifest"            sh tools/run_manifest.sh -j "$J"
-step "runtime fault probes"    sh compiler/tests/rv_faults/run.sh
-step "batch 1 runtime checks"   sh compiler/tests/batch1/run.sh
-step "defer and the leak warning" sh compiler/tests/defer/run.sh
-step "rules as values"         sh compiler/tests/rulevalues/run.sh
-step "inline rules"            sh compiler/tests/inline/run.sh
-step "nested patterns"           sh compiler/tests/nested_patterns/run.sh
-step "each over a rule value"     sh compiler/tests/eachrule/run.sh
-step "cells"                      sh compiler/tests/cell/run.sh
-step "buffers"                    sh compiler/tests/buffer/run.sh
-step "batch 2, files and numbers" sh compiler/tests/batch2/run.sh
-step "known-bug fixes"         sh compiler/tests/l4/run.sh
-step "app builders' bugs"     sh compiler/tests/apps_bugs1/run.sh
-step "files inside one folder" sh compiler/tests/fs_confined/run.sh
-step "http rules on every system" sh compiler/tests/http_same/run.sh
-step "http replies and limits"  sh compiler/tests/http_reply/run.sh
-step "wrong answers with no error" sh compiler/tests/silent_wrong/run.sh
-step "child programs"           sh compiler/tests/child_procs/run.sh
+pstep "runtime fault probes"    sh compiler/tests/rv_faults/run.sh
+pstep "batch 1 runtime checks"   sh compiler/tests/batch1/run.sh
+pstep "defer and the leak warning" sh compiler/tests/defer/run.sh
+pstep "rules as values"         sh compiler/tests/rulevalues/run.sh
+pstep "build caches stay usable"  sh compiler/tests/cache_keep/run.sh
+pstep "inline rules"            sh compiler/tests/inline/run.sh
+pstep "nested patterns"           sh compiler/tests/nested_patterns/run.sh
+pstep "each over a rule value"     sh compiler/tests/eachrule/run.sh
+pstep "cells"                      sh compiler/tests/cell/run.sh
+pstep "buffers"                    sh compiler/tests/buffer/run.sh
+pstep "batch 2, files and numbers" sh compiler/tests/batch2/run.sh
+pstep "known-bug fixes"         sh compiler/tests/l4/run.sh
+pstep "app builders' bugs"     sh compiler/tests/apps_bugs1/run.sh
+pstep "files inside one folder" sh compiler/tests/fs_confined/run.sh
+pstep "http rules on every system" sh compiler/tests/http_same/run.sh
+pstep "http replies and limits"  sh compiler/tests/http_reply/run.sh
+pstep "wrong answers with no error" sh compiler/tests/silent_wrong/run.sh
+pstep "child programs"           sh compiler/tests/child_procs/run.sh
+pstep "records changed in place"  sh compiler/tests/inplace/run.sh
+pstep "checked run mode"         sh compiler/tests/verify/run.sh
+pstep "raw bytes of streams"      sh compiler/tests/read_bytes/run.sh
+pstep "plugins with threads"      sh compiler/tests/plugin_threads/run.sh
+pstep "local sockets"             sh compiler/tests/local_socks/run.sh
+pstep "stream plugin"             sh compiler/tests/stream_plugin/run.sh
+pstep "plugins that take actions" sh compiler/tests/plugin_action/run.sh
+pstep "http (local server, no curl)" sh compiler/tests/http_real/run.sh
+pstep "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh
+pstep "patch keeps file mode"  sh compiler/tests/patch_perms/run.sh
+pstep "hua pin"                 sh compiler/tests/pin_empty_files/run.sh
+pstep "fmt, outline, fm, fm_audit, ship_plugins" sh compiler/tests/dev_tools/run.sh
+pstep "split C units (test/run cache)" sh compiler/tests/split_units/run.sh
+pstep "fm loader (chunks)"       sh compiler/tests/fm_loader/run.sh
+pstep "cold review 2 (discovery commands)" sh compiler/tests/cold2/run.sh
+pstep "mcp parity and refusals" sh compiler/tests/mcp_parity/run.sh
+pstep "mcp stays inside its root" sh compiler/tests/mcp_confine/run.sh
+pstep "impact and context over the project" sh compiler/tests/impact_project/run.sh
+pstep "impact used-by, patch --line and users, test <folder>" sh compiler/tests/agent_cmds/run.sh
+pstep "patch --strict (warnings fail)" sh compiler/tests/patch_strict/run.sh
+pstep "native plugin route"       sh compiler/tests/native_plugin/run.sh
+pstep "sqlite plugin"             sh compiler/tests/sqlite_plugin/run.sh
+pstep "secrets plugin"            sh compiler/tests/secrets_plugin/run.sh
+pstep "OS plugins"                sh compiler/tests/os_plugins/run.sh
+pstep "image plugin"              sh compiler/tests/image_plugin/run.sh
+pstep "audio plugin"              sh compiler/tests/audio_plugin/run.sh
+pstep "tls plugin"                sh compiler/tests/tls_plugin/run.sh
+pstep "postgres plugin"            sh compiler/tests/postgres_plugin/run.sh
+pstep "generics"                  sh compiler/tests/generics/run.sh
+pstep "M3 trust & plugin safety"  sh hua.sh test compiler/tests/m3_pinning_win/m3_trust_safety.hua
+pstep "FM discover10"             sh compiler/tests/discover10/run.sh
+pstep "FM fm16"                   sh compiler/tests/fm16/run.sh
+pstep "FM hints11"                sh compiler/tests/hints11/run.sh
+pstep "FM temp17"                 sh compiler/tests/temp17/run.sh
+run_pool
+# these time something, watch a window or change the toolchain: one at a time
 step "programs that outlive ours" sh compiler/tests/detached/run.sh
-step "records changed in place"  sh compiler/tests/inplace/run.sh
-step "checked run mode"         sh compiler/tests/verify/run.sh
 step "many examples compile fast" sh compiler/tests/big_tests/run.sh
 step "one event loop"            sh compiler/tests/events/run.sh
-step "raw bytes of streams"      sh compiler/tests/read_bytes/run.sh
 step "a plugin and the window"   sh compiler/tests/plugin_window/run.sh
-step "plugins with threads"      sh compiler/tests/plugin_threads/run.sh
-step "local sockets"             sh compiler/tests/local_socks/run.sh
-step "stream plugin"             sh compiler/tests/stream_plugin/run.sh
 step "sound, microphone, MIDI"   sh compiler/tests/sound_caps/run.sh
-step "plugins that take actions" sh compiler/tests/plugin_action/run.sh
-step "http (local server, no curl)" sh compiler/tests/http_real/run.sh
-step "https, no curl (throwaway CA, strace)" sh compiler/tests/http_tls/run.sh
 step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh
-step "patch keeps file mode"  sh compiler/tests/patch_perms/run.sh
-step "hua pin"                 sh compiler/tests/pin_empty_files/run.sh
-step "fmt, outline, fm, fm_audit, ship_plugins" sh compiler/tests/dev_tools/run.sh
-step "split C units (test/run cache)" sh compiler/tests/split_units/run.sh
-step "fm loader (chunks)"       sh compiler/tests/fm_loader/run.sh
-step "cold review 2 (discovery commands)" sh compiler/tests/cold2/run.sh
-step "mcp parity and refusals" sh compiler/tests/mcp_parity/run.sh
-step "mcp stays inside its root" sh compiler/tests/mcp_confine/run.sh
-step "impact and context over the project" sh compiler/tests/impact_project/run.sh
-step "impact used-by, patch --line and users, test <folder>" sh compiler/tests/agent_cmds/run.sh
-step "patch --strict (warnings fail)" sh compiler/tests/patch_strict/run.sh
 step "compiler selection"      sh compiler/tests/toolchain_select/run.sh
-step "native plugin route"       sh compiler/tests/native_plugin/run.sh
-step "sqlite plugin"             sh compiler/tests/sqlite_plugin/run.sh
-step "secrets plugin"            sh compiler/tests/secrets_plugin/run.sh
-step "OS plugins"                sh compiler/tests/os_plugins/run.sh
-step "image plugin"              sh compiler/tests/image_plugin/run.sh
-step "audio plugin"              sh compiler/tests/audio_plugin/run.sh
-step "tls plugin"                sh compiler/tests/tls_plugin/run.sh
-step "postgres plugin"            sh compiler/tests/postgres_plugin/run.sh
 step "ui real window (Xvfb)"     sh compiler/tests/ui_real/run.sh
-step "generics"                  sh compiler/tests/generics/run.sh
-step "M3 trust & plugin safety"  sh hua.sh test compiler/tests/m3_pinning_win/m3_trust_safety.hua
-step "FM discover10"             sh compiler/tests/discover10/run.sh
-step "FM fm16"                   sh compiler/tests/fm16/run.sh
-step "FM hints11"                sh compiler/tests/hints11/run.sh
-step "FM temp17"                 sh compiler/tests/temp17/run.sh
 # Sizes and speed against the fixed start, Dec 23 (tools/budgets.tsv). Last, so nothing else runs while it times.
 # Timing is skipped when CI is set; by hand: sh hua.sh run tools/budget.hua -- --no-timing
 step "size and speed budgets"   sh hua.sh run tools/budget.hua

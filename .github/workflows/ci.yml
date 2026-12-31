@@ -71,6 +71,7 @@ jobs:
           sh ./compiler/tests/defer/run.sh
           sh ./compiler/tests/rulevalues/run.sh
           sh ./compiler/tests/inline/run.sh
+          sh ./compiler/tests/cache_keep/run.sh
           sh ./compiler/tests/eachrule/run.sh
           sh ./compiler/tests/nested_patterns/run.sh
           sh ./compiler/tests/cell/run.sh

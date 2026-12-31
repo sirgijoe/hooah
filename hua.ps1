@@ -444,6 +444,7 @@ try {
     $RtCache = Join-Path $RepoRoot "build\rt\$Key"
     $RtObj = Join-Path $RtCache $(if ($CcKind -eq "gnu") { "hua_rt.o" } else { "hua_rt.obj" })
     $NeedRt = -not (Test-Path -LiteralPath $RtObj)
+    if (-not $NeedRt) { try { [IO.Directory]::SetLastWriteTime($RtCache, (Get-Date)) } catch { } }   # in use: not to be trimmed
     $RtTmp = Join-Path $Work "rt"
     if ($NeedRt) {
         New-Item -ItemType Directory -Force -Path $RtTmp | Out-Null
@@ -452,7 +453,8 @@ try {
             if (Test-Path -LiteralPath $cdir) {
                 $citems = @(Get-ChildItem -LiteralPath $cdir -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
                 if ($citems.Count -gt 32) {
-                    $citems | Select-Object -Skip 16 | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+                    # only what nobody used for 10 minutes: another build may be about to link the rest
+                    $citems | Select-Object -Skip 16 | Where-Object { $_.LastWriteTime -lt (Get-Date).AddMinutes(-10) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
                 }
             }
         }
@@ -477,6 +479,7 @@ try {
                 $dir = Join-Path $RepoRoot ("build\plug\" + $f[1] + "-" + $FlagHash + $vtag)
                 $obj = Join-Path $dir ([System.IO.Path]::GetFileNameWithoutExtension($f[2]) + $ext)
                 $PlanObjs += $obj
+                if (Test-Path -LiteralPath $dir) { try { [IO.Directory]::SetLastWriteTime($dir, (Get-Date)) } catch { } }   # in use: not to be trimmed
                 if (-not (Test-Path -LiteralPath $obj)) { $PlanCc += ,@($f[2], $f[3], $f[4], $f[5], $obj, $dir) }
             }
             elseif ($f[0] -eq "lib" -and $f[1] -eq "windows") { $PlanLibs += $f[2] }
