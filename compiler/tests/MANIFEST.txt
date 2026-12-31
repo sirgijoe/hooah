@@ -2773,6 +2773,7 @@ pass	compiler/tests/events/cancel.hua	9 examples: 9 passed
 probe	compiler/tests/events/live.hua
 probe	compiler/tests/events/faults.hua
 probe	compiler/tests/events/live_ui.hua
+probe	compiler/tests/events/sleep_time.hua
 pass	compiler/tests/read_bytes/fake.hua	7 examples: 7 passed
 probe	compiler/tests/read_bytes/live.hua
 probe	compiler/tests/plugin_window/live.hua
