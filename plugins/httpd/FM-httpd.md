@@ -107,10 +107,10 @@ end
 - `wait_ms(svc, ms)` -> `Int`: give this to `ev.next`, always: `ms`, but at most 20 while a client has not taken all of its answer, and 0 when more is known to be waiting (TLS holds bytes no event reports).
 - `turn(svc, e)` -> `Turned` (`.service`, `.jobs [Job]`, `.done Bool`): never waits. `reply(svc, job, resp)` -> `Service`: never waits; answer now or many turns later (a child, a timer). Until then that client is not watched, so what else it sends wakes nobody.
 - `stop(svc)` -> `Service`: closes the listener and idle connections; answers still owed go out with `connection: close`, then `done` is true.
-- A TLS client that says nothing, or one that does not read, holds up nobody. It still holds one of the `max_conns` places: there is no timeout unless you make one (`ev.timer_once`).
+- A silent or non-reading TLS client holds up nobody, but keeps its `max_conns` place: no timeout.
 
 ## Limits in v0.1
 
-- One thread, one loop: a handler that is slow holds up every connection. A client that reads slowly does not. There is no idle, read or write timeout (no clock): a silent client, or one that never takes its answer, holds one of the `max_conns` slots (and the answer in memory) until it closes. While stopping, a client that takes nothing is dropped after about 5 s.
+- One thread, one loop: a handler that is slow holds up every connection. A client that reads slowly does not. No timeout by the clock: `step` closes a connection that sends nothing for 250 turns while no answer is owed (about 50 s quiet at `ms` 200); `serve` does not. A client that never takes its answer holds a `max_conns` slot until it closes. While stopping, a client that takes nothing is dropped after about 5 s.
 - `Expect: 100-continue` is not answered (the client sends the body after a delay); no `Upgrade` or WebSockets, no TLS with `start` / `step` (use `httpd.serve`), no `Range`, compression, `Date` or HTTP/2. Absolute-form targets and `CONNECT` are 400. Request header values may hold any character except CR, LF and NUL (no other control-character check). Non-UTF-8 head bytes are 400 (no Latin-1 headers).
-- A `Server` holds a list of connections, so each `step` is linear in the number of connections (fine for 100).
+- Each `step` is linear in the number of connections (fine for 100).

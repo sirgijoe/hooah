@@ -35,7 +35,7 @@
     },
     "httpd": {
       "version": "0.1.0",
-      "manifest": "sha256:76b2177e0997cd0cbdda43954c0bd46f31c1eee2ce5306fe1cb8bc57d0e39909"
+      "manifest": "sha256:6ad805123b7f9bc23623e33020dec0f07fb9e3a9f329ed398914c1f0e2f65b87"
     },
     "image": {
       "version": "0.1.0",
@@ -111,7 +111,7 @@
     },
     "smtp": {
       "version": "0.1.0",
-      "manifest": "sha256:27137f5d14388abd4fae1fe2b7e4a329b3d38f441db6c68dcf0ab02bfc13a7ab"
+      "manifest": "sha256:b7c6335af43f6bcc147e3b36a4d7bf1ffa92516802d81adc9d02add610a1c404"
     },
     "sqlite": {
       "version": "0.1.0",
@@ -147,7 +147,7 @@
     },
     "unicode": {
       "version": "0.1.0",
-      "manifest": "sha256:de185f3b0b17e25386d912c812505b8fc2fa344c1432db1d9b684f09fe95ae84"
+      "manifest": "sha256:5187e5033b725c042fb5ac01e9c2b6d756b6a01bbf6180503bb03792577fb285"
     },
     "url": {
       "version": "0.1.0",
@@ -163,7 +163,7 @@
     },
     "websocket": {
       "version": "0.1.0",
-      "manifest": "sha256:5f65ea7dc57ad727d1680b0627ddb5f1f13904568efc3443129accb44f8b9891"
+      "manifest": "sha256:95d6b15e65d9f8289625a1b0ebc4d80e23d9ca3c1a3711989bf6ad976c85158e"
     },
     "xml": {
       "version": "0.1.0",
