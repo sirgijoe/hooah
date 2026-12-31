@@ -1,0 +1,8 @@
+// a character class range may end in an escape: it means that character, not the letter
+use regex
+
+>> regex.matches("[\\t-\\r]", "a") == Pass(false)
+>> regex.matches("[\\t-\\n]", "m") == Pass(false)
+>> regex.matches("[\\t-\\r]", "\n") == Pass(true)
+>> regex.matches("[^\\t-\\r]", "a") == Pass(true)
+>> regex.find_all("[\\t-\\n]+", "a\t\nnb") == Pass(["\t\n"])

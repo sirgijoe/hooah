@@ -24607,7 +24607,12 @@ static bool rx_match_class(const char* cls, const char* cls_end, uint32_t ch) {
         if (p + 1 < cls_end && *p == '-' && p[1] != ']') {
             p++;
             uint32_t c2 = 0;
-            if (*p == '\\' && p + 1 < cls_end) { c2 = rx_cp(p + 1, &n); p += 1 + n; }
+            if (*p == '\\' && p + 1 < cls_end) {
+                char ec = p[1];
+                c2 = rx_cp(p + 1, &n);
+                if (ec == 'n') c2 = '\n'; else if (ec == 'r') c2 = '\r'; else if (ec == 't') c2 = '\t';
+                p += 1 + n;
+            }
             else { c2 = rx_cp(p, &n); p += n; }
             if (ch >= c1 && ch <= c2) matched = true;
         } else if (c1 == ch) {
