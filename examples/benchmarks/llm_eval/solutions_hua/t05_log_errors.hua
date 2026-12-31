@@ -1,0 +1,20 @@
+use regex
+
+rule main(sys)
+    counts = {Text: Int}()
+    while true
+        when sys.read_line()
+            Absent => break
+            Hold(line) =>
+                when regex.find("ERROR [A-Z0-9]+:", line).or(Absent)
+                    Hold(m) =>
+                        code = m[6..m.len - 1]
+                        counts[code] = counts.get(code).or(0) + 1
+                    Absent => _ = 0
+                end
+        end
+    end
+    each k from counts.keys.sorted
+        sys.print(f"{k}={counts[k]}")
+    end
+end

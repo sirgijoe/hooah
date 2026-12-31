@@ -1,0 +1,39 @@
+rule eval_rpn(line Text) Text
+    toks = line.words
+    st = [Int]()
+    each tk from toks
+        if tk in ["+", "-", "*", "/"]
+            if st.len < 2
+                return "ERR"
+            end
+            b = st.pop().or(0)
+            a = st.pop().or(0)
+            if tk == "+"
+                st.add(a + b)
+            else if tk == "-"
+                st.add(a - b)
+            else if tk == "*"
+                st.add(a * b)
+            else
+                if b == 0
+                    return "ERR"
+                end
+                st.add(a div b)
+            end
+        else
+            when Int(tk)
+                Hold(v) => st.add(v)
+                Absent => return "ERR"
+            end
+        end
+    end
+    if st.len != 1
+        return "ERR"
+    end
+    f"{st[0]}"
+end
+
+rule main(sys)
+    raw = sys.stdin_bytes().as_text.or("")
+    sys.print(eval_rpn(raw))
+end

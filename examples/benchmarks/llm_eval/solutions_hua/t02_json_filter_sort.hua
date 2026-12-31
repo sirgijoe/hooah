@@ -1,0 +1,24 @@
+use json
+
+data User
+    name Text
+    score Int
+    active Bool
+end
+
+rule main(sys)
+    raw = sys.stdin_bytes().as_text.or("[]")
+    users = json.parse<[User]>(raw).or([User]())
+    kept = [User]()
+    each u from users
+        if u.active and u.score >= 50
+            kept.add(u)
+        end
+    end
+    ordered = kept.sorted(.name).sorted(.score, desc)
+    names = [Text]()
+    each u from ordered
+        names.add(u.name)
+    end
+    sys.print(names.join(", "))
+end

@@ -12306,6 +12306,7 @@ HuaVal hua_sys_read_line(void) {
     if (ch == EOF) return hua_absent();
     while (ch != EOF && ch != '\n') {
         if (ch != '\r') {
+            if (sb.len >= (size_t)HUA_MAX_TEXT) { xfree(sb.buf); hua_fault("R809", "line too long (above 134217728 bytes)"); }
             char c = (char)ch;
             sb_append(&sb, &c, 1);
         }

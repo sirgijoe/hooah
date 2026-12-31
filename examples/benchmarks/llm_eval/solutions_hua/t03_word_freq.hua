@@ -1,0 +1,27 @@
+use regex
+
+data WordCnt
+    word Text
+    count Int
+end
+
+rule main(sys)
+    raw = sys.stdin_bytes().as_text.or("").lower
+    words = regex.find_all("[a-z0-9]+", raw).or([Text]())
+    counts = {Text: Int}()
+    each w from words
+        counts[w] = counts.get(w).or(0) + 1
+    end
+    items = [WordCnt]()
+    each k from counts.keys
+        items.add(WordCnt(k, counts[k]))
+    end
+    ordered = items.sorted(.word).sorted(.count, desc)
+    lim = ordered.len
+    if lim > 3
+        lim = 3
+    end
+    each i from 0..lim
+        sys.print(f"{ordered[i].word} {ordered[i].count}")
+    end
+end

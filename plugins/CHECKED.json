@@ -47,7 +47,7 @@
     },
     "ipnet": {
       "version": "0.1.0",
-      "manifest": "sha256:e143bd8030283fde45edd0a13842f812faf2ed62c8656f628c5376ffa2e9b476"
+      "manifest": "sha256:7292b012c6a09bf0999818400e5cf24a5f3cbe6461d15952306e669096a8aea8"
     },
     "jwt": {
       "version": "0.1.0",

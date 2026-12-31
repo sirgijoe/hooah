@@ -428,7 +428,14 @@ rule is_v6(a Addr) Bool
     a.is_v6
 end
 
+rule _v4_unmap(a Addr) Addr
+    Addr(false, [a.bytes[12], a.bytes[13], a.bytes[14], a.bytes[15]])
+end
+
 rule is_unspecified(a Addr) Bool
+    if is_v4_mapped(a)
+        return is_unspecified(_v4_unmap(a))
+    end
     each b from a.bytes
         if b != 0
             return false
@@ -438,6 +445,9 @@ rule is_unspecified(a Addr) Bool
 end
 
 rule is_loopback(a Addr) Bool
+    if is_v4_mapped(a)
+        return is_loopback(_v4_unmap(a))
+    end
     if not a.is_v6
         return a.bytes[0] == 127
     end
@@ -450,6 +460,9 @@ rule is_loopback(a Addr) Bool
 end
 
 rule is_private(a Addr) Bool
+    if is_v4_mapped(a)
+        return is_private(_v4_unmap(a))
+    end
     if not a.is_v6
         b0 = a.bytes[0]
         b1 = a.bytes[1]
@@ -466,6 +479,9 @@ rule is_private(a Addr) Bool
 end
 
 rule is_link_local(a Addr) Bool
+    if is_v4_mapped(a)
+        return is_link_local(_v4_unmap(a))
+    end
     if not a.is_v6
         return a.bytes[0] == 169 and a.bytes[1] == 254
     end
@@ -474,6 +490,9 @@ rule is_link_local(a Addr) Bool
 end
 
 rule is_multicast(a Addr) Bool
+    if is_v4_mapped(a)
+        return is_multicast(_v4_unmap(a))
+    end
     if not a.is_v6
         return a.bytes[0] >= 224 and a.bytes[0] <= 239
     end

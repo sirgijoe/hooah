@@ -451,27 +451,41 @@ rule _read_data(cap fs.Read, prefix Text, m Manifest) DataRead
     dr
 end
 
-// A native plugin's include folders: every file in them must be listed in `files`, or C could read an unhashed header.
+// Recursively walk a native include folder so nested headers, extensionless files, and binary files cannot bypass pinning.
+rule _walk_native_dir(cap fs.Read, prefix Text, dir Text, m Manifest, bad [Text], depth Int) [Text]
+    if depth > 16
+        return bad
+    end
+    listed = cap.list(f"{prefix}{dir}")
+    when listed
+        Fail(_) =>
+            if depth == 0
+                bad.add(f"native include folder `{dir}` cannot be read")
+            end
+        Pass(names) =>
+            each nm from names
+                rel = f"{dir}/{nm}"
+                if dir == "."
+                    rel = nm
+                end
+                if not cap.list(f"{prefix}{rel}").is_fail
+                    bad = _walk_native_dir(cap, prefix, rel, m, bad, depth + 1)
+                else if not (rel in m.files) and not cap.read_bytes(f"{prefix}{rel}").is_fail
+                    bad.add(f"{rel} is in a native include folder but not listed in files (run `hua pin {m.name}`); C code must not read unpinned files")
+                end
+            end
+    end
+    bad
+end
+
+// A native plugin's include folders: every file in them (recursively) must be listed in `files`, or C could read an unhashed header.
 rule _unlisted_native_files(cap fs.Read, prefix Text, m Manifest) [Text]
     bad = [Text]()
     when m.native
         Absent => _ = 0
         Hold(nb) =>
             each inc from nb.include
-                listed = cap.list(f"{prefix}{inc}")
-                when listed
-                    Fail(_) => bad.add(f"native include folder `{inc}` cannot be read")
-                    Pass(names) =>
-                        each nm from names
-                            rel = f"{inc}/{nm}"
-                            if inc == "."
-                                rel = nm
-                            end
-                            if not (rel in m.files) and not cap.read(f"{prefix}{rel}").is_fail and nm.contains(".")
-                                bad.add(f"{rel} is in a native include folder but not listed in files (run `hua pin {m.name}`); C code must not read unpinned files")
-                            end
-                        end
-                end
+                bad = _walk_native_dir(cap, prefix, inc, m, bad, 0)
             end
     end
     bad

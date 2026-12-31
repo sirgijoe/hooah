@@ -1,0 +1,32 @@
+rule main(sys)
+    stock = {Text: Int}()
+    while true
+        when sys.read_line()
+            Absent => break
+            Hold(line) =>
+                parts = line.words
+                if parts.len == 0
+                    continue
+                end
+                cmd = parts[0]
+                if cmd == "ADD" and parts.len >= 3
+                    nm = parts[1]
+                    q = Int(parts[2]).or(0)
+                    stock[nm] = stock.get(nm).or(0) + q
+                else if cmd == "SELL" and parts.len >= 3
+                    nm = parts[1]
+                    q = Int(parts[2]).or(0)
+                    have = stock.get(nm).or(0)
+                    if have >= q
+                        stock[nm] = have - q
+                    end
+                else if cmd == "SHOW"
+                    each k from stock.keys.sorted
+                        if stock[k] > 0
+                            sys.print(f"{k}:{stock[k]}")
+                        end
+                    end
+                end
+        end
+    end
+end

@@ -1,0 +1,28 @@
+use csv
+
+data CatSum
+    cat Text
+    total Int
+end
+
+rule main(sys)
+    raw = sys.stdin_bytes().as_text.or("")
+    rows = csv.parse(raw).or([[Text]]())
+    totals = {Text: Int}()
+    each i from 1..rows.len
+        r = rows[i]
+        if r.len >= 2
+            cat = r[0].trim
+            amt = Int(r[1].trim).or(0)
+            totals[cat] = totals.get(cat).or(0) + amt
+        end
+    end
+    items = [CatSum]()
+    each k from totals.keys
+        items.add(CatSum(k, totals[k]))
+    end
+    out = items.sorted(.cat).sorted(.total, desc)
+    each it from out
+        sys.print(f"{it.cat}:{it.total}")
+    end
+end

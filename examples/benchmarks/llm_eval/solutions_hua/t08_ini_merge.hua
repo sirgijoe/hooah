@@ -1,0 +1,21 @@
+rule main(sys)
+    cfg = {Text: Text}()
+    while true
+        when sys.read_line()
+            Absent => break
+            Hold(line) =>
+                tr = line.trim
+                if tr == "" or tr.starts_with("#")
+                    continue
+                end
+                if tr.contains("=")
+                    k = tr.split("=")[0].trim
+                    v = tr.after("=").trim
+                    cfg[k] = v
+                end
+        end
+    end
+    each k from cfg.keys.sorted
+        sys.print(f"{k}={cfg[k]}")
+    end
+end

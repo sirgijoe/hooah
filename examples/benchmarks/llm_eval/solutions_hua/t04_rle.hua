@@ -1,0 +1,29 @@
+rule rle(line Text) Text
+    if line == ""
+        return ""
+    end
+    out = [Text]()
+    cur = line[0]
+    cnt = 1
+    each i from 1..line.len
+        ch = line[i]
+        if ch == cur
+            cnt += 1
+        else
+            out.add(f"{cnt}{cur}")
+            cur = ch
+            cnt = 1
+        end
+    end
+    out.add(f"{cnt}{cur}")
+    out.join("")
+end
+
+rule main(sys)
+    while true
+        when sys.read_line()
+            Absent => break
+            Hold(line) => sys.print(rle(line))
+        end
+    end
+end

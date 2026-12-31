@@ -1,0 +1,34 @@
+rule norm_path(p Text) Text
+    abs = p.starts_with("/")
+    st = [Text]()
+    each seg from p.split("/")
+        if seg == "" or seg == "."
+            continue
+        else if seg == ".."
+            if st.len > 0 and st[st.len - 1] != ".."
+                _ = st.pop()
+            else if not abs
+                st.add("..")
+            end
+        else
+            st.add(seg)
+        end
+    end
+    joined = st.join("/")
+    if abs
+        return f"/{joined}"
+    end
+    if joined == ""
+        return "."
+    end
+    joined
+end
+
+rule main(sys)
+    while true
+        when sys.read_line()
+            Absent => break
+            Hold(line) => sys.print(norm_path(line))
+        end
+    end
+end

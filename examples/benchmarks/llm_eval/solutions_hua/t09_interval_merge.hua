@@ -1,0 +1,30 @@
+data Iv
+    lo Int
+    hi Int
+end
+
+rule main(sys)
+    ivs = [Iv]()
+    while true
+        when sys.read_line()
+            Absent => break
+            Hold(line) =>
+                ps = line.words
+                if ps.len >= 2
+                    ivs.add(Iv(Int(ps[0]).or(0), Int(ps[1]).or(0)))
+                end
+        end
+    end
+    ordered = ivs.sorted(.hi).sorted(.lo)
+    merged = [Iv]()
+    each iv from ordered
+        if merged.len == 0 or iv.lo > merged[merged.len - 1].hi
+            merged.add(iv)
+        else if iv.hi > merged[merged.len - 1].hi
+            merged[merged.len - 1].hi = iv.hi
+        end
+    end
+    each iv from merged
+        sys.print(f"{iv.lo} {iv.hi}")
+    end
+end
