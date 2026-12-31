@@ -84,11 +84,19 @@ if ($H2 -ne $H3) {
         exit 1
     }
     $Final = $Gen2Exe
+}
+$SeedSha = Get-Sha256Hex $SeedC
+if ($SeedSha -ne $H3) {
     if ($UpdateSeed) {
         Copy-Item -LiteralPath $Gen2C -Destination $SeedC -Force
-        Write-Host "Updated the seed $SeedC (run rebuild again to confirm it reproduces itself)"
+        $NewSeedSha = Get-Sha256Hex $SeedC
+        if ($NewSeedSha -ne $H3) {
+            Write-Error "Seed copy verification failed: $NewSeedSha != $H3"
+            exit 1
+        }
+        Write-Host "Updated the seed $SeedC (SHA256 matches gen2.c: $H3)"
     } else {
-        Write-Host "The committed seed is older than this code generator. Run rebuild.ps1 -UpdateSeed to refresh it."
+        Write-Host "The committed seed ($SeedSha) differs from gen2.c ($H3). Run rebuild.ps1 -UpdateSeed to refresh it."
     }
 }
 Write-Host "OK: the compiler reproduces its own output (self-hosting verified)"

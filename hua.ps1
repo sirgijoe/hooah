@@ -31,26 +31,35 @@ function Format-WinArg([string]$Arg) {
 function Invoke-NativeExact([string]$Exe, [string[]]$ArgList, [switch]$CaptureStdout) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Exe
+    $psi.WorkingDirectory = (Get-Location).Path
     $psi.Arguments = (($ArgList | ForEach-Object { Format-WinArg $_ }) -join ' ')
     $psi.UseShellExecute = $false
-    if ($CaptureStdout) { $psi.RedirectStandardOutput = $true }
+    $psi.RedirectStandardOutput = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
     $p = [System.Diagnostics.Process]::Start($psi)
-    $out = $null
-    if ($CaptureStdout) { $out = $p.StandardOutput.ReadToEnd() }
+    if ($CaptureStdout) {
+        $out = $p.StandardOutput.ReadToEnd()
+        $p.WaitForExit()
+        $script:NativeExitCode = $p.ExitCode
+        return $out
+    }
+    while ($null -ne ($ln = $p.StandardOutput.ReadLine())) {
+        Write-Output $ln
+    }
     $p.WaitForExit()
     $script:NativeExitCode = $p.ExitCode
-    if ($CaptureStdout) { return $out }
 }
 $usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [check: --strict] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]   or   hua.cmd outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   hua.cmd help (every command with its flags)"
 $all = @($args)
 
-# --allow-slow (any position, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
+# --allow-slow (test and patch only, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
 $dd = [array]::IndexOf($all, "--"); $kept = @(); $slowSeen = $false
+$allowSlowCmd = ($all.Count -ge 1 -and @("test", "patch") -contains [string]$all[0])
 # --timings (check and test, before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1)
 $timingCmd = ($all.Count -ge 1 -and @("check", "test") -contains [string]$all[0])
 # --strict (check only, before any `--`; group 24, D4): a warning makes check exit 1 (UNTESTED-WIN)
 $checkCmd = ($all.Count -ge 1 -and [string]$all[0] -eq "check"); $CheckStrict = $false
-for ($k = 0; $k -lt $all.Count; $k++) { if ([string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1"; $slowSeen = $true } elseif ($timingCmd -and [string]$all[$k] -eq "--timings" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_TIMINGS = "1" } elseif ($checkCmd -and [string]$all[$k] -ceq "--strict" -and ($dd -lt 0 -or $k -lt $dd)) { $CheckStrict = $true } else { $kept += $all[$k] } }
+for ($k = 0; $k -lt $all.Count; $k++) { if ($allowSlowCmd -and [string]$all[$k] -eq "--allow-slow" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_FUZZ_ALLOW_SLOW = "1"; $slowSeen = $true } elseif ($timingCmd -and [string]$all[$k] -eq "--timings" -and ($dd -lt 0 -or $k -lt $dd)) { $env:HUA_TIMINGS = "1" } elseif ($checkCmd -and [string]$all[$k] -ceq "--strict" -and ($dd -lt 0 -or $k -lt $dd)) { $CheckStrict = $true } else { $kept += $all[$k] } }
 function Write-HuaTimings([string]$GenCPath, [string]$Extra) {   # F1
     if ($env:HUA_TIMINGS -ne "1") { return }
     $tl = "parse ? check ? codegen ?"
