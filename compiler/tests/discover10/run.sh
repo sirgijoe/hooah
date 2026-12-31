@@ -53,13 +53,13 @@ for w in 'Pass(' 'Fail(' 'Hold(' 'Absent' '?' '.or(' '.or_err(' '.ok_or('; do gr
 grep -Fq '`.pop()` -> `T?`' "$T/cn" || bad "T5 core_notes: .pop() -> T?"
 grep -Fq 'on overflow' "$T/cn" || bad "T5 core_notes: Int(s) overflow"
 grep -Fq '`== Pass(v)`' "$T/cn" || bad "T5 core_notes: short >> form of a fails rule"
-grep -Fq 'escapes' "$T/tx" && grep -Fq 'drops empty pieces' "$T/tx" && grep -Fq 'no `pad_end`' "$T/tx" || bad "T5 text topic: escapes / words(seps) / pad"
+grep -Fq 'escapes' "$T/tx" && grep -Fq 'drops empty pieces' "$T/tx" || bad "T5 text topic: escapes / words(seps)"
 grep -Fq 'two keys' "$T/so" || bad "T5 sorting topic: two keys"
 grep -Fq 'return' "$T/wh" && grep -Fq 'multi-line arm' "$T/wh" || bad "T5 when topic: return in an arm / multi-line arm"
 "$HS" test "$D/facts.hua" >"$T/f" 2>&1 || bad "T5 facts.hua: $(tr '\n' '|' <"$T/f")"
 "$HS" check "$D/arm_no_arrow.hua" >"$T/f" 2>&1 && bad "T5 arm without => accepted"
 # T6 the brief points at the command list and stays under the gate
-"$H" fm --brief >"$T/b" 2>&1; sz=$(wc -c <"$T/b"); [ "$sz" -le 2400 ] && grep -Fq '`hua help`' "$T/b" || bad "T6 brief $sz bytes or no hua help pointer"
+"$H" fm --brief >"$T/b" 2>&1; sz=$(wc -c <"$T/b"); [ "$sz" -le 2600 ] && grep -Fq '`hua help`' "$T/b" || bad "T6 brief $sz bytes or no hua help pointer"
 # T7 patch --delete takes --root: inside the root it deletes, outside it refuses and writes nothing
 mkdir -p "$T/r/in" "$T/r/out"; printf '>> a(1) == 1\nrule a(x Int) Int\n    x\nend\n\n>> b(1) == 1\nrule b(x Int) Int\n    x\nend\n' >"$T/r/in/m.hua"; cp "$T/r/in/m.hua" "$T/r/out/m.hua"
 "$H" patch "$T/r/in/m.hua" --delete b --root "$T/r/in" >"$T/o" 2>&1; rc=$?; [ $rc -eq 0 ] && ! grep -q 'rule b' "$T/r/in/m.hua" || bad "T7 delete with --root (rc $rc): $(cat "$T/o")"

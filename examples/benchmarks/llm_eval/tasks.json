@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "description": "10 realistic cold-write coding tasks for measuring LLM first-try pass rate and token efficiency (Hooah vs Python/TS).",
+  "tasks": [
+    {
+      "id": "t01_csv_totals",
+      "title": "CSV category totals sorted descending",
+      "prompt": "Read CSV text from stdin (columns: category,amount where amount is an integer, first line is header). Sum amounts by category and print `category:total` one per line, sorted by total descending then category ascending.",
+      "cases": [
+        {
+          "stdin": "category,amount\nfood,12\ntech,50\nfood,8\nbooks,20\ntech,10\n",
+          "stdout": "tech:60\nbooks:20\nfood:20\n"
+        },
+        {
+          "stdin": "category,amount\na,5\nb,5\n",
+          "stdout": "a:5\nb:5\n"
+        }
+      ]
+    },
+    {
+      "id": "t02_json_filter_sort",
+      "title": "JSON user filter and sort",
+      "prompt": "Read a JSON array of objects `[{\"name\": Text, \"score\": Int, \"active\": Bool}]` from stdin. Keep only active users with score >= 50, sort by score descending then name ascending, and print their names joined by `, `.",
+      "cases": [
+        {
+          "stdin": "[{\"name\":\"Ada\",\"score\":90,\"active\":true},{\"name\":\"Bob\",\"score\":95,\"active\":false},{\"name\":\"Cy\",\"score\":90,\"active\":true},{\"name\":\"Dan\",\"score\":40,\"active\":true}]",
+          "stdout": "Ada, Cy\n"
+        },
+        {
+          "stdin": "[{\"name\":\"Zed\",\"score\":10,\"active\":true}]",
+          "stdout": "\n"
+        }
+      ]
+    },
+    {
+      "id": "t03_word_freq",
+      "title": "Top-3 case-insensitive word frequencies",
+      "prompt": "Read text from stdin. Split into ASCII alphanumeric words (lowercased), count frequencies, and print the top 3 as `word count` sorted by count descending then word ascending.",
+      "cases": [
+        {
+          "stdin": "The cat and the hat! Cat, cat, HAT.\n",
+          "stdout": "cat 3\nhat 2\nthe 2\n"
+        }
+      ]
+    },
+    {
+      "id": "t04_rle",
+      "title": "Run-length encode lines",
+      "prompt": "Read lines from stdin. For each line, print its run-length encoding where consecutive identical characters become `<count><char>` (empty line stays empty).",
+      "cases": [
+        {
+          "stdin": "aaabbc\n\nxxxx\n",
+          "stdout": "3a2b1c\n\n4x\n"
+        }
+      ]
+    },
+    {
+      "id": "t05_log_errors",
+      "title": "Regex log error extractor",
+      "prompt": "Read log lines from stdin. Keep lines matching `ERROR [A-Z0-9]+:` and print the error code (the `[A-Z0-9]+` token) counts in `CODE=N` format sorted by code ascending.",
+      "cases": [
+        {
+          "stdin": "INFO ok\nERROR E42: disk full\nWARN slow\nERROR E07: timeout\nERROR E42: retry\n",
+          "stdout": "E07=1\nE42=2\n"
+        }
+      ]
+    },
+    {
+      "id": "t06_inventory_update",
+      "title": "Record-list inventory ledger",
+      "prompt": "Read commands from stdin, one per line: `ADD name qty`, `SELL name qty` (ignore if insufficient stock or unknown), `SHOW`. On `SHOW`, print `name:qty` for items with qty > 0 sorted by name ascending.",
+      "cases": [
+        {
+          "stdin": "ADD apple 10\nADD pear 5\nSELL apple 4\nSELL pear 9\nSHOW\n",
+          "stdout": "apple:6\npear:5\n"
+        }
+      ]
+    },
+    {
+      "id": "t07_safe_calc",
+      "title": "Safe integer RPN calculator",
+      "prompt": "Read space-separated RPN tokens (`+`, `-`, `*`, `/` integer division, and integers) from stdin. Print the single final integer, or `ERR` on division by zero, stack underflow, or leftover stack items.",
+      "cases": [
+        { "stdin": "3 4 + 2 *\n", "stdout": "14\n" },
+        { "stdin": "10 0 /\n", "stdout": "ERR\n" },
+        { "stdin": "1 +\n", "stdout": "ERR\n" }
+      ]
+    },
+    {
+      "id": "t08_ini_merge",
+      "title": "Key-value config merge",
+      "prompt": "Read `key=value` lines from stdin (ignore blank lines and `#` comments; trim whitespace around key and value; later keys overwrite earlier ones). Print `key=value` sorted by key ascending.",
+      "cases": [
+        {
+          "stdin": "# cfg\nhost = localhost\nport=8080\nhost = 127.0.0.1\n",
+          "stdout": "host=127.0.0.1\nport=8080\n"
+        }
+      ]
+    },
+    {
+      "id": "t09_interval_merge",
+      "title": "Merge overlapping integer intervals",
+      "prompt": "Read `start end` integer pairs from stdin, one per line. Merge overlapping or touching intervals (where next.start <= cur.end) and print `start end` sorted ascending.",
+      "cases": [
+        {
+          "stdin": "5 8\n1 3\n2 6\n10 12\n8 9\n",
+          "stdout": "1 9\n10 12\n"
+        }
+      ]
+    },
+    {
+      "id": "t10_path_norm",
+      "title": "POSIX path normalizer",
+      "prompt": "Read one POSIX path per line from stdin. Collapse repeated `/`, resolve `.` and `..` (without going above `/` for absolute paths), and print the normalized path.",
+      "cases": [
+        {
+          "stdin": "/a/b/../c//./d/\n/../../x\na/b/../../c\n",
+          "stdout": "/a/c/d\n/x\nc\n"
+        }
+      ]
+    }
+  ]
+}

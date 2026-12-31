@@ -83,6 +83,6 @@ grep -Fq 'Core Details & Edge Rules' "$T/c" && bad "C1 collections still prints 
 h=$("$H" fm --topic core_notes 2>&1 | sha256sum | cut -c1-64)
 [ "$h" = dd263ee8397dbf71fb32d7cd82664f89442b075dc9121e7db6a89a16abeecfbc ] || bad "C2 core_notes changed ($h)"
 "$H" fm --brief >"$T/b" 2>&1; h=$(sha256sum <"$T/b" | cut -c1-64)
-[ "$h" = b196284db1f5d63ca79828f359eea7fd59ed7e4c11deae113f4fca8a11a981d4 ] && [ "$(wc -c <"$T/b")" -eq 2373 ] || bad "C2 fm --brief changed ($(wc -c <"$T/b") bytes, $h)"
+[ "$h" = 0c9b6e9ec094e89716426488e82293028d5bff040e7b7af1c8f689ff86b897c7 ] && [ "$(wc -c <"$T/b")" -eq 2509 ] || bad "C2 fm --brief changed ($(wc -c <"$T/b") bytes, $h)"
 echo "temp17: $n derived-value cases"; [ $fail -eq 0 ] && echo "PASS temp17"
 exit $fail

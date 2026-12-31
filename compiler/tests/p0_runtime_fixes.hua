@@ -1,0 +1,94 @@
+use csv
+use regex
+
+data CsvRow
+    name Text
+    age Int?
+end
+
+data Quote
+    ask Int
+    bid Int
+end
+
+data RecItem
+    x Int
+    y Int
+    z Int
+end
+
+data ImgBuf
+    px Buffer
+end
+
+rule rx_match_ok(pat Text, s Text) Bool
+    regex.matches(pat, s).or(false)
+end
+
+rule rx_find_ok(pat Text, s Text) Text
+    when regex.find(pat, s)
+        Pass(Hold(m)) => m
+        _ => ""
+    end
+end
+
+rule csv_roundtrip() Text
+    em = csv.emit([CsvRow("alice", Hold(30)), CsvRow("bob", Absent)])
+    when csv.recs<CsvRow>(em)
+        Pass(rs) => f"{rs.len}:{rs[0].name}:{rs[0].age}:{rs[1].name}:{rs[1].age}"
+        Fail(e) => f"fail:{e}"
+    end
+end
+
+rule ask_cmp(ask_v Int, bid_v Int, limit Int) Bool
+    q = Quote(ask_v, bid_v)
+    if q.ask < limit and limit > (q.bid)
+        return true
+    end
+    false
+end
+
+rule reclist_cow_ok() Text
+    xs = [RecItem(1, 2, 0), RecItem(10, 20, 0)]
+    ys = xs
+    each i from 0..xs.len
+        xs[i].z += xs[i].x + xs[i].y
+    end
+    f"{xs[0].z},{xs[1].z}|{ys[0].z},{ys[1].z}"
+end
+
+rule buf_field_sum() Int
+    b = Buffer(4)
+    b[0] = 10
+    b[1] = 20
+    b[2] = 30
+    b[3] = 40
+    im = ImgBuf(b)
+    tot = 0
+    each i from 0..im.px.len
+        tot += im.px[i]
+    end
+    tot
+end
+
+>> rx_match_ok("a{-50}b", "c") == false
+>> rx_match_ok("a{-50}b", "a{-50}b") == true
+>> rx_match_ok("(a|ab)c", "abc") == true
+>> rx_match_ok("^(.*)x$", "aax") == true
+>> rx_match_ok("(.*)[.]txt", "f.txt") == true
+>> rx_match_ok("a*a*a*a*a*b", "a".repeat(100)) == false
+>> rx_find_ok("a+?", "aaa") == "a"
+>> rx_find_ok("a+", "aaa") == "aaa"
+>> rx_find_ok("(a|ab)", "ab") == "a"
+>> Bytes("èx".trim("é")) == Bytes("èx")
+>> "aéèb".words("é") == ["a", "èb"]
+>> csv.parse("\"a\"b,c\n").is_fail == true
+>> csv_roundtrip() == "2:alice:Hold(30):bob:Absent"
+>> ask_cmp(10, 5, 20) == true
+>> ask_cmp(25, 5, 20) == false
+>> reclist_cow_ok() == "3,30|0,0"
+>> buf_field_sum() == 100
+
+rule main(sys)
+    sys.print("p0_runtime_fixes ok")
+end

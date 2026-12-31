@@ -2901,3 +2901,4 @@ pass	compiler/src/lsp.hua
 pass	compiler/tests/generics/app.hua
 pass	compiler/tests/generics/gsub.hua
 pass	compiler/tests/generics/gutil.hua
+pass	compiler/tests/p0_runtime_fixes.hua
