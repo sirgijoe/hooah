@@ -11,6 +11,7 @@ The order in which one expression evaluates its calls is not defined by the lang
 ## Open, found 2026-12-29 (checked on e21122c; repros in `known-bugs/`; drop the `.txt` to run one, so the repo check skips them)
 Wrong or silent behaviour:
 - `redis`: an extra reply is handed to the next command (`redis_extra_reply`).
+- `regex.replace` has no group references; `$1` comes out as text (`regex_group_refs`).
 - `u.place` moves only the main window (`place_main_only`).
 - Some characters draw as nothing, such as CJK and emoji; tried with `ui.fake` only (`glyphs_blank`).
 - `draw_image` does not scale, and a short buffer draws nothing (no repro yet).
