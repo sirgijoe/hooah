@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        group: [checks, suites, manifest]   # side by side, each on its own runner; every one builds the compiler first
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -22,27 +23,34 @@ jobs:
         run: cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c
 
       - name: Launcher checks
+        if: matrix.group == 'checks'
         run: sh ./tools/test_hua_sh.sh
 
       - name: Repo language policy
+        if: matrix.group == 'checks'
         run: sh ./hua.sh run tools/check_lang_policy.hua
 
       - name: Compiler strict check
+        if: matrix.group == 'checks'
         run: sh ./hua.sh check --strict compiler/src/main.hua
 
       - name: Compiler sources formatted
+        if: matrix.group == 'checks'
         run: for f in compiler/src/*.hua; do sh ./hua.sh fmt "$f" --check || exit 1; done
 
       - name: Strict check of every tracked .hua file
+        if: matrix.group == 'checks'
         run: sh ./hua.sh run tools/check_repo_hua.hua
 
       - name: Unicode data byte-identical
+        if: matrix.group == 'checks'
         run: |
           sh ./hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 17.0.0
           cmp -s plugins/unicode/data/unidata.bin build/unidata_ci.bin
           rm -f build/unidata_ci.bin
 
       - name: Agent commands and dev tools
+        if: matrix.group == 'suites'
         run: |
           sh ./compiler/tests/agent_cmds/run.sh
           sh ./compiler/tests/dev_tools/run.sh
@@ -56,6 +64,7 @@ jobs:
           sh ./compiler/tests/toolchain_select/run.sh
 
       - name: Runtime fault probes, net, and HTTP/TLS
+        if: matrix.group == 'suites'
         run: |
           sh ./compiler/tests/rv_faults/run.sh
           sh ./compiler/tests/batch1/run.sh
@@ -94,6 +103,7 @@ jobs:
           sh ./compiler/tests/http_tls/run.sh
 
       - name: Native, sqlite, image, audio, tls, and crypto plugins
+        if: matrix.group == 'suites'
         run: |
           sh ./compiler/tests/native_plugin/run.sh
           sh ./compiler/tests/sqlite_plugin/run.sh
@@ -105,14 +115,15 @@ jobs:
           sh ./compiler/tests/os_plugins/run.sh
 
       - name: MCP parity and refusals
+        if: matrix.group == 'suites'
         run: sh ./compiler/tests/mcp_parity/run.sh
 
       - name: Install Linux X11 and PostgreSQL test dependencies
-        if: runner.os == 'Linux'
+        if: matrix.group == 'suites' && runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y xvfb libx11-dev libxtst6 postgresql
 
       - name: Real-window UI tests (Linux Xvfb)
-        if: runner.os == 'Linux'
+        if: matrix.group == 'suites' && runner.os == 'Linux'
         run: |
           out=$(sh ./compiler/tests/ui_real/run.sh)
           printf '%s\n' "$out"
@@ -122,6 +133,7 @@ jobs:
           fi
 
       - name: Key table (rules everywhere, a real window on Linux)
+        if: matrix.group == 'suites'
         run: |
           out=$(sh ./compiler/tests/ui_keys/run.sh) || { printf '%s\n' "$out"; exit 1; }
           printf '%s\n' "$out"
@@ -131,7 +143,7 @@ jobs:
           fi
 
       - name: PostgreSQL plugin live-server tests (Linux)
-        if: runner.os == 'Linux'
+        if: matrix.group == 'suites' && runner.os == 'Linux'
         run: |
           out=$(sh ./compiler/tests/postgres_plugin/run.sh)
           printf '%s\n' "$out"
@@ -141,6 +153,7 @@ jobs:
           fi
 
       - name: Generics, FM, and verification suites
+        if: matrix.group == 'suites'
         run: |
           sh ./compiler/tests/generics/run.sh
           sh ./hua.sh test compiler/tests/m3_pinning_win/m3_trust_safety.hua
@@ -154,10 +167,12 @@ jobs:
           sh ./compiler/tests/cold2/run.sh
 
       - name: Size budgets
+        if: matrix.group == 'checks'
         run: sh ./hua.sh run tools/budget.hua -- --no-timing
 
       - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
-        run: sh ./tools/run_manifest.sh -j 2
+        if: matrix.group == 'manifest'
+        run: sh ./tools/run_manifest.sh -j 4
 
   sanitize:
     timeout-minutes: 30

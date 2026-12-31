@@ -4,9 +4,11 @@ on:
   push:
   pull_request:
 
+# The compiler is built and checked once; the test jobs take it from there and run side by side, each on its own runner.
 jobs:
-  windows:
+  build:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
 
@@ -39,9 +41,24 @@ jobs:
           Write-Host "OK: the compiler reproduces its own output (self-hosting verified)"
           Copy-Item build\bootstrap\hua_gen1.exe bin\hua.exe -Force
 
-      - name: Key table (rules, and posted messages to a real window; with Polish, German and Russian keyboards)
-        shell: pwsh
-        run: ./compiler/tests/ui_keys/run.ps1 -Layouts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hua-windows
+          path: |
+            bin/hua.exe
+            hua.exe
+          if-no-files-found: error
+
+  checks:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4   # bin\hua.exe and hua.exe from the build job
+        with:
+          name: hua-windows
+      - uses: ilammy/msvc-dev-cmd@v1
 
       - name: Repo language policy
         shell: pwsh
@@ -69,9 +86,35 @@ jobs:
         shell: pwsh
         run: ./compiler/tests/mcp_parity/run.ps1
 
+  suites:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4   # bin\hua.exe and hua.exe from the build job
+        with:
+          name: hua-windows
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Key table (rules, and posted messages to a real window; with Polish, German and Russian keyboards)
+        shell: pwsh
+        run: ./compiler/tests/ui_keys/run.ps1 -Layouts
+
       - name: Windows suites
         shell: pwsh
-        run: ./tools/run_winsuites.ps1
+        run: ./tools/run_winsuites.ps1 -j 4
+
+  manifest:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4   # bin\hua.exe and hua.exe from the build job
+        with:
+          name: hua-windows
+      - uses: ilammy/msvc-dev-cmd@v1
 
       - name: Run the compiler tests (fixtures and expected outcomes come from compiler/tests/MANIFEST.txt)
         shell: pwsh

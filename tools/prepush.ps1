@@ -1,0 +1,186 @@
+# One answer before a push: tests the committed HEAD on Windows, Linux (WSL) and a Mac over SSH, all at the same time.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\prepush.ps1                        full run
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\prepush.ps1 -Tests generics,events quick run while coding
+# Each system builds from a clean copy of the commit; nothing built in this folder is copied in, and uncommitted files are
+# not tested. Windows runs the steps of .github\workflows\ci-windows.yml, Linux runs tools/gate and tools/proof/sanitize.sh,
+# the Mac runs tools/gate inside ~/hooah-test.
+# The Mac is named by -Mac or the environment variable HUA_PREPUSH_MAC (user@host); HUA_PREPUSH_MAC_KEYALIAS, if set, is
+# passed to ssh as HostKeyAlias. A system that cannot be tested is a FAIL unless it is left out with -SkipWindows,
+# -SkipLinux or -SkipMac (the result is then PARTIAL PASS).
+# The speed budgets are not timed when the systems run side by side (the load would fail them); -Serial times them.
+# Logs: build\prepush\. Exit 0 pass or partial pass, 1 fail, 2 not started.
+param(
+    [string]$Mac = $env:HUA_PREPUSH_MAC,
+    [string]$MacKeyAlias = $env:HUA_PREPUSH_MAC_KEYALIAS,
+    [int]$WinJ = 4, [int]$LinuxJ = 8, [int]$MacJ = 4,
+    [switch]$Serial, [switch]$SkipWindows, [switch]$SkipLinux, [switch]$SkipMac,
+    [string[]]$Tests = @()
+)
+$ErrorActionPreference = "Continue"
+$root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+Set-Location -LiteralPath $root
+
+# Quick mode: only the named Windows suites, in this folder as it is now.
+$Tests = @($Tests | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if ($Tests.Count -gt 0) {
+    $missing = @($Tests | Where-Object { -not (Test-Path -LiteralPath "compiler\tests\$_\run.ps1") })
+    if ($missing.Count -gt 0) { Write-Output "PREPUSH: not started: no suite $($missing -join ', ')"; exit 2 }
+    $bad = @()
+    foreach ($t in $Tests) {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        & powershell -NoProfile -ExecutionPolicy Bypass -File "compiler\tests\$t\run.ps1"
+        if ($LASTEXITCODE -ne 0) { $bad += $t }
+        Write-Output ("-- {0}: exit {1} in {2}s" -f $t, $LASTEXITCODE, [int]$sw.Elapsed.TotalSeconds)
+    }
+    if ($bad.Count) { Write-Output "PREPUSH: FAIL (quick run: $($bad -join ', '))"; exit 1 }
+    Write-Output "PREPUSH: PARTIAL PASS (quick run of $($Tests.Count) suite(s), Windows only, working folder)"; exit 0
+}
+
+$head = (& git rev-parse --short HEAD 2>$null); if ($LASTEXITCODE -ne 0) { Write-Output "PREPUSH: not started (not a git checkout)"; exit 2 }
+$dirty = @(& git status --porcelain 2>$null | Where-Object { $_ })
+$logs = Join-Path $root "build\prepush"; New-Item -ItemType Directory -Force -Path $logs | Out-Null
+$bundle = Join-Path $logs "head.bundle"
+& git bundle create $bundle HEAD 2>$null
+if ($LASTEXITCODE -ne 0) { Write-Output "PREPUSH: not started (git bundle failed)"; exit 2 }
+Write-Output "PREPUSH: testing commit $head$(if ($dirty.Count) { "; $($dirty.Count) uncommitted or untracked file(s) are NOT tested" })"
+
+$total = [Diagnostics.Stopwatch]::StartNew()
+$results = @()   # each: name, ok, seconds
+$skips = @()
+function Add-Result($name, $ok, $secs, $note) {
+    $script:results += , @($name, $ok, $secs)
+    Write-Output ("{0,-40} {1,-7} {2,5}s  {3}" -f $name, $(if ($ok) { "ok" } else { "FAILED" }), $secs, $note)
+}
+function Write-Script($path, $lines) { [System.IO.File]::WriteAllText($path, (($lines -join "`n") + "`n")) }
+
+# The POSIX part, the same for Linux and the Mac: a fresh clone of the bundle, the gate, and what it skipped.
+function Get-PosixScript($bundlePath, $dir, $jobs, [switch]$Sanitize) {
+    $lines = @("rm -rf $dir && git clone -q $bundlePath $dir && cd $dir || { echo 'could not clone'; exit 1; }")
+    if (-not $Serial) { $lines += "export CI=1" }   # tools/budget.hua then does not time
+    $lines += @("sh tools/gate -j $jobs", 'echo "gate exit: $?"', "grep -hE '^(SKIP|skip )|: SKIP' build/gate.log | sort -u | sed 's/^/skipped: /'")
+    if ($Sanitize) { $lines += @("sh tools/proof/sanitize.sh 12", 'echo "sanitize exit: $?"') }
+    $lines
+}
+function ConvertTo-WslPath($p) { "/mnt/" + $p.Substring(0, 1).ToLower() + ($p.Substring(2) -replace "\\", "/") }
+function Start-Logged($exe, $arguments, $name) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $logs "$name.log") -RedirectStandardError (Join-Path $logs "$name.err")
+    @{ Process = $p; Watch = $sw; Name = $name }
+}
+function Start-Linux {
+    $sh = Join-Path $logs "linux.sh"
+    Write-Script $sh (Get-PosixScript "'$(ConvertTo-WslPath $bundle)'" '$HOME/hooah-prepush' $LinuxJ -Sanitize)
+    Start-Logged "wsl.exe" @("--", "bash", "`"$(ConvertTo-WslPath $sh)`"") "linux"
+}
+function Start-Mac {
+    $sh = Join-Path $logs "mac.sh"
+    Write-Script $sh (Get-PosixScript '$HOME/hooah-test/prepush.bundle' '$HOME/hooah-test/prepush' $MacJ)
+    $opts = "-o BatchMode=yes -o ServerAliveInterval=30" + $(if ($MacKeyAlias) { " -o HostKeyAlias=$MacKeyAlias" })
+    $cmd = Join-Path $logs "mac.cmd"
+    [System.IO.File]::WriteAllLines($cmd, [string[]]@(
+            "@echo off",
+            "ssh $opts $Mac `"mkdir -p hooah-test`" || exit /b 1",
+            "scp -q $opts `"$bundle`" ${Mac}:hooah-test/prepush.bundle || exit /b 1",
+            "scp -q $opts `"$sh`" ${Mac}:hooah-test/prepush.sh || exit /b 1",
+            "ssh $opts $Mac `"sh hooah-test/prepush.sh`""))
+    Start-Logged "cmd.exe" @("/d", "/c", "`"$cmd`"") "mac"
+}
+function Wait-Posix($job, $title, [switch]$Sanitize) {
+    $job.Process.WaitForExit()
+    $out = @(Get-Content -LiteralPath (Join-Path $logs "$($job.Name).log") -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace "`0", "" })
+    $gate = "$($out | Where-Object { $_ -match '^GATE: ' } | Select-Object -Last 1)"
+    $ok = ($out -contains "gate exit: 0") -and ($gate -match '^GATE: PASS')
+    $out | Where-Object { $_ -match 'FAILED|^over:|NOT CHECKED' } | ForEach-Object { Write-Output "    $($job.Name): $_" }
+    $script:skips += @($out | Where-Object { $_ -match '^skipped: ' } | ForEach-Object { "$($job.Name): $($_.Substring(9))" })
+    Add-Result "$title gate" $ok ([int]($job.Process.ExitTime - $job.Process.StartTime).TotalSeconds) $(if ($gate) { $gate } else { "no result; see build\prepush\$($job.Name).log and .err" })
+    if ($Sanitize) { Add-Result "$title sanitizers" ($out -contains "sanitize exit: 0") 0 "" }
+}
+
+$linux = $null; $macJob = $null
+$notRun = @()
+if ($SkipLinux) { $notRun += "Linux NOT run" }
+elseif (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { Add-Result "Linux gate" $false 0 "no wsl.exe (-SkipLinux leaves it out)" }
+if ($SkipMac) { $notRun += "Mac NOT run" }
+elseif (-not $Mac) { Add-Result "Mac gate" $false 0 "no Mac named: set HUA_PREPUSH_MAC (-SkipMac leaves it out)" }
+$doLinux = -not $SkipLinux -and [bool](Get-Command wsl.exe -ErrorAction SilentlyContinue)
+$doMac = -not $SkipMac -and [bool]$Mac
+if (-not $Serial) {
+    if ($doLinux) { $linux = Start-Linux }
+    if ($doMac) { $macJob = Start-Mac }
+}
+
+# Windows: the steps of ci-windows.yml, in a clean clone.
+if (-not $SkipWindows) {
+    # GitHub's Windows runner has no bundled zig and builds with Visual Studio; do the same. (Parallel zig builds also collided in its cache.)
+    $env:HUA_CC = "msvc"
+    $win = Join-Path $env:TEMP "hua-prepush-win"
+    if (Test-Path -LiteralPath $win) { Remove-Item -LiteralPath $win -Recurse -Force }
+    & git clone -q $bundle $win 2>$null
+    if ($LASTEXITCODE -ne 0) { Add-Result "Windows: clean copy" $false 0 "git clone failed" }
+    else {
+        $hua = "hua.cmd"; $ps = "powershell -NoProfile -ExecutionPolicy Bypass -File"
+        $log = { param($n) Join-Path $logs "win-$n.log" }
+        $steps = @(
+            @("bootstrap", "build from the C seed", ".\bootstrap.cmd"),
+            @("rebuild", "compiler reproduces itself, seed current", ".\compiler\rebuild.cmd -Install", {
+                    if (-not (Select-String -LiteralPath (& $log "rebuild") -Pattern "self-hosting verified" -Quiet)) { "no `"self-hosting verified`" line" }
+                    elseif (Select-String -LiteralPath (& $log "rebuild") -Pattern "differs from gen2" -Quiet) { "the committed seed is stale" } }),
+            @("keys", "key table, three keyboards", "$ps compiler\tests\ui_keys\run.ps1 -Layouts"),
+            @("policy", "repo language policy", ".\$hua run tools/check_lang_policy.hua"),
+            @("strict", "compiler strict check", ".\$hua check --strict compiler/src/main.hua"),
+            @("repo", "strict check, every .hua file", ".\$hua run tools/check_repo_hua.hua"),
+            @("unicode", "unicode data byte-identical", ".\$hua run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_prepush.bin 17.0.0", {
+                    if ((Get-FileHash plugins/unicode/data/unidata.bin).Hash -ne (Get-FileHash build/unidata_prepush.bin).Hash) { "unidata.bin mismatch" } }),
+            @("mcp", "mcp parity and refusals", "$ps compiler\tests\mcp_parity\run.ps1"),
+            @("suites", "Windows suites", "$ps tools\run_winsuites.ps1 -j 4"),
+            @("manifest", "manifest fixtures", "set HUA_TEST_TIMEOUT=120&& $ps tools\run_manifest.ps1 -j $WinJ")
+        )
+        Push-Location -LiteralPath $win
+        $built = $true
+        foreach ($s in $steps) {
+            if (-not $built) { Add-Result "Windows: $($s[1])" $false 0 "not run: the compiler did not build"; continue }
+            $file = & $log $s[0]
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            cmd /d /c "$($s[2]) > `"$file`" 2>&1"
+            $rc = $LASTEXITCODE; $why = ""
+            if ($rc -eq 0 -and $s.Count -gt 3) { $why = & $s[3]; if ($why) { $rc = 1 } }
+            $last = @(Get-Content -LiteralPath $file -ErrorAction SilentlyContinue | Where-Object { "$_".Trim() } | Select-Object -Last 1)
+            Add-Result "Windows: $($s[1])" ($rc -eq 0) ([int]$sw.Elapsed.TotalSeconds) $(if ($rc -ne 0) { "exit $rc; $why $last (build\prepush\win-$($s[0]).log)" } else { "" })
+            if ($rc -ne 0 -and ($s[0] -eq "bootstrap" -or $s[0] -eq "rebuild")) { $built = $false }
+        }
+        Pop-Location
+        $winSeconds = [int]$total.Elapsed.TotalSeconds
+        foreach ($f in (Join-Path $win "build\winsuites.log"), (& $log "manifest")) {
+            $script:skips += @(Get-Content -LiteralPath $f -ErrorAction SilentlyContinue | Where-Object { $_ -match '^(SKIP|skip )' } | ForEach-Object { "windows: $_" })
+        }
+    }
+}
+else { $notRun += "Windows NOT run" }
+
+if ($Serial) {
+    if ($doLinux) { $linux = Start-Linux; Wait-Posix $linux "Linux" -Sanitize }
+    if ($doMac) { $macJob = Start-Mac; Wait-Posix $macJob "Mac" }
+}
+else {
+    if ($linux) { Wait-Posix $linux "Linux" -Sanitize }
+    if ($macJob) { Wait-Posix $macJob "Mac" }
+    $notRun += "speed budgets not timed (-Serial times them)"
+}
+
+foreach ($s in ($skips | Sort-Object -Unique)) { Write-Output "SKIPPED $s" }
+$bad = @($results | Where-Object { -not $_[1] } | ForEach-Object { $_[0] })
+$secs = [int]$total.Elapsed.TotalSeconds
+$tail = "$($notRun -join '; '); $($skips.Count) skip line(s); ${secs}s"
+if ($results.Count -eq 0) { Write-Output "PREPUSH: FAIL (nothing ran); $tail"; exit 1 }
+# Copies are kept after a failure, to look at build\gate.log or build\winsuites.log in them.
+if (-not $bad.Count) {
+    Remove-Item -LiteralPath $bundle, (Join-Path $env:TEMP "hua-prepush-win") -Recurse -Force -ErrorAction SilentlyContinue
+    if ($doLinux) { & wsl.exe -- bash -c 'rm -rf "$HOME/hooah-prepush"' }
+    if ($doMac) { $sshArgs = @("-o", "BatchMode=yes"); if ($MacKeyAlias) { $sshArgs += @("-o", "HostKeyAlias=$MacKeyAlias") }; & ssh @sshArgs $Mac "rm -rf hooah-test/prepush hooah-test/prepush.bundle hooah-test/prepush.sh" }
+}
+if ($bad.Count) { Write-Output "PREPUSH: FAIL at $head ($($bad.Count) of $($results.Count): $($bad -join ', ')); $tail"; exit 1 }
+Write-Output "commit $(& git rev-parse HEAD)"
+if ($winSeconds) { Write-Output "Windows ${winSeconds}s (Linux and Mac times are on their gate lines); logs: $logs" } else { Write-Output "logs: $logs" }
+$partial = @($notRun | Where-Object { $_ -match 'NOT run' }).Count -gt 0
+Write-Output "PREPUSH: $(if ($partial) { 'PARTIAL PASS' } else { 'PASS' }) at $head ($($results.Count) checks); $tail"
+exit 0
