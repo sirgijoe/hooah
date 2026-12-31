@@ -51,5 +51,5 @@ for p in $PROGS; do
   if cmp -s "$W/$p.boxed.out" "compiler/tests/perf/$p.expected" && cmp -s "$W/$p.typed.out" "compiler/tests/perf/$p.expected"; then m=yes; else m=NO; bad=1; fi
   printf '%-8s %12s %12s %10s  %s\n' "$p" "$bms" "$tms" "$m" "$TYPED_NOTE"
 done
-[ "$bad" -eq 0 ] && { echo "bench: PASS (best of $RUNS, $(uname -m), $(nproc) cores, CC=$HUA_CC)"; exit 0; }
+[ "$bad" -eq 0 ] && { echo "bench: PASS (best of $RUNS, $(uname -m), $(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo ?) cores, CC=$HUA_CC)"; exit 0; }
 echo "bench: FAIL"; exit 1

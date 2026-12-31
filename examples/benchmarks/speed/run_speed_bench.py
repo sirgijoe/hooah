@@ -52,8 +52,8 @@ def run_measured(cmd, cwd):
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
     repo = os.path.abspath(os.path.join(here, "..", "..", ".."))
-    hua_cmd = os.path.join(repo, "hua.cmd")
-    hua_exe = os.path.join(repo, "bin", "hua.exe")
+    hua_cmd = os.path.join(repo, "hua.cmd" if os.name == "nt" else "hua.sh")
+    hua_exe = os.path.join(repo, "bin", "hua.exe" if os.name == "nt" else "hua")
     build_dir = os.path.join(repo, "build", "bench")
     os.makedirs(build_dir, exist_ok=True)
 

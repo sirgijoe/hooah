@@ -7,7 +7,7 @@ RT="$ROOT/compiler/runtime"; CC=${CC:-cc}
 cd "$ROOT" || exit 2
 T=$(mktemp -d "${TMPDIR:-/tmp}/portable.XXXXXX"); trap 'rm -rf "$T"' EXIT
 bad=0; n=0
-grep -E '^(pass|probe) ' compiler/tests/MANIFEST.txt | tr -d '\r' | while read -r cls f; do
+grep -E '^(pass|probe)[[:space:]]' compiler/tests/MANIFEST.txt | tr -d '\r' | while read -r cls f; do
   echo "$f"
 done >"$T/list"
 while read -r f; do

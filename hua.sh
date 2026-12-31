@@ -253,11 +253,16 @@ fi
 
 . "$HUA_TOOLS/cc.sh"; hua_cc_select || exit 1
 [ "${HUA_TIMINGS:-}" = 1 ] && T_CC0=$(hua_ms)
-EXTRA=""; [ "$(uname)" = "Darwin" ] && EXTRA="-Wl,-stack_size,0x10000000"
+EXTRA=""
+if [ "$(uname)" = "Darwin" ]; then
+  EXTRA="-Wl,-stack_size,0x10000000 -Wl,-dead_strip"
+elif [ "$(uname)" = "Linux" ]; then
+  EXTRA="-Wl,--gc-sections"
+fi
 # The runtime object is compiled once per key (hash of the runtime sources + compiler + flags) and shared;
 # it is built in this run's work directory and moved into place, so concurrent runs never write the same file.
 OPT="-O2"; { [ "$CMD" = "test" ] || [ "$CMD" = "patch" ]; } && OPT="-O0"
-CFLAGS="-std=gnu11 $OPT -ffp-contract=off -w"
+CFLAGS="-std=gnu11 $OPT -ffp-contract=off -ffunction-sections -fdata-sections -w"
 KEY=$(cat "$RT/hua_rt.c" "$RT/hua_rt.h" "$RT/hua_plugin.h" "$RT/hua_font_data.h" "$RT/stb_truetype.h" "$RT/hua_case_table.h" "$RT/hua_observe.h" "$RT/hua_math.h" 2>/dev/null | cksum | tr ' ' '_')
 KEY="$KEY-$(printf '%s %s' "$HUA_CC_ID" "$CFLAGS" | cksum | tr ' ' '_')"
 RTO="$ROOT/build/rt/$KEY/hua_rt.o"

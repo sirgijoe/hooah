@@ -781,6 +781,8 @@ rule _try_skip_type_args(p Parser, strict Bool) Parser
             else
                 return p
             end
+        else if tk.kind == "KW" and tk.val in ["and", "or", "not", "in", "is", "then", "else", "end", "if", "while", "each", "when", "return"]
+            return p
         else if not (tk.kind in ["IDENT", "[", "]", "{", "}", ":", ",", ".", "?"] or (tk.kind == "KW" and tk.val == "Nothing"))
             if bad_line == 0
                 bad_line = tk.line
