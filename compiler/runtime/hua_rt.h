@@ -481,10 +481,20 @@ static inline double huaT_f(HuaVal v) {
 }
 /* Group 8: the item of a list of Int, Float or Bool read in place (no clone, no temporary). Anything unusual (not a list, index out
    of range) takes the boxed path, so the fault code and text are the same as before (R803 / R813). */
+void hua_cow_list(HuaVal* l);
+HuaVal* hua_index_ptr(HuaVal* container, HuaVal idx);
 static inline HuaVal huaT_list_elem(HuaVal l, int64_t i) {
     if (l.tag == HUA_LIST && l.as.l && i >= 0 && i < l.as.l->len) return l.as.l->items[i];
     HuaVal ix = {0}; ix.tag = HUA_INT; ix.as.i = i;
     return hua_index_get(l, ix);
+}
+static inline HuaVal* huaT_list_elem_ptr(HuaVal* l, int64_t i) {
+    if (l && l->tag == HUA_LIST && l->as.l && i >= 0 && i < l->as.l->len) {
+        if (l->as.l->rc != 1) hua_cow_list(l);
+        return &l->as.l->items[i];
+    }
+    HuaVal ix = {0}; ix.tag = HUA_INT; ix.as.i = i;
+    return hua_index_ptr(l, ix);
 }
 /* D9: single bytes of a Buffer, and numbers at an offset of a Buffer or of Bytes. Boxed and typed code call the same helpers. Every access is
    checked against the length first; the faults are out of line, so the common case is one test and one load or store. */

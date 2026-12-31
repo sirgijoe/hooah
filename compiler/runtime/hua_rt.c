@@ -2084,6 +2084,8 @@ static void cow_list(HuaVal* l) {
     l->as.l = nl;
 }
 
+void hua_cow_list(HuaVal* l) { cow_list(l); }
+
 static void cow_map(HuaVal* m) {
     if (!m || m->tag != HUA_MAP || !m->as.m || m->as.m->rc == 1) return;
     HuaMap* old = m->as.m;

@@ -239,6 +239,10 @@ rule _emit_lval_ptr(ctx EmitCtx, id Int) Text
             if bp == ""
                 return ""
             end
+            bt = ctx.prog.exprs[base].ty
+            if ctx.typed and bt.starts_with("[") and bt.ends_with("]") and ctx.prog.exprs[idx_id].ty == "Int"
+                return f"huaT_list_elem_ptr({bp}, {_int_arg(ctx, idx_id)})"
+            end
             ie = _emit_expr(ctx, idx_id)
             f"hua_index_ptr({bp}, {ie})"
         _ => ""
@@ -4032,7 +4036,7 @@ rule _sound_kind(what Text) Text
     "CAP_SOUND_MIDI"
 end
 
-// Borrowed container/record emission: avoids hua_clone/g_temp churn when a record field is only read for indexing, .len, or nested field access.
+// Borrowed container/record emission: avoids hua_clone/g_temp churn when a record field or list element is only read for indexing, .len, or nested field access.
 rule _emit_borrowed(ctx EmitCtx, id Int) Text
     if ctx.typed and id >= 0 and id < ctx.prog.exprs.len
         when ctx.prog.exprs[id].kind
@@ -4043,6 +4047,11 @@ rule _emit_borrowed(ctx EmitCtx, id Int) Text
                     if fi >= 0
                         return f"huaT_field_at({_emit_borrowed(ctx, base)}, {fi})"
                     end
+                end
+            ast.EIndex(base, idx_id) =>
+                bt = ctx.prog.exprs[base].ty
+                if bt.starts_with("[") and bt.ends_with("]") and ctx.prog.exprs[idx_id].ty == "Int"
+                    return f"huaT_list_elem({_emit_borrowed(ctx, base)}, {_int_arg(ctx, idx_id)})"
                 end
             _ => _ = 0
         end
@@ -4389,19 +4398,20 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                 if ctx.typed
                     fi = _data_field_idx(ctx, bt, fname)
                     if fi >= 0
+                        bbe = _emit_borrowed(ctx, base)
                         if _scalar_ty(ctx.prog.exprs[id].ty) != ""
-                            return f"huaT_field_at({be}, {fi})"
+                            return f"huaT_field_at({bbe}, {fi})"
                         end
-                        return f"huaT_field_get_idx({be}, {fi})"
+                        return f"huaT_field_get_idx({bbe}, {fi})"
                     end
                 end
                 return f"hua_field_get({be}, \"{fname}\")"
             end
             if fname == "len"
-                return f"hua_int(hua_any_len({be}))"
+                return f"hua_int(hua_any_len({_emit_borrowed(ctx, base)}))"
             end
             if fname == "is_empty"
-                return f"hua_bool(hua_any_empty({be}))"
+                return f"hua_bool(hua_any_empty({_emit_borrowed(ctx, base)}))"
             end
             if fname == "is_pass"
                 return f"hua_is_pass({be})"
