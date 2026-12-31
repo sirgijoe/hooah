@@ -2440,7 +2440,7 @@ int64_t hua_idiv(int64_t a, int64_t b) {
 }
 int64_t hua_irem(int64_t a, int64_t b) {
     if (b == 0) hua_fault("R802", "remainder of division by zero");
-    if (a == INT64_MIN && b == -1) hua_fault("R801", "integer overflow");
+    if (a == INT64_MIN && b == -1) return 0;
     return a % b;
 }
 int64_t hua_ineg(int64_t a) {

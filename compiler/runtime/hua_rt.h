@@ -615,7 +615,7 @@ static inline int64_t huaT_idiv(int64_t a, int64_t b) {
 }
 static inline int64_t huaT_irem(int64_t a, int64_t b) {
     if (b == 0) hua_fault("R802", "remainder of division by zero");
-    if (a == INT64_MIN && b == -1) hua_fault("R801", "integer overflow");
+    if (a == INT64_MIN && b == -1) return 0;
     return a % b;
 }
 /* the `bits` module on Int: two's complement and/or/xor/not, shl wraps (done on uint64_t, never an overflow), shr is logical (zero fill);

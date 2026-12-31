@@ -514,8 +514,8 @@ rule _parse_or(p Parser) ExprParse
     steps = 0
     while _tok(p).kind == "KW" and _tok(p).val == "or"
         steps += 1
-        if steps > 400
-            p = _err(p, _tok(p).line, "more than 400 binary operators in one chain; split the expression with a variable")
+        if steps > 1500
+            p = _err(p, _tok(p).line, "more than 1500 binary operators in one chain; split the expression with a variable")
             return ExprParse(p, -1, false)
         end
         op = _tok(p)
@@ -542,8 +542,8 @@ rule _parse_and(p Parser) ExprParse
     steps = 0
     while _tok(p).kind == "KW" and _tok(p).val == "and"
         steps += 1
-        if steps > 400
-            p = _err(p, _tok(p).line, "more than 400 binary operators in one chain; split the expression with a variable")
+        if steps > 1500
+            p = _err(p, _tok(p).line, "more than 1500 binary operators in one chain; split the expression with a variable")
             return ExprParse(p, -1, false)
         end
         op = _tok(p)
@@ -684,8 +684,8 @@ rule _parse_add(p Parser) ExprParse
     steps = 0
     while _tok(p).kind == "OP" and _tok(p).val in ["+", "-"]
         steps += 1
-        if steps > 400
-            p = _err(p, _tok(p).line, "more than 400 binary operators in one chain; split the expression with a variable")
+        if steps > 1500
+            p = _err(p, _tok(p).line, "more than 1500 binary operators in one chain; split the expression with a variable")
             return ExprParse(p, -1, false)
         end
         op = _tok(p)
@@ -714,8 +714,8 @@ rule _parse_mul(p Parser) ExprParse
         t = _tok(p)
         if (t.kind == "OP" and t.val in ["*", "/", "%"]) or (t.kind == "KW" and t.val == "div")
             steps += 1
-            if steps > 400
-                p = _err(p, t.line, "more than 400 binary operators in one chain; split the expression with a variable")
+            if steps > 1500
+                p = _err(p, t.line, "more than 1500 binary operators in one chain; split the expression with a variable")
                 return ExprParse(p, -1, false)
             end
             p = _bump(p)
@@ -1373,6 +1373,10 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
                     in_q = true
                 else if ch == "{"
                     depth += 1
+                    if depth > 32
+                        p = _err(p, ln, "f-string nested more than 32 levels deep; bind inner f-strings to variables")
+                        return ExprParse(p, -1, false)
+                    end
                     expr_txt += ch
                 else if ch == "}"
                     depth -= 1

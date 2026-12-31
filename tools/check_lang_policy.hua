@@ -21,6 +21,17 @@ PERM_PYTHON = [
     "examples/benchmarks/speed/w2_text.py",
     "examples/benchmarks/speed/w3_files.py",
     "examples/benchmarks/speed/w4_maps_lists.py",
+    "examples/benchmarks/llm_eval/grade.py",
+    "examples/benchmarks/llm_eval/solutions_py/t01_csv_totals.py",
+    "examples/benchmarks/llm_eval/solutions_py/t02_json_filter_sort.py",
+    "examples/benchmarks/llm_eval/solutions_py/t03_word_freq.py",
+    "examples/benchmarks/llm_eval/solutions_py/t04_rle.py",
+    "examples/benchmarks/llm_eval/solutions_py/t05_log_errors.py",
+    "examples/benchmarks/llm_eval/solutions_py/t06_inventory_update.py",
+    "examples/benchmarks/llm_eval/solutions_py/t07_safe_calc.py",
+    "examples/benchmarks/llm_eval/solutions_py/t08_ini_merge.py",
+    "examples/benchmarks/llm_eval/solutions_py/t09_interval_merge.py",
+    "examples/benchmarks/llm_eval/solutions_py/t10_path_norm.py",
     "compiler/runtime/fonts/make_font_data.py",   // external fonttools/pyftsubset asset builder
     "plugins/unicode/tools/gen_corpus.py",       // independent unicodedata test oracle
     "plugins/unicode/tools/gen_examples.py",     // independent unicodedata test oracle

@@ -1203,18 +1203,27 @@ rule _has_hoistable(ctx EmitCtx, id Int) Bool
                 end
             end
         ast.EList(items) =>
+            if items.len > 64
+                return true
+            end
             each it from items
                 if _has_hoistable(ctx, it)
                     return true
                 end
             end
         ast.ESet(set_items) =>
+            if set_items.len > 64
+                return true
+            end
             each sit from set_items
                 if _has_hoistable(ctx, sit)
                     return true
                 end
             end
         ast.EMap(ks, vs) =>
+            if ks.len > 64
+                return true
+            end
             each i from 0..ks.len
                 if _has_hoistable(ctx, ks[i]) or _has_hoistable(ctx, vs[i])
                     return true
@@ -2069,6 +2078,24 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
             end
             return HoistRes(pre, ctx)
         ast.EList(items) =>
+            if items.len > 64
+                chunks = [f"{indent}HuaVal _hl_{id} = hua_list_new();\n", f"{indent}size_t _htm_{id} = hua_temp_mark();\n"]
+                each li from 0..items.len
+                    it = items[li]
+                    sub = _hoist_expr_stmts(ctx, it, indent, allow_return)
+                    ctx = sub.ctx
+                    if sub.pre != ""
+                        chunks.add(sub.pre)
+                    end
+                    chunks.add(f"{indent}hua_list_add(&_hl_{id}, {_emit_expr(ctx, it)});\n")
+                    if li % 256 == 255
+                        chunks.add(f"{indent}hua_temp_sweep(_htm_{id});\n")
+                    end
+                end
+                chunks.add(f"{indent}hua_temp_sweep(_htm_{id});\n")
+                ctx.hoisted[id] = f"_hl_{id}"
+                return HoistRes(chunks.join(""), ctx)
+            end
             pre = ""
             each it from items
                 sub = _hoist_expr_stmts(ctx, it, indent, allow_return)
@@ -2077,6 +2104,24 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
             end
             return HoistRes(pre, ctx)
         ast.ESet(set_items) =>
+            if set_items.len > 64
+                chunks = [f"{indent}HuaVal _hs_{id} = hua_set_new();\n", f"{indent}size_t _htm_{id} = hua_temp_mark();\n"]
+                each si from 0..set_items.len
+                    sit = set_items[si]
+                    sub = _hoist_expr_stmts(ctx, sit, indent, allow_return)
+                    ctx = sub.ctx
+                    if sub.pre != ""
+                        chunks.add(sub.pre)
+                    end
+                    chunks.add(f"{indent}hua_set_add(&_hs_{id}, {_emit_expr(ctx, sit)});\n")
+                    if si % 256 == 255
+                        chunks.add(f"{indent}hua_temp_sweep(_htm_{id});\n")
+                    end
+                end
+                chunks.add(f"{indent}hua_temp_sweep(_htm_{id});\n")
+                ctx.hoisted[id] = f"_hs_{id}"
+                return HoistRes(chunks.join(""), ctx)
+            end
             pre = ""
             each sit from set_items
                 sub = _hoist_expr_stmts(ctx, sit, indent, allow_return)
@@ -2085,6 +2130,28 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
             end
             return HoistRes(pre, ctx)
         ast.EMap(ks, vs) =>
+            if ks.len > 64
+                chunks = [f"{indent}HuaVal _hm_{id} = hua_map_new();\n", f"{indent}size_t _htm_{id} = hua_temp_mark();\n"]
+                each i from 0..ks.len
+                    subk = _hoist_expr_stmts(ctx, ks[i], indent, allow_return)
+                    ctx = subk.ctx
+                    if subk.pre != ""
+                        chunks.add(subk.pre)
+                    end
+                    subv = _hoist_expr_stmts(ctx, vs[i], indent, allow_return)
+                    ctx = subv.ctx
+                    if subv.pre != ""
+                        chunks.add(subv.pre)
+                    end
+                    chunks.add(f"{indent}hua_map_set(&_hm_{id}, {_emit_expr(ctx, ks[i])}, {_emit_expr(ctx, vs[i])});\n")
+                    if i % 256 == 255
+                        chunks.add(f"{indent}hua_temp_sweep(_htm_{id});\n")
+                    end
+                end
+                chunks.add(f"{indent}hua_temp_sweep(_htm_{id});\n")
+                ctx.hoisted[id] = f"_hm_{id}"
+                return HoistRes(chunks.join(""), ctx)
+            end
             pre = ""
             each i from 0..ks.len
                 subk = _hoist_expr_stmts(ctx, ks[i], indent, allow_return)

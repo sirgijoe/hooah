@@ -54,7 +54,7 @@ $all = @($args)
 
 # --allow-slow (test and patch only, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
 $dd = [array]::IndexOf($all, "--"); $kept = @(); $slowSeen = $false
-$allowSlowCmd = ($all.Count -ge 1 -and @("test", "patch") -contains [string]$all[0])
+$allowSlowCmd = ($all.Count -ge 1 -and [string]$all[0] -ne "run")
 # --timings (check and test, before any `--`): one last line `timings: parse N check N codegen N [cc N run N] ms` (F1)
 $timingCmd = ($all.Count -ge 1 -and @("check", "test") -contains [string]$all[0])
 # --strict (check only, before any `--`; group 24, D4): a warning makes check exit 1 (UNTESTED-WIN)

@@ -4673,7 +4673,13 @@ rule _const_int(prog ast.ProgramAst, env Env, id Int, depth Int) Int?
                     Hold(da) =>
                         when drv
                             Hold(db) =>
-                                if db == 0 or _int_op_overflows("div", da, db)
+                                if db == 0
+                                    return Absent
+                                end
+                                if op == "%" and da == -9223372036854775808 and db == -1
+                                    return Hold(0)
+                                end
+                                if _int_op_overflows("div", da, db)
                                     return Absent
                                 end
                                 if op == "div"
@@ -5611,6 +5617,205 @@ rule _check_inline(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramA
     prog
 end
 
+data BinaryRes
+    prog ast.ProgramAst
+    ty Text
+end
+
+rule _finish_binary(prog ast.ProgramAst, env Env, op Text, lhs Int, rhs Int, ln Int) BinaryRes
+    ty = "?"
+    lt = prog.exprs[lhs].ty
+    rt = prog.exprs[rhs].ty
+    pu_use = ""
+    if op in ["+", "-", "*", "/", "div", "%"]
+        pu_use = "arith"
+    else if op in ["<", "<=", ">", ">="]
+        pu_use = "order"
+    else if op in ["and", "or"]
+        pu_use = "logic"
+    end
+    if op in ["+", "-", "*", "div"] and lt == "Int" and rt == "Int"
+        c_lv = _const_int(prog, env, lhs, 0)
+        c_rv = _const_int(prog, env, rhs, 0)
+        when c_lv
+            Hold(ca) =>
+                when c_rv
+                    Hold(cb) =>
+                        if _int_op_overflows(op, ca, cb)
+                            prog.errors.add(f"line {ln}: `{ca} {op} {cb}` does not fit in a 64-bit Int (largest 9223372036854775807); this would fault at run time, so use smaller numbers or Float")
+                        end
+                    Absent => _ = 0
+                end
+            Absent => _ = 0
+        end
+    end
+    if pu_use != ""
+        n_err_l = prog.errors.len
+        prog = _plain_use(prog, env, lhs, ln, pu_use, _jv_want_for(op, rt))
+        n_err_r = prog.errors.len
+        prog = _plain_use(prog, env, rhs, ln, pu_use, _jv_want_for(op, lt))
+        if n_err_r > n_err_l
+            lt = "?"
+        end
+        if prog.errors.len > n_err_r
+            rt = "?"
+        end
+    end
+    if op in ["+", "-", "*", "/"] and ((lt == "Float" and rt == "Int") or (lt == "Int" and rt == "Float") or (op == "/" and lt == "Int" and rt == "Int"))
+        if lt == "Int"
+            prog = _lit_exact(prog, lhs)
+        end
+        if rt == "Int"
+            prog = _lit_exact(prog, rhs)
+        end
+    end
+    if op == "/"
+        if (not _is_numeric(lt) and lt != "?") or (not _is_numeric(rt) and rt != "?")
+            prog.errors.add(f"line {ln}: `/` needs Int or Float")
+        end
+        ty = "Float"
+    else if op == "div" or op == "%"
+        if (lt != "Int" and lt != "?") or (rt != "Int" and rt != "?")
+            prog.errors.add(f"line {ln}: `{op}` needs Int operands")
+        end
+        ty = "Int"
+    else if op in ["+", "-", "*"]
+        if op == "+" and (lt == "Text" or rt == "Text")
+            if lt != rt and lt != "?" and rt != "?"
+                prog.errors.add(f"line {ln}: cannot join {lt} and {rt} with `+`; use f-string")
+            end
+            ty = "Text"
+        else if _num_wrapped(lt) or _num_wrapped(rt)
+            prog.errors.add(f"line {ln}: `{op}` needs Int or Float, found {lt} and {rt}; take the value out first {_take_out(lt, rt)}")
+            ty = "?"
+        else if _plain_nonnum(lt) or _plain_nonnum(rt)
+            hint = ""
+            if lt == "Bool" or rt == "Bool"
+                hint = "; a Bool is not a number, so count with an `if` instead"
+            end
+            if op == "+" and lt.starts_with("[") and rt.starts_with("[")
+                hint = "; use `.concat(other)` to join lists"
+            else if op == "+" and lt == "Bytes" and rt == "Bytes"
+                hint = "; use `.concat(other)` to join Bytes"
+            else if op == "*" and (lt == "Text" or rt == "Text")
+                hint = "; use `.repeat(n)` to repeat Text"
+            end
+            prog.errors.add(f"line {ln}: `{op}` needs Int or Float, found {lt} and {rt}{hint}")
+            ty = "?"
+        else if lt == "Float" or rt == "Float"
+            ty = "Float"
+        else
+            ty = lt
+        end
+    else if op in ["==", "!=", "<", "<=", ">", ">=", "and", "or", "in", "not in"]
+        if op in ["<", "<=", ">", ">="] and not _can_order_pair(lt, rt) and not _specific_order_error(lt, rt)
+            prog.errors.add(f"line {ln}: cannot compare {lt} with {rt} using `{op}`")
+        end
+        if op in ["<", "<=", ">", ">="] and ((_is_opt(lt) and _known_ty(lt)) or (_is_opt(rt) and _known_ty(rt)) or lt.contains("!") or rt.contains("!"))
+            prog.errors.add(f"line {ln}: cannot compare {lt} with {rt} using `{op}`; an Option or Result has no order, unwrap it first (`.or(default)` or `when`)")
+        end
+        if op in ["<", "<=", ">", ">="] and lt == "Bool" and rt == "Bool"
+            prog.errors.add(f"line {ln}: a Bool has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or `!=`")
+        end
+        if op in ["<", "<=", ">", ">="] and (lt == "Bytes" or rt == "Bytes")
+            prog.errors.add(f"line {ln}: Bytes has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or read single bytes with `b[i]`")
+        end
+        if op in ["==", "!="]
+            empty = ""
+            other = ""
+            if lt == "[?]" or lt == "{?: ?}"
+                empty = lt
+                other = rt
+            else if rt == "[?]" or rt == "{?: ?}"
+                empty = rt
+                other = lt
+            end
+            if empty != "" and _known_ty(other)
+                fits = other.starts_with("[")
+                lit = "[]"
+                if empty != "[?]"
+                    fits = other.starts_with("{")
+                    lit = "{}"
+                end
+                if not fits
+                    prog.errors.add(f"line {ln}: `{op}` compares {other} with `{lit}`, which are never equal; compare with a value of the same type (for an Option or Result, unwrap it first)")
+                end
+            end
+        end
+        if op in ["==", "!="] and not _cmp_clash(lt, rt) and not _bare_case(prog, env, lhs) and not _bare_case(prog, env, rhs)
+            if _held_in(env, lt) != ""
+                prog = _no_cap_cmp(prog, env, ln, op, "compare", lt)
+            else
+                prog = _no_cap_cmp(prog, env, ln, op, "compare", rt)
+            end
+        end
+        if op in ["<", "<=", ">", ">="] and (lt.starts_with("[") or lt.starts_with("{"))
+            prog = _no_cap_cmp(prog, env, ln, op, "order", lt)
+        end
+        if op in ["in", "not in"] and rt.starts_with("[") and _known_ty(rt)
+            prog = _no_cap_cmp(prog, env, ln, op, "compare", _elem_type(rt))
+        end
+        if op in ["==", "!="] and _cmp_clash(lt, rt)
+            prog.errors.add(f"line {ln}: `{op}` compares {lt} with {rt}, which are never equal; compare values of the same type (convert one first, e.g. `Text(n)` or `Int(s)`)")
+        end
+        if op in ["==", "!="] and (_never_nothing(prog, rhs, lt) or _never_nothing(prog, lhs, rt))
+            full = lt
+            if _top_bang(rt) > 0
+                full = rt
+            end
+            prog.errors.add(f"line {ln}: `{op}` compares {full} with `Pass(Nothing)`, which are never equal: its `Pass` holds {_res_side(full, "Pass")}, not Nothing (test `.is_pass` when the value does not matter)")
+        end
+        if op in ["and", "or"] and ((_known_ty(lt) and lt != "Bool") or (_known_ty(rt) and rt != "Bool"))
+            bo_hint = ""
+            if _is_opt(lt) or _is_opt(rt) or lt.contains("!") or rt.contains("!")
+                bo_hint = "; unwrap an Option or Result first (`.or(default)` or `.is_hold`/`.is_pass`)"
+            end
+            prog.errors.add(f"line {ln}: `{op}` needs Bool operands, found {lt} and {rt}{bo_hint}")
+        end
+        if op in ["in", "not in"] and _is_set(rt) and rt.ends_with("}") and _known_ty(rt) and _known_ty(lt) and not _value_fits(lt, _elem_type(rt))
+            prog.errors.add(f"line {ln}: this set holds {_elem_type(rt)}, so `{op}` cannot look for {lt}")
+        end
+        if op in ["in", "not in"]
+            prog = _plain_use(prog, env, rhs, ln, "in", "")
+        end
+        if op in ["in", "not in"] and _nominal_kind(env, rt) != ""
+            in_nm = _expr_label(prog, rhs)
+            if in_nm == ""
+                in_nm = "v"
+            end
+            if rt == "json.Value"
+                prog.errors.add(f"line {ln}: `{op}` needs a list, map, set or Text on the right, but `{in_nm}` is a json.Value (untyped JSON); step into it first: `{in_nm}.as_list`, `{in_nm}.as_map` or `{in_nm}.get(key)`")
+            else
+                prog.errors.add(f"line {ln}: `{op}` needs a list, map, set or Text on the right, found {rt}")
+            end
+        else if op in ["in", "not in"] and not _is_set(rt) and (rt.starts_with("[") or _is_map(rt) or rt == "Text") and _known_ty(rt) and _known_ty(lt) and not _value_fits(_cmp_ty(lt), _cmp_ty(_elem_type(rt))) and not (_is_numeric(lt) and _is_numeric(_elem_type(rt)) and not (_is_map(rt) and lt == "Float"))
+            in_what = "list"
+            if rt == "Text"
+                in_what = "text"
+            else if _is_map(rt)
+                in_what = "map"
+            end
+            in_keys = ""
+            if in_what == "map"
+                in_keys = " keys"
+            end
+            in_hint = ""
+            if lt == "json.Value"
+                in_hint = "; a json.Value is untyped JSON, take the value out first (`.as_int`, `.as_text`, ...)"
+            end
+            prog.errors.add(f"line {ln}: this {in_what} holds {_elem_type(rt)}{in_keys}, so `{op}` cannot look for {lt}{in_hint}")
+        end
+        if op in ["<", "<=", ">", ">="] and ((_is_set(lt) and lt.ends_with("}")) or (_is_set(rt) and rt.ends_with("}")))
+            prog.errors.add(f"line {ln}: a set has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or test items with `in`")
+        end
+        if op in ["in", "not in"] and (rt == "Int" or rt == "Float" or rt == "Bool" or rt == "Bytes")
+            prog.errors.add(f"line {ln}: `{op}` needs a list, map or Text on the right, found {rt}")
+        end
+        ty = "Bool"
+    end
+    BinaryRes(prog, ty)
+end
+
 rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
     if id < 0 or id >= prog.exprs.len
         return prog
@@ -5760,6 +5965,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
                 if t2 == "Option?" or _is_absent(prog, it2)
                     absent_at = true
+                end
+                if not json_lit and t2 == "Nothing"
+                    prog.errors.add(f"line {prog.exprs[it2].line}: `Nothing` has no value and cannot be stored in a list")
+                    break
                 end
                 if not json_lit and (absent_at and (_bare_item(t2) or _bare_item(first_k)) or _absent_clash(t2, ety))
                     prog.errors.add(f"line {prog.exprs[it2].line}: this list holds `Absent` and a bare value; wrap each value: `Hold(value)`")
@@ -6054,198 +6263,34 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 _ => _ = 0
             end
             ty = "[Int]"
-        ast.EBinary(op, lhs, rhs) =>
-            prog = _check_expr(prog, env, lhs, "")
-            prog = _check_expr(prog, env, rhs, "")
-            lt = prog.exprs[lhs].ty
-            rt = prog.exprs[rhs].ty
-            pu_use = ""
-            if op in ["+", "-", "*", "/", "div", "%"]
-                pu_use = "arith"
-            else if op in ["<", "<=", ">", ">="]
-                pu_use = "order"
-            else if op in ["and", "or"]
-                pu_use = "logic"
+        ast.EBinary(_, _, _) =>
+            // Walk left-leaning binary chains iteratively so 1,500+ chained operators never recurse deeply in _check_expr.
+            chain = [Int]()
+            cur = id
+            while cur >= 0 and cur < prog.exprs.len
+                when prog.exprs[cur].kind
+                    ast.EBinary(_, bl, _) =>
+                        chain.add(cur)
+                        cur = bl
+                    _ => break
+                end
             end
-            if op in ["+", "-", "*", "div"] and lt == "Int" and rt == "Int"
-                c_lv = _const_int(prog, env, lhs, 0)
-                c_rv = _const_int(prog, env, rhs, 0)
-                when c_lv
-                    Hold(ca) =>
-                        when c_rv
-                            Hold(cb) =>
-                                if _int_op_overflows(op, ca, cb)
-                                    prog.errors.add(f"line {ln}: `{ca} {op} {cb}` does not fit in a 64-bit Int (largest 9223372036854775807); this would fault at run time, so use smaller numbers or Float")
-                                end
-                            Absent => _ = 0
+            prog = _check_expr(prog, env, cur, "")
+            ci = chain.len - 1
+            while ci >= 0
+                nid = chain[ci]
+                when prog.exprs[nid].kind
+                    ast.EBinary(bop, bl, br) =>
+                        prog = _check_expr(prog, env, br, "")
+                        bres = _finish_binary(prog, env, bop, bl, br, prog.exprs[nid].line)
+                        prog = bres.prog
+                        prog.exprs[nid].ty = bres.ty
+                        if ci == 0
+                            ty = bres.ty
                         end
-                    Absent => _ = 0
+                    _ => _ = 0
                 end
-            end
-            if pu_use != ""
-                n_err_l = prog.errors.len
-                prog = _plain_use(prog, env, lhs, ln, pu_use, _jv_want_for(op, rt))
-                n_err_r = prog.errors.len
-                prog = _plain_use(prog, env, rhs, ln, pu_use, _jv_want_for(op, lt))
-                if n_err_r > n_err_l
-                    lt = "?"
-                end
-                if prog.errors.len > n_err_r
-                    rt = "?"
-                end
-            end
-            if op in ["+", "-", "*", "/"] and ((lt == "Float" and rt == "Int") or (lt == "Int" and rt == "Float") or (op == "/" and lt == "Int" and rt == "Int"))
-                if lt == "Int"
-                    prog = _lit_exact(prog, lhs)
-                end
-                if rt == "Int"
-                    prog = _lit_exact(prog, rhs)
-                end
-            end
-            if op == "/"
-                if (not _is_numeric(lt) and lt != "?") or (not _is_numeric(rt) and rt != "?")
-                    prog.errors.add(f"line {ln}: `/` needs Int or Float")
-                end
-                ty = "Float"
-            else if op == "div" or op == "%"
-                if (lt != "Int" and lt != "?") or (rt != "Int" and rt != "?")
-                    prog.errors.add(f"line {ln}: `{op}` needs Int operands")
-                end
-                ty = "Int"
-            else if op in ["+", "-", "*"]
-                if op == "+" and (lt == "Text" or rt == "Text")
-                    if lt != rt and lt != "?" and rt != "?"
-                        prog.errors.add(f"line {ln}: cannot join {lt} and {rt} with `+`; use f-string")
-                    end
-                    ty = "Text"
-                else if _num_wrapped(lt) or _num_wrapped(rt)
-                    prog.errors.add(f"line {ln}: `{op}` needs Int or Float, found {lt} and {rt}; take the value out first {_take_out(lt, rt)}")
-                    ty = "?"
-                else if _plain_nonnum(lt) or _plain_nonnum(rt)
-                    hint = ""
-                    if lt == "Bool" or rt == "Bool"
-                        hint = "; a Bool is not a number, so count with an `if` instead"
-                    end
-                    if op == "+" and lt.starts_with("[") and rt.starts_with("[")
-                        hint = "; use `.concat(other)` to join lists"
-                    else if op == "+" and lt == "Bytes" and rt == "Bytes"
-                        hint = "; use `.concat(other)` to join Bytes"
-                    else if op == "*" and (lt == "Text" or rt == "Text")
-                        hint = "; use `.repeat(n)` to repeat Text"
-                    end
-                    prog.errors.add(f"line {ln}: `{op}` needs Int or Float, found {lt} and {rt}{hint}")
-                    ty = "?"
-                else if lt == "Float" or rt == "Float"
-                    ty = "Float"
-                else
-                    ty = lt
-                end
-            else if op in ["==", "!=", "<", "<=", ">", ">=", "and", "or", "in", "not in"]
-                if op in ["<", "<=", ">", ">="] and not _can_order_pair(lt, rt) and not _specific_order_error(lt, rt)
-                    prog.errors.add(f"line {ln}: cannot compare {lt} with {rt} using `{op}`")
-                end
-                if op in ["<", "<=", ">", ">="] and ((_is_opt(lt) and _known_ty(lt)) or (_is_opt(rt) and _known_ty(rt)) or lt.contains("!") or rt.contains("!"))
-                    prog.errors.add(f"line {ln}: cannot compare {lt} with {rt} using `{op}`; an Option or Result has no order, unwrap it first (`.or(default)` or `when`)")
-                end
-                if op in ["<", "<=", ">", ">="] and lt == "Bool" and rt == "Bool"
-                    prog.errors.add(f"line {ln}: a Bool has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or `!=`")
-                end
-                if op in ["<", "<=", ">", ">="] and (lt == "Bytes" or rt == "Bytes")
-                    prog.errors.add(f"line {ln}: Bytes has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or read single bytes with `b[i]`")
-                end
-                if op in ["==", "!="]
-                    empty = ""
-                    other = ""
-                    if lt == "[?]" or lt == "{?: ?}"
-                        empty = lt
-                        other = rt
-                    else if rt == "[?]" or rt == "{?: ?}"
-                        empty = rt
-                        other = lt
-                    end
-                    if empty != "" and _known_ty(other)
-                        // `{}` also stands for an empty set
-                        fits = other.starts_with("[")
-                        lit = "[]"
-                        if empty != "[?]"
-                            fits = other.starts_with("{")
-                            lit = "{}"
-                        end
-                        if not fits
-                            prog.errors.add(f"line {ln}: `{op}` compares {other} with `{lit}`, which are never equal; compare with a value of the same type (for an Option or Result, unwrap it first)")
-                        end
-                    end
-                end
-                if op in ["==", "!="] and not _cmp_clash(lt, rt) and not _bare_case(prog, env, lhs) and not _bare_case(prog, env, rhs)
-                    if _held_in(env, lt) != ""
-                        prog = _no_cap_cmp(prog, env, ln, op, "compare", lt)
-                    else
-                        prog = _no_cap_cmp(prog, env, ln, op, "compare", rt)
-                    end
-                end
-                if op in ["<", "<=", ">", ">="] and (lt.starts_with("[") or lt.starts_with("{"))
-                    prog = _no_cap_cmp(prog, env, ln, op, "order", lt)
-                end
-                if op in ["in", "not in"] and rt.starts_with("[") and _known_ty(rt)
-                    prog = _no_cap_cmp(prog, env, ln, op, "compare", _elem_type(rt))
-                end
-                if op in ["==", "!="] and _cmp_clash(lt, rt)
-                    prog.errors.add(f"line {ln}: `{op}` compares {lt} with {rt}, which are never equal; compare values of the same type (convert one first, e.g. `Text(n)` or `Int(s)`)")
-                end
-                if op in ["==", "!="] and (_never_nothing(prog, rhs, lt) or _never_nothing(prog, lhs, rt))
-                    full = lt
-                    if _top_bang(rt) > 0
-                        full = rt
-                    end
-                    prog.errors.add(f"line {ln}: `{op}` compares {full} with `Pass(Nothing)`, which are never equal: its `Pass` holds {_res_side(full, "Pass")}, not Nothing (test `.is_pass` when the value does not matter)")
-                end
-                if op in ["and", "or"] and ((_known_ty(lt) and lt != "Bool") or (_known_ty(rt) and rt != "Bool"))
-                    bo_hint = ""
-                    if _is_opt(lt) or _is_opt(rt) or lt.contains("!") or rt.contains("!")
-                        bo_hint = "; unwrap an Option or Result first (`.or(default)` or `.is_hold`/`.is_pass`)"
-                    end
-                    prog.errors.add(f"line {ln}: `{op}` needs Bool operands, found {lt} and {rt}{bo_hint}")
-                end
-                if op in ["in", "not in"] and _is_set(rt) and rt.ends_with("}") and _known_ty(rt) and _known_ty(lt) and not _value_fits(lt, _elem_type(rt))
-                    prog.errors.add(f"line {ln}: this set holds {_elem_type(rt)}, so `{op}` cannot look for {lt}")
-                end
-                if op in ["in", "not in"]
-                    prog = _plain_use(prog, env, rhs, ln, "in", "")
-                end
-                if op in ["in", "not in"] and _nominal_kind(env, rt) != ""
-                    in_nm = _expr_label(prog, rhs)
-                    if in_nm == ""
-                        in_nm = "v"
-                    end
-                    if rt == "json.Value"
-                        prog.errors.add(f"line {ln}: `{op}` needs a list, map, set or Text on the right, but `{in_nm}` is a json.Value (untyped JSON); step into it first: `{in_nm}.as_list`, `{in_nm}.as_map` or `{in_nm}.get(key)`")
-                    else
-                        prog.errors.add(f"line {ln}: `{op}` needs a list, map, set or Text on the right, found {rt}")
-                    end
-                else if op in ["in", "not in"] and not _is_set(rt) and (rt.starts_with("[") or _is_map(rt) or rt == "Text") and _known_ty(rt) and _known_ty(lt) and not _value_fits(_cmp_ty(lt), _cmp_ty(_elem_type(rt))) and not (_is_numeric(lt) and _is_numeric(_elem_type(rt)) and not (_is_map(rt) and lt == "Float"))
-                    in_what = "list"
-                    if rt == "Text"
-                        in_what = "text"
-                    else if _is_map(rt)
-                        in_what = "map"
-                    end
-                    in_keys = ""
-                    if in_what == "map"
-                        in_keys = " keys"
-                    end
-                    in_hint = ""
-                    if lt == "json.Value"
-                        in_hint = "; a json.Value is untyped JSON, take the value out first (`.as_int`, `.as_text`, ...)"
-                    end
-                    prog.errors.add(f"line {ln}: this {in_what} holds {_elem_type(rt)}{in_keys}, so `{op}` cannot look for {lt}{in_hint}")
-                end
-                if op in ["<", "<=", ">", ">="] and ((_is_set(lt) and lt.ends_with("}")) or (_is_set(rt) and rt.ends_with("}")))
-                    prog.errors.add(f"line {ln}: a set has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or test items with `in`")
-                end
-                if op in ["in", "not in"] and (rt == "Int" or rt == "Float" or rt == "Bool" or rt == "Bytes")
-                    prog.errors.add(f"line {ln}: `{op}` needs a list, map or Text on the right, found {rt}")
-                end
-                ty = "Bool"
+                ci -= 1
             end
         ast.EChain(ops, items) =>
             prev_ty = "?"
@@ -7890,6 +7935,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = bt
                     else if mname == "count" and (bt.starts_with("[") or bt == "Text" or bt == "?")
                         ty = "Int"
+                    else if bt == "?" and not env.cur_rule.starts_with("__genpre__")
+                        prog.errors.add(f"line {ln}: cannot call `.{mname}(..)` on a value whose type is not known; give the collection or variable a type")
                     else if bt != "?" and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
                         mhint = _method_hint(mname)
                         phint = _prop_call_hint(prog, base_id, mname, args)
@@ -8103,14 +8150,28 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                                             if env.names.contains(nm) and env.names[nm] in ["[?]", "[Option?]"] and _known_ty(ety)
                                                 env.names[nm] = "[" + _filled(_elem_type(env.names[nm]), ety) + "]"
                                             end
-                                        ast.EIndex(ib, _) =>
+                                        ast.EIndex(ib, ii) =>
                                             when prog.exprs[ib].kind
                                                 ast.EIdent(nm) =>
                                                     ety = _stored_ty(prog, args[0])
-                                                    if _known_ty(ety)
-                                                        env = _half_fill(env, nm, f"[[{ety}]]")
-                                                        if env.names.contains(nm) and env.names[nm] in ["[?]", "[[?]]"]
-                                                            env.names[nm] = f"[[{ety}]]"
+                                                    if _known_ty(ety) and env.names.contains(nm)
+                                                        if _is_map(env.names[nm])
+                                                            kty = _map_key_type(env.names[nm])
+                                                            if kty == "?"
+                                                                kty = prog.exprs[ii].ty
+                                                            end
+                                                            if _known_ty(kty)
+                                                                mref = "{" + kty + ": [" + ety + "]}"
+                                                                env = _half_fill(env, nm, mref)
+                                                                if env.names[nm] == "{?: ?}"
+                                                                    env.names[nm] = mref
+                                                                end
+                                                            end
+                                                        else
+                                                            env = _half_fill(env, nm, f"[[{ety}]]")
+                                                            if env.names[nm] in ["[?]", "[[?]]"]
+                                                                env.names[nm] = f"[[{ety}]]"
+                                                            end
                                                         end
                                                     end
                                                 _ => _ = 0
@@ -8162,6 +8223,33 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                                 env.names[nm] = "[" + _filled(_elem_type(env.names[nm]), vty) + "]"
                             else if env.names.contains(nm) and _is_map(env.names[nm]) and _map_val_type(env.names[nm]) == "Option?" and _known_ty(vty)
                                 env.names[nm] = "{" + _map_key_type(env.names[nm]) + ": " + _filled("Option?", vty) + "}"
+                            end
+                        ast.EIndex(ib2, ii2) =>
+                            when prog.exprs[ib2].kind
+                                ast.EIdent(nm) =>
+                                    kty = prog.exprs[ii].ty
+                                    vty = _stored_ty(prog, val)
+                                    if op == "=" and env.names.contains(nm) and _known_ty(kty) and _known_ty(vty)
+                                        if _is_map(env.names[nm])
+                                            mk = _map_key_type(env.names[nm])
+                                            if mk == "?"
+                                                mk = prog.exprs[ii2].ty
+                                            end
+                                            if _known_ty(mk)
+                                                mref2 = "{" + mk + ": {" + kty + ": " + vty + "}}"
+                                                env = _half_fill(env, nm, mref2)
+                                                if env.names[nm] == "{?: ?}"
+                                                    env.names[nm] = mref2
+                                                end
+                                            end
+                                        else
+                                            env = _half_fill(env, nm, "[{" + kty + ": " + vty + "}]")
+                                            if env.names[nm] in ["[?]", "[{?: ?}]"]
+                                                env.names[nm] = "[{" + kty + ": " + vty + "}]"
+                                            end
+                                        end
+                                    end
+                                _ => _ = 0
                             end
                         _ => _ = 0
                     end
@@ -9358,7 +9446,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
     // A variable still open at the end of its block (an empty list or map, or `Absent`, that nothing has filled in) is an error:
     // later code could put anything into it.
     each dn from declared.keys
-        if env.names.contains(dn) and _open_ty(env.names[dn])
+        if env.names.contains(dn) and (_open_ty(env.names[dn]) or _has_unknown(env.names[dn])) and not env.cur_rule.starts_with("__genpre__")
             dty = env.names[dn]
             dfix = f"write `{dn} = [Int]()` (or the item type you mean)"
             if dty.contains("{")
@@ -11505,6 +11593,26 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
         r = prog.rules[ridx]
         ridx += 1
         if r.tparams.len > 0
+            if r.name != "__XMONO__"
+                // Check uncalled generic rule body once with placeholder `?` for each type parameter (catches unknown names/calls/arity).
+                gsubs = {Text: Text}()
+                each gtp from r.tparams
+                    gsubs[gtp] = "?"
+                end
+                grenv = env
+                grenv.cur_rule = "__genpre__" + r.name
+                grenv.cur_ret = _subst_ty(r.ret_ty, gsubs)
+                grenv.cur_err = _subst_ty(r.err_ty, gsubs)
+                each gpm from r.params
+                    grenv.names[gpm.name] = _subst_ty(gpm.ty, gsubs)
+                end
+                gprog = prog
+                n_ge = gprog.errors.len
+                gprog = _check_block(gprog, grenv, r.body, grenv.cur_ret)
+                each gei from n_ge..gprog.errors.len
+                    prog.errors.add(gprog.errors[gei])
+                end
+            end
             continue
         end
         env.rules[r.name] = r
