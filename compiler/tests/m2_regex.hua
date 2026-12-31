@@ -1,0 +1,43 @@
+use regex
+
+rule rx_find(pat Text, s Text) Text
+    when regex.find(pat, s)
+        Pass(Hold(m)) => m
+        Pass(Absent) => "NONE"
+        Fail(_) => "BAD"
+    end
+end
+
+rule rx_bad(pat Text) Bool
+    regex.matches(pat, "abc").is_fail
+end
+
+rule rx_100k_linear() Bool
+    s = "a".repeat(100000)
+    regex.matches("a*c", s).or(true) == false
+end
+
+>> rx_100k_linear() == true
+>> rx_bad("((((){4000}){4000}){4000}){4000}") == true
+>> rx_find("a{1}?", "aaa") == "a"
+>> rx_find("a{1,2}?", "aaa") == "a"
+>> rx_find("a{2}?", "aaa") == "aa"
+>> rx_bad("a{2}{3}") == true
+>> rx_bad("a*{2}") == true
+>> rx_bad("a+{1,2}") == true
+>> rx_bad("a$*") == true
+>> rx_bad("^*") == true
+>> rx_bad("$+") == true
+>> rx_bad("[z-a]") == true
+>> rx_bad("[9-0]") == true
+>> rx_find("(a|)*", "aa") == "aa"
+>> rx_find("(a|)*?", "aa") == ""
+>> rx_find("(a|ab)c", "xxabc") == "abc"
+>> rx_find("b+", "aaabbbccc") == "bbb"
+
+rule main(sys)
+    t0 = sys.clock.now_ms()
+    ok = rx_100k_linear()
+    t1 = sys.clock.now_ms()
+    sys.print(f"m2_regex ok={ok} 100k_ms={t1 - t0}")
+end

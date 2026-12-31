@@ -24426,6 +24426,7 @@ typedef struct {
     RxInst* inst;
     int len;
     int cap;
+    int compile_steps;
     bool overflow;
 } RxProg;
 
@@ -24556,6 +24557,7 @@ static void rx_compile_seq(RxProg* pr, const char* pat, const char* p_end);
 
 static void rx_compile_atom(RxProg* pr, const char* atom, const char* atom_end) {
     if (pr->overflow || atom >= atom_end) return;
+    if (++pr->compile_steps > 32768) { pr->overflow = true; return; }
     RxInst in;
     memset(&in, 0, sizeof(in));
     if (*atom == '(') {
@@ -24649,26 +24651,27 @@ static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end) {
         const char* next = atom_end;
         int64_t qmin = 1, qmax = 1;
         bool lazy = false;
+        bool has_quant = false;
         if (next < p_end) {
-            if (*next == '*') { qmin = 0; qmax = -1; next++; }
-            else if (*next == '+') { qmin = 1; qmax = -1; next++; }
-            else if (*next == '?') { qmin = 0; qmax = 1; next++; }
+            if (*next == '*') { qmin = 0; qmax = -1; next++; has_quant = true; }
+            else if (*next == '+') { qmin = 1; qmax = -1; next++; has_quant = true; }
+            else if (*next == '?') { qmin = 0; qmax = 1; next++; has_quant = true; }
             else if (*next == '{') {
                 int64_t m1 = 0;
                 const char* ep = NULL;
                 if (rx_parse_uint(next + 1, p_end, &m1, &ep) && ep < p_end && (*ep == '}' || *ep == ',')) {
-                    if (*ep == '}') { qmin = m1; qmax = m1; next = ep + 1; }
-                    else if (ep + 1 < p_end && ep[1] == '}') { qmin = m1; qmax = -1; next = ep + 2; }
+                    if (*ep == '}') { qmin = m1; qmax = m1; next = ep + 1; has_quant = true; }
+                    else if (ep + 1 < p_end && ep[1] == '}') { qmin = m1; qmax = -1; next = ep + 2; has_quant = true; }
                     else {
                         int64_t m2 = 0;
                         const char* ep2 = NULL;
                         if (rx_parse_uint(ep + 1, p_end, &m2, &ep2) && ep2 < p_end && *ep2 == '}') {
-                            qmin = m1; qmax = m2; next = ep2 + 1;
+                            qmin = m1; qmax = m2; next = ep2 + 1; has_quant = true;
                         }
                     }
                 }
             }
-            if ((qmin != 1 || qmax != 1) && next < p_end && *next == '?') {
+            if (has_quant && next < p_end && *next == '?') {
                 lazy = true;
                 next++;
             }
@@ -24812,8 +24815,13 @@ static void rx_prog_free(RxProg* pr) {
 }
 
 typedef struct {
-    int* cur;
-    int* nxt;
+    int pc;
+    const char* start;
+} RxThr;
+
+typedef struct {
+    RxThr* cur;
+    RxThr* nxt;
     int* vis;
     int* stk;
     int cap;
@@ -24822,8 +24830,8 @@ typedef struct {
 
 static void rx_vm_init(RxVm* vm, int ninst) {
     int c = ninst > 0 ? ninst : 1;
-    vm->cur = (int*)xmalloc((size_t)c * sizeof(int));
-    vm->nxt = (int*)xmalloc((size_t)c * sizeof(int));
+    vm->cur = (RxThr*)xmalloc((size_t)c * sizeof(RxThr));
+    vm->nxt = (RxThr*)xmalloc((size_t)c * sizeof(RxThr));
     vm->vis = (int*)xmalloc((size_t)c * sizeof(int));
     vm->stk = (int*)xmalloc((size_t)(c * 2 + 4) * sizeof(int));
     memset(vm->vis, 0, (size_t)c * sizeof(int));
@@ -24836,7 +24844,7 @@ static void rx_vm_free(RxVm* vm) {
     memset(vm, 0, sizeof(*vm));
 }
 
-static int rx_vm_add(const RxProg* pr, RxVm* vm, int* list, int list_len, int start_pc, const char* txt, const char* s) {
+static int rx_vm_add(const RxProg* pr, RxVm* vm, RxThr* list, int list_len, int start_pc, const char* match_start, const char* txt, const char* s) {
     int top = 0;
     vm->stk[top++] = start_pc;
     while (top > 0) {
@@ -24861,24 +24869,38 @@ static int rx_vm_add(const RxProg* pr, RxVm* vm, int* list, int list_len, int st
                 if (*s == '\0') vm->stk[top++] = pc + 1;
                 break;
             default:
-                list[list_len++] = pc;
+                list[list_len].pc = pc;
+                list[list_len].start = match_start;
+                list_len++;
                 break;
         }
     }
     return list_len;
 }
 
-static bool rx_vm_match_at(const RxProg* pr, RxVm* vm, const char* txt, const char* s, const char** out_end) {
+/* Single-pass O(N*M) leftmost-first unanchored search (Russ Cox / RE2 PikeVM). */
+static bool rx_search_prog(const RxProg* pr, RxVm* vm, const char* txt, const char* start, const char** m_start, const char** m_end) {
     if (vm->gen > 2000000000) {
         memset(vm->vis, 0, (size_t)vm->cap * sizeof(int));
         vm->gen = 0;
     }
     vm->gen++;
-    int ncur = rx_vm_add(pr, vm, vm->cur, 0, 0, txt, s);
+    int ncur = 0;
     bool matched = false;
+    const char* best_start = NULL;
     const char* best_end = NULL;
-    const char* p = s;
-    while (ncur > 0) {
+    const char* p = start;
+    for (;;) {
+        if (!matched) {
+            ncur = rx_vm_add(pr, vm, vm->cur, ncur, 0, p, txt, p);
+        }
+        if (ncur == 0) {
+            if (matched || !*p) break;
+            size_t sl0 = 1;
+            (void)rx_cp(p, &sl0);
+            p += sl0;
+            continue;
+        }
         size_t sl = 1;
         uint32_t ch = *p ? rx_cp(p, &sl) : 0;
         const char* next_p = *p ? p + sl : p;
@@ -24889,11 +24911,12 @@ static bool rx_vm_match_at(const RxProg* pr, RxVm* vm, const char* txt, const ch
         vm->gen++;
         int nnxt = 0;
         for (int i = 0; i < ncur; i++) {
-            const RxInst* in = &pr->inst[vm->cur[i]];
+            const RxInst* in = &pr->inst[vm->cur[i].pc];
             if (in->op == RX_MATCH) {
                 matched = true;
+                best_start = vm->cur[i].start;
                 best_end = p;
-                break;   /* leftmost-first: higher-priority match discards lower-priority threads */
+                break;   /* leftmost-first: discard all lower-priority and later-starting threads */
             }
             if (!*p) continue;
             bool hit = false;
@@ -24904,14 +24927,18 @@ static bool rx_vm_match_at(const RxProg* pr, RxVm* vm, const char* txt, const ch
                 case RX_CLASS: hit = rx_match_class(in->cls, in->cls_end, ch); break;
                 default: break;
             }
-            if (hit) nnxt = rx_vm_add(pr, vm, vm->nxt, nnxt, vm->cur[i] + 1, txt, next_p);
+            if (hit) nnxt = rx_vm_add(pr, vm, vm->nxt, nnxt, vm->cur[i].pc + 1, vm->cur[i].start, txt, next_p);
         }
-        int* tmp = vm->cur; vm->cur = vm->nxt; vm->nxt = tmp;
+        RxThr* tmp = vm->cur; vm->cur = vm->nxt; vm->nxt = tmp;
         ncur = nnxt;
+        if (matched && ncur == 0) break;
         if (!*p) break;
         p = next_p;
     }
-    if (matched) *out_end = best_end;
+    if (matched) {
+        *m_start = best_start;
+        *m_end = best_end;
+    }
     return matched;
 }
 
@@ -24962,8 +24989,45 @@ static bool rx_valid(const char* pat, const char** why, char* what) {
                     if (what) { size_t k = 0; while (p[k] && p[k] != ']' && k < 20) { what[k] = p[k]; k++; } if (p[k] == ']') { what[k] = ']'; k++; } what[k] = 0; }
                     return false;
                 }
-                if (*p == '\\' && p[1]) p += 2;
-                else p++;
+                uint32_t c1 = 0;
+                bool c1_is_class = false;
+                size_t n1 = 1;
+                if (*p == '\\' && p[1]) {
+                    char ec = p[1];
+                    if (ec == 'd' || ec == 'D' || ec == 'w' || ec == 'W' || ec == 's' || ec == 'S') { c1_is_class = true; p += 2; }
+                    else if (ec == 'n') { c1 = '\n'; p += 2; }
+                    else if (ec == 'r') { c1 = '\r'; p += 2; }
+                    else if (ec == 't') { c1 = '\t'; p += 2; }
+                    else { c1 = rx_cp(p + 1, &n1); p += 1 + n1; }
+                } else {
+                    c1 = rx_cp(p, &n1);
+                    p += n1;
+                }
+                if (!c1_is_class && *p == '-' && p[1] && p[1] != ']') {
+                    p++;
+                    uint32_t c2 = 0;
+                    size_t n2 = 1;
+                    if (*p == '\\' && p[1]) {
+                        char ec2 = p[1];
+                        if (!rx_esc_known(ec2)) {
+                            *why = "unsupported escape";
+                            if (what) { what[0] = '\\'; what[1] = ec2; what[2] = 0; }
+                            return false;
+                        }
+                        if (ec2 == 'd' || ec2 == 'D' || ec2 == 'w' || ec2 == 'W' || ec2 == 's' || ec2 == 'S') {
+                            *why = "character class range cannot end with a shorthand class";
+                            return false;
+                        }
+                        if (ec2 == 'n') { c2 = '\n'; p += 2; }
+                        else if (ec2 == 'r') { c2 = '\r'; p += 2; }
+                        else if (ec2 == 't') { c2 = '\t'; p += 2; }
+                        else { c2 = rx_cp(p + 1, &n2); p += 1 + n2; }
+                    } else {
+                        c2 = rx_cp(p, &n2);
+                        p += n2;
+                    }
+                    if (c1 > c2) { *why = "character class range is backwards"; return false; }
+                }
             }
             if (!*p) { *why = "unclosed character class"; return false; }
             p++;
@@ -24980,7 +25044,7 @@ static bool rx_valid(const char* pat, const char** why, char* what) {
             depth--; p++; atom = true;
         } else if (c == '|') {
             p++; atom = false;
-        } else if (c == '^') {
+        } else if (c == '^' || c == '$') {
             p++; atom = false;
         } else if (c == '*' || c == '+' || c == '?') {
             if (rep) {
@@ -25008,6 +25072,11 @@ static bool rx_valid(const char* pat, const char** why, char* what) {
                     }
                 }
                 if (ok) {
+                    if (rep) {
+                        *why = "a repeat of a repeat (possessive or doubled quantifier)";
+                        if (what) { what[0] = p[-1] == '}' ? '}' : p[-1]; what[1] = '{'; what[2] = 0; }
+                        return false;
+                    }
                     if (m1 > RX_MAX_REPEAT || (m2 >= 0 && m2 > RX_MAX_REPEAT)) { *why = "repeat count is too large"; return false; }
                     if (m2 >= 0 && m1 > m2) { *why = "repeat range is backwards"; return false; }
                     p = after;
@@ -25048,19 +25117,6 @@ static size_t rx_step(const char* s) {
     size_t n = 1;
     (void)rx_cp(s, &n);
     return n;
-}
-
-static bool rx_search_prog(const RxProg* pr, RxVm* vm, const char* txt, const char* start, const char** m_start, const char** m_end) {
-    for (const char* s = start; ; s += rx_step(s)) {
-        const char* end = NULL;
-        if (rx_vm_match_at(pr, vm, txt, s, &end)) {
-            *m_start = s;
-            *m_end = end;
-            return true;
-        }
-        if (*s == '\0') break;
-    }
-    return false;
 }
 
 static HuaVal rx_gave_up(const char* pat) {

@@ -2903,3 +2903,4 @@ pass	compiler/tests/generics/gsub.hua
 pass	compiler/tests/generics/gutil.hua
 pass	compiler/tests/p0_runtime_fixes.hua
 pass	compiler/tests/m1_soundness.hua
+pass	compiler/tests/m2_regex.hua
