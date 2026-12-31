@@ -422,6 +422,7 @@ try {
         if ($zig) { $p = Get-HuaTcPin; $CcKind = "gnu"; $CcPath = $zig; $CcPre = @("cc"); $CcId = "zig-$($p.Version)-$($p.Sha)" }
     }
 
+    # Cached objects are moved in without -Force: when two runs compile the same one, the first stays (a replacing move deletes it first, under the other run's linker).
     # keyed runtime object: one compile per (runtime sources + flags); dev (`test` / `patch`) uses -O0 / /Od for fast turnaround
     $OptGnu = if ($Command -eq "test" -or $Command -eq "patch") { "-O0" } else { "-O2" }
     $OptMsvc = if ($Command -eq "test" -or $Command -eq "patch") { "/Od" } else { "/O2" }
