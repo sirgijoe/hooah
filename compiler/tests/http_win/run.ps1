@@ -30,7 +30,18 @@ $ps.AddScript({
         $client = $listener.AcceptTcpClient()
         $stream = $client.GetStream()
         $buf = New-Object byte[] 4096
-        $read = $stream.Read($buf, 0, $buf.Length)
+        # one Read may bring the headers without the body: read on until Content-Length bytes are here
+        $read = 0; $need = -1
+        do {
+            $got = $stream.Read($buf, $read, $buf.Length - $read)
+            $read += $got
+            $soFar = [System.Text.Encoding]::ASCII.GetString($buf, 0, $read)
+            $at = $soFar.IndexOf("`r`n`r`n")
+            if ($at -ge 0) {
+                $need = $at + 4
+                if ($soFar.Substring(0, $at) -match "(?im)^Content-Length:\s*(\d+)") { $need += [int]$Matches[1] }
+            }
+        } while ($got -gt 0 -and $read -lt $buf.Length -and ($need -lt 0 -or $read -lt $need))
         $reqText = [System.Text.Encoding]::ASCII.GetString($buf, 0, $read)
         $firstLine = ($reqText -split "`r`n")[0]
         $hdrEnd = $reqText.IndexOf("`r`n`r`n")

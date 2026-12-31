@@ -2907,3 +2907,4 @@ pass	compiler/tests/m2_regex.hua
 pass	compiler/tests/regex_replace_groups.hua
 pass	compiler/tests/m3_pinning_win/m3_trust_safety.hua
 pass	compiler/tests/regex_class_range.hua
+support	compiler/tests/run_bytes_win/probe.hua
