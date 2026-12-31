@@ -30,7 +30,7 @@ Hooah (command `hua`) is a compiled, statically typed language, written in Hooah
 |---|---|
 | Compiled or interpreted? | Compiled. `.hua` files become C11, then a native program. |
 | Where is the compiler? | In this repository, written in Hooah. It builds from a committed C seed and reproduces its own output byte for byte. |
-| How is it typed? | Statically. Types are checked before anything runs, including optional values (`T?`) and results that can fail (`T fails E`). |
+| How is it typed? | Statically. Types are checked before anything runs, including optional values (`T?`) and results that can fail (`T fails E`). Rules can be generic (`rule first<T>(xs [T]) T?`). |
 | Memory? | Values copy on write. No raw pointers and no shared mutable object graphs. |
 | Object-oriented? | No. Programs are rules (functions), `data` records and `choice` variants matched with `when`. |
 | Standard library? | Yes: text, lists, maps, sets, JSON, CSV, files, processes, HTTP, sockets, signals, math and native windows. |
@@ -96,6 +96,8 @@ sh ./hua.sh run ./examples/apps/kiln.hua bisque04    # a kiln firing plan with t
 sh ./hua.sh run ./examples/apps/delve.hua            # a terminal roguelike
 ```
 
+`hua` can fetch its own C compiler for building your programs: `hua toolchain` downloads a pinned zig (about 100 MB), checks its SHA-256 and uses it from then on. Without it, `hua` uses the C compiler already installed; `HUA_CC` picks a specific one.
+
 In the rest of this README, `hua` means `.\hua.cmd` on Windows and `sh ./hua.sh` on Linux and macOS. Run a file's tests with `hua test <file>` (each example gets 30 seconds; set `HUA_TEST_TIMEOUT=<seconds>` to change that, `0` for no limit). An unknown command prints the usage line and exits with status 2. Each of these three programs is under 500 lines, with its tests beside each rule.
 
 ## A taste of the language
@@ -138,7 +140,7 @@ There are also ten reference programs in [`examples/reference/`](./examples/refe
 
 If a model or an agent is going to write Hooah from this repository, start here:
 
-1. Load the manual before writing any code: `hua fm --brief` prints the short core (about 2 KB), `hua fm --topic <name>` prints one chunk and `hua fm --list` lists them. The full text is [`docs/FM.md`](./docs/FM.md). Do not guess the syntax from another language.
+1. Load the manual before writing any code: `hua fm --brief` prints the short core (about 2.5 KB), `hua fm --topic <name>` prints one chunk and `hua fm --list` lists them. The full text is [`docs/FM.md`](./docs/FM.md). Do not guess the syntax from another language.
 2. Read and change code in small pieces: `hua outline --project <entry.hua>` (signatures only), `hua context <file> <rule|CONST>` and `hua context --project <entry.hua>` (the code that matters), `hua impact <entry.hua> <name>` (every place a rule is used), and `hua patch <file> <rule> --line <old> <new>` (or `--stdin` / `--body-file <path>`; replaces one rule atomically, keeps attached `>>` tests, runs them, and fuzzes the signature before writing).
 3. `hua test <file>` prints one summary line when everything passes. Add `-v` for the full output.
 4. `hua mcp` serves 14 tools (`hua_outline`, `hua_context`, `hua_impact`, `hua_fm`, `hua_patch`, `hua_test`, `hua_rename`, `hua_search`, `hua_deps`, `hua_slice`, `hua_status`, `hua_check`, `hua_diagnose`, `hua_new`) over MCP and keeps parsed modules in memory between calls. See [`docs/FM.md`](./docs/FM.md) (`hua fm --tools`) for CLI-only commands such as `fmt`, `testlist`, and `version`.
@@ -202,8 +204,9 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 <details>
 <summary><b>Not built yet</b></summary>
 
-- **No user-defined generics or traits.** This keeps the type checker small and its errors short. Generics exist only on the built-in types (`[T]`, `{K: V}`, `{T}`, `T?`, `T fails E`, `json.parse<T>`, `csv.recs<T>`).
-- **No debugger or language server in the shipped `hua` command.** Editors have syntax highlighting, and agents use `outline`, `context`, `impact` and `patch`.
+- **No generic `data` types and no traits.** Rules can be generic and the built-in types are (`[T]`, `{K: V}`, `{T}`, `T?`, `T fails E`, `json.parse<T>`, `csv.recs<T>`), but your own records and choices cannot take type parameters.
+- **Generic rules have rough edges.** The body of a generic rule that nothing calls is not checked, and a type parameter used only in the result type is rejected.
+- **No debugger, and editor support is basic.** A language server (`hua lsp` on Windows, `bin/hua lsp` on Linux and macOS) gives diagnostics, hover, go to definition and document symbols. The bundled VS Code extension does syntax highlighting only and does not start it.
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
 - **Some value copies, and ~6% call-order hoisting overhead.** `x = f(.., x, ..)`, `r = f(x); x = r.x` and `out = b` (when `b` is not read again) move the value; a call that also reads `r`, or a second name that is still read (`out = b`, then `b.n`), still copies. Calls are not the cost: 20M small calls take under 0.5 s with Int, record, Text or list arguments.
@@ -227,7 +230,7 @@ The compiler works on its own. Frontier models can write Hooah directly using th
 
 ## How it is verified
 
-- More than 1,700 fixtures run on Windows, Linux and macOS on every push.
+- More than 2,700 fixtures run on Windows, Linux and macOS on every push.
 - The compiler must reproduce its own C output byte for byte before a change is accepted.
 - The compiler itself is built with address, undefined-behaviour and leak checking and run across the whole fixture set on Linux.
 - Generated programs are compared across both code generators and across C compilers.
