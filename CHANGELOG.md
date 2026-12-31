@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to Hooah are documented in this file.
+
+## [3.0.0] - 2026-12-31 (Core Freeze)
+
+### Compiler & Language
+- **Iterative binary-expression checking:** Replaced deep recursion in left-spine binary chains with an iterative loop and restored the 1,500-operator chain limit without stack overflow.
+- **Strict open-type soundness:** Under `--strict`, collections whose item type remains unknown at the end of a rule and method calls on unknown-typed receivers are compile errors; `[Nothing]` lists and nested open collection literals are rejected.
+- **Uncalled generic body checking:** Generic rule bodies are pre-checked once with a placeholder type even when never instantiated.
+- **Large collection literals:** List, set, and map literals with more than 64 items are hoisted with O(N) codegen and periodic temporary sweeps (20,000-item lists and 10,000-entry maps compile and run cleanly).
+- **Nested f-string cap:** Nested f-strings are capped at 32 levels to prevent checker hangs.
+- **Integer remainder edge case:** `min Int % -1` returns `0` cleanly (runtime and constant folding).
+- **Self-hosting seed reliability:** `compiler/rebuild.ps1 -UpdateSeed` now always verifies and updates `compiler/bootstrap/hua.c` against `build/bootstrap/gen2.c` byte-for-byte.
+
+### Runtime & Standard Library
+- **Linear-time regex engine:** Upgraded PikeVM to single-pass O(N×M) leftmost-first search (`a*c` on 100,000 `a`s completes in ~1 ms); added compile-step cap, fixed `a{1}?`, and strictly rejected stacked repeats, repeated anchors, and reversed character ranges.
+- **POSIX child `SIGPIPE`:** Reset `SIGPIPE` to `SIG_DFL` in forked children before `execvp`.
+- **Windows locked-file errors:** Reading a file locked by another process returns `fs.Failed` (or `fs.Denied` for permission errors) instead of `fs.NotFound`.
+- **Process stdout NUL handling:** `proc.Result.stdout` replaces NUL and invalid UTF-8 bytes with U+FFFD (matching `stderr` and `sys.read_line`) instead of silently truncating at the first NUL byte.
+- **Unicode whitespace in `.words`:** `.words` splits on the same Unicode spaces as `.trim` (including U+00A0 and U+3000).
+- **Input safety:** `sys.read_line` enforces the 128 MiB text limit cleanly with `R809`.
+
+### Trust, Pinning & Shipped Plugins
+- **Isolated native plugin staging:** Native plugins compile from a staged folder containing only pinned files; every pinned file's actual staged bytes are hashed into the object cache key.
+- **Pinning hardening:** Recursive `hua pin` covers both include directories and source parent directories; nesting depth > 16 is rejected; `#include` paths with `..` or absolute paths are rejected; project plugins cannot shadow dependencies of shipped plugins.
+- **`ipnet`:** IPv4-mapped (`::ffff:0:0/96`), IPv4-compatible (`::/96`), NAT64 (`64:ff9b::/96`), and 6to4 (`2002::/16`) addresses are classified and checked in IPv4 `contains(net, addr)` consistently.
+- **`httpd`:** Added idle-read stall timeout so idle connections cannot starve the server.
+- **Plugin overflow & parse fixes:** Fixed `bignum.dec_parse("+-5")`, `semver` spaced comparator ranges (`>= 1.0.0 < 2.0.0`) and component overflow, `cron` step overflow, `dates.add_months` year overflow, and `jwt` out-of-range float `exp` claims.
+
+### CLI, Tools & Launchers
+- **Native Windows launcher (`tools/hua_launcher.c` -> `hua.exe`):** Eliminates `cmd.exe` metacharacter parsing (BatBadBut), forwards all arguments losslessly to `hua.ps1`, and runs direct compiler tools (`--version`, `fmt`, `outline`, `lsp`, `new`, etc.) without PowerShell startup overhead.
+- **`hua.ps1` fixes:** Fixed PowerShell stdout capture/redirection (`$x = & .\hua.ps1 run ...` and `> out.txt`) and scoped `--allow-slow` so program arguments after `--` are preserved.
+- **Tooling fixes:** Added `--version` / `-V`; `hua new` rejects keywords and Windows reserved device names; `hua patch --stdin` without `--add` refuses extra declarations; `hua fmt` handles `data`/`choice` fields named after keywords (`data`, `when`, `each`, `if`, `while`) and passes `--check` on all compiler sources; `hua lsp` returns JSON-RPC `-32600` on negative, oversized, or overflowing `Content-Length`.
+
+### Process & CI
+- Aligned `.github/workflows/ci.yml` with `tools/gate` (added formatting check, generics, `FM.md` suites, size budgets, job timeouts, and an ASan+UBSan sanitizer job).
+- Added automatic pruning to `build/rt` and `build/plug` caches in `hua.ps1` and `hua.sh`.
+- Verified `2,795` fixtures in `compiler/tests/MANIFEST.txt`.
