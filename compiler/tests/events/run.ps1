@@ -62,15 +62,22 @@ Run $LiveUi "drag live_ui.exe send.exe $($Secs * 1000)"; Oks 2 "a drag does not 
 Write-Host ("     " + ($out -join "; "))
 Run $LiveUi "flood live_ui.exe send.exe"; Oks 2 "the window thread under load"
 Write-Host ("     " + ($out -join "; "))
-$p = Start-Process -FilePath $LiveUi -ArgumentList "idle", "x", "x", ($Secs * 1000 + 3000) -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"
-$null = $p.Handle
-for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
-Start-Sleep -Milliseconds 300
-$p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds
-Start-Sleep -Seconds $Secs
-$p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds
-[void]$p.WaitForExit(20000)
-$out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode
+# Someone's key or pointer over the window wakes the wait and costs a processor tick: a disturbed try is measured again.
+# A wait that really is busy fails every try.
+foreach ($try in 1..3) {
+    $p = Start-Process -FilePath $LiveUi -ArgumentList "idle", "x", "x", ($Secs * 1000 + 3000) -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"
+    $null = $p.Handle
+    for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
+    Start-Sleep -Milliseconds 300
+    $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds
+    Start-Sleep -Seconds $Secs
+    $p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds
+    [void]$p.WaitForExit(20000)
+    $out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode
+    $clean = $rc -eq 0 -and @($out | Where-Object { $_ -match '^ok ' }).Count -eq 1 -and $b - $a -lt 1
+    if ($clean) { break }
+    if ($try -lt 3) { Write-Host "     idle with a window: try $try disturbed ($($b - $a) ms; $($out -join '; ')), measuring again" }
+}
 Oks 1 "idle with a window"
 Ok ($b - $a -lt 1) "idle with a window for $Secs s took $($b - $a) ms of processor time"
 

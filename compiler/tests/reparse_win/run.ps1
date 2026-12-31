@@ -54,7 +54,10 @@ if ($LASTEXITCODE -eq 0) {
 } else { Write-Output "note: symbolic links cannot be made here; junction checked only" }
 $out = @(& .\hua.cmd run compiler\tests\reparse_win\probe.hua -- @paths 2>&1 | ForEach-Object { "$_" })
 foreach ($l in "$t\junction", "$t\symdir") { if (Test-Path -LiteralPath $l) { & cmd /c rmdir $l } }
+if (Test-Path -LiteralPath "$t\tagged_folder") { & cmd /c rmdir "$t\tagged_folder" }
+& cmd /c "del /f /q `"$t\tagged_file`" >nul 2>nul"
 $bad = @($want | Where-Object { $out -notcontains $_ })
+if ((Test-Path -LiteralPath "$t\tagged_file") -or (Test-Path -LiteralPath "$t\tagged_folder")) { $bad += "the tagged file and folder removed again" }
 if ($bad.Count -gt 0) {
     Write-Output "FAIL reparse_win: missing [$($bad -join '; ')]"
     $out | ForEach-Object { Write-Output $_ }

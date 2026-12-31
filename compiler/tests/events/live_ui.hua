@@ -130,14 +130,18 @@ rule steps(out io.Out, u ui.Ui, clock time.Clock)
         took = [Int]()
         // a plain sleep after each u.step, so both see the same moments of the machine
         plain = [Int]()
-        each i from 0..15
+        // a call that returns an event is not a sample: someone's typing or pointer must not leave too few
+        each i from 0..400
+            if took.len == 15
+                break
+            end
             t0 = clock.mono_us()
             if u.step(ms) == ""
                 took.add(clock.mono_us() - t0)
+                t1 = clock.mono_us()
+                clock.sleep(ms)
+                plain.add(clock.mono_us() - t1)
             end
-            t1 = clock.mono_us()
-            clock.sleep(ms)
-            plain.add(clock.mono_us() - t1)
         end
         s = took.sorted
         // the 2 ms allowance is on top of ms, or of the upper quartile of the plain sleeps on a machine that wakes late
@@ -188,7 +192,7 @@ rule flood(out io.Out, u ui.Ui, r proc.Runner, sender Text)
     quiet = 0
     while quiet < 20
         t = u.step(5)
-        if t.starts_with("text:")
+        if t.starts_with("text:") and t.after("text:") >= "一"
             letters.add(t.after("text:"))
         else if t.starts_with("resize:")
             wh = t.after("resize:").split(",")

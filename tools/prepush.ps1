@@ -51,6 +51,11 @@ function Add-Result($name, $ok, $secs, $note) {
     $script:results += , @($name, $ok, $secs)
     Write-Output ("{0,-40} {1,-7} {2,5}s  {3}" -f $name, $(if ($ok) { "ok" } else { "FAILED" }), $secs, $note)
 }
+# rd, not Remove-Item: PowerShell 5.1 stops at a reparse point of an unknown kind (a test makes one) and leaves the whole copy.
+function Remove-Copy($path) {
+    if (Test-Path -LiteralPath $path) { & cmd /d /c rd /s /q "$path" 2>$null }
+    -not (Test-Path -LiteralPath $path)
+}
 function Write-Script($path, $lines) { [System.IO.File]::WriteAllText($path, (($lines -join "`n") + "`n")) }
 
 # The POSIX part, the same for Linux and the Mac: a fresh clone of the bundle, the gate, and what it skipped.
@@ -114,9 +119,10 @@ if (-not $SkipWindows) {
     # GitHub's Windows runner has no bundled zig and builds with Visual Studio; do the same. (Parallel zig builds also collided in its cache.)
     $env:HUA_CC = "msvc"
     $win = Join-Path $env:TEMP "hua-prepush-win"
-    if (Test-Path -LiteralPath $win) { Remove-Item -LiteralPath $win -Recurse -Force }
-    & git clone -q $bundle $win 2>$null
-    if ($LASTEXITCODE -ne 0) { Add-Result "Windows: clean copy" $false 0 "git clone failed" }
+    $gone = Remove-Copy $win
+    if ($gone) { & git clone -q $bundle $win 2>$null }
+    if (-not $gone) { Add-Result "Windows: clean copy" $false 0 "an earlier copy cannot be removed (is it in use?): $win" }
+    elseif ($LASTEXITCODE -ne 0) { Add-Result "Windows: clean copy" $false 0 "git clone failed" }
     else {
         $hua = "hua.cmd"; $ps = "powershell -NoProfile -ExecutionPolicy Bypass -File"
         $log = { param($n) Join-Path $logs "win-$n.log" }
@@ -174,7 +180,9 @@ $tail = "$($notRun -join '; '); $($skips.Count) skip line(s); ${secs}s"
 if ($results.Count -eq 0) { Write-Output "PREPUSH: FAIL (nothing ran); $tail"; exit 1 }
 # Copies are kept after a failure, to look at build\gate.log or build\winsuites.log in them.
 if (-not $bad.Count) {
-    Remove-Item -LiteralPath $bundle, (Join-Path $env:TEMP "hua-prepush-win") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $bundle -Force -ErrorAction SilentlyContinue
+    $copy = Join-Path $env:TEMP "hua-prepush-win"
+    if (-not (Remove-Copy $copy)) { Write-Output "note: could not remove $copy" }
     if ($doLinux) { & wsl.exe -- bash -c 'rm -rf "$HOME/hooah-prepush"' }
     if ($doMac) { $sshArgs = @("-o", "BatchMode=yes"); if ($MacKeyAlias) { $sshArgs += @("-o", "HostKeyAlias=$MacKeyAlias") }; & ssh @sshArgs $Mac "rm -rf hooah-test/prepush hooah-test/prepush.bundle hooah-test/prepush.sh" }
 }
