@@ -1397,7 +1397,6 @@ rule _check_ret_value(prog ast.ProgramAst, ex Int, eff_ret Text, line Int) ast.P
     prog
 end
 
-
 rule _choice_variants(env Env, ty Text) [Text]
     names = [Text]()
     if env.choices.contains(ty)
@@ -2717,7 +2716,6 @@ rule _check_variant_ctor(prog ast.ProgramAst, ln Int, label Text, vd ast.Variant
     end
     _check_ctor_types(prog, ln, label, vd.fields, args, arg_names, false)
 end
-
 
 // ---- Int stored into a Float slot is converted at the store ----
 

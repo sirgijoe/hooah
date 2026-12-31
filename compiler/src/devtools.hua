@@ -99,7 +99,13 @@ rule _plan(ll [LogicalLine], count Int) Plan
         ind = stack.len
         pre = stack.len
         is_kw = l.first_kind == "KW"
-        if top == "w"
+        if top == "d"
+            if is_kw and l.first_val == "end"
+                stack.pop()
+                ind = stack.len
+                pre = stack.len + 1
+            end
+        else if top == "w"
             if is_kw and l.first_val == "end"
                 stack.pop()
                 ind = stack.len
@@ -137,7 +143,9 @@ rule _plan(ll [LogicalLine], count Int) Plan
             else
                 ind = 0
             end
-        else if is_kw and l.first_val in ["rule", "data", "choice", "if", "while", "each"]
+        else if is_kw and l.first_val in ["data", "choice"]
+            stack.add("d")
+        else if is_kw and l.first_val in ["rule", "if", "while", "each"]
             stack.add("b")
         else if is_kw and l.first_val == "when"
             stack.add("w")
@@ -1547,6 +1555,30 @@ rule patch_source_ex(file_src Text, target_name Text, new_src Text, is_add Bool,
     end
     lines = clean_src.lines
     has_new_tests = _has_test_lines(clean_new)
+    if not is_add and not is_remove
+        new_frag = parser.parse(clean_new)
+        if new_frag.errors.len == 0
+            n_decls = new_frag.rules.len + new_frag.datas.len + new_frag.choices.len + new_frag.consts.len
+            if n_decls > 1
+                return Fail(f"patch without --add must replace only `{target_name}` (found {n_decls} declarations; pass --add to add new declarations)")
+            end
+            if n_decls == 1
+                frag_name = ""
+                if new_frag.rules.len == 1
+                    frag_name = new_frag.rules[0].name
+                else if new_frag.datas.len == 1
+                    frag_name = new_frag.datas[0].name
+                else if new_frag.choices.len == 1
+                    frag_name = new_frag.choices[0].name
+                else if new_frag.consts.len == 1
+                    frag_name = new_frag.consts[0].name
+                end
+                if frag_name != "" and frag_name != target_name
+                    return Fail(f"patch target is `{target_name}`, but replacement declares `{frag_name}`")
+                end
+            end
+        end
+    end
     new_lines = clean_new.lines
     doc_prefix = [Text]()
     body_rest = [Text]()

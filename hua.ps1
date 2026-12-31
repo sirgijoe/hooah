@@ -51,6 +51,32 @@ function Invoke-NativeExact([string]$Exe, [string[]]$ArgList, [switch]$CaptureSt
 }
 $usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [check: --strict] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]   or   hua.cmd outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   hua.cmd help (every command with its flags)"
 $all = @($args)
+if ($env:HUA_LAUNCHER_ARGS) {
+    $encRaw = $env:HUA_LAUNCHER_ARGS
+    Remove-Item Env:HUA_LAUNCHER_ARGS -ErrorAction SilentlyContinue
+    $colon = $encRaw.IndexOf(':')
+    if ($colon -gt 0) {
+        $cnt = [int]$encRaw.Substring(0, $colon)
+        $rest = $encRaw.Substring($colon + 1)
+        $decoded = @()
+        if ($cnt -gt 0) {
+            $hexParts = $rest.Split(';')
+            for ($hi = 0; $hi -lt $cnt -and $hi -lt $hexParts.Count; $hi++) {
+                $hx = $hexParts[$hi]
+                if ($hx.Length -eq 0) {
+                    $decoded += ""
+                } else {
+                    $bytes = New-Object byte[] ($hx.Length / 2)
+                    for ($bi = 0; $bi -lt $bytes.Length; $bi++) {
+                        $bytes[$bi] = [Convert]::ToByte($hx.Substring($bi * 2, 2), 16)
+                    }
+                    $decoded += [System.Text.Encoding]::UTF8.GetString($bytes)
+                }
+            }
+        }
+        $all = @($decoded)
+    }
+}
 
 # --allow-slow (test and patch only, before any `--`): fuzz step-limit hits from slow recursion become WARN (HUA_FUZZ_ALLOW_SLOW=1); loops still FAIL
 $dd = [array]::IndexOf($all, "--"); $kept = @(); $slowSeen = $false
