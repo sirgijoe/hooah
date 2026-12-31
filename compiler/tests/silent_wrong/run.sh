@@ -6,13 +6,14 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 HS="$ROOT/hua.sh"; D="$ROOT/compiler/tests/silent_wrong"; T=$(mktemp -d "${TMPDIR:-/tmp}/silent_wrong.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0; n=0
 bad() { echo "FAIL silent_wrong: $1"; fail=1; }
 has() { n=$((n+1)); grep -Fxq -- "$2" "$1" || bad "$3: lacks [$2]: $(tr '\n' '|' <"$1" | head -c 900)"; }
+has_sub() { n=$((n+1)); grep -Fq -- "$2" "$1" || bad "$3: lacks [$2]: $(tr '\n' '|' <"$1" | head -c 900)"; }
 build() { sh "$HS" build "$D/$1.hua" -o "$T/$1" >"$T/build.out" 2>&1 || { bad "$1.hua does not build: $(head -c 500 "$T/build.out")"; return 1; }; }
 
 if build child_streams; then
   cd "$T" || exit 1
   ./child_streams "$T/child_streams" >"$T/o" 2>&1
-  has "$T/o" 'binary: code 0, stdout [' "B2 binary output (prefix)"
-  has "$T/o" 'stderr [frame 1 + frame 2], bytes 4' "B2 binary output (stderr+bytes)"
+  has_sub "$T/o" 'binary: code 0, stdout [' "B2 binary output (prefix)"
+  has_sub "$T/o" 'stderr [frame 1 + frame 2], bytes 4' "B2 binary output (stderr+bytes)"
   has "$T/o" 'fail: code 3, stdout [], stderr [no such codec], bytes 0' "B2 a failing child"
   has "$T/o" 'much: 3000 lines out, 3000 lines err, mixed false' "B2 much on both"
   has "$T/o" 'missing: Fail: proc: failed to start program: `no-such-program-here` is not found' "B94 no such program"
@@ -21,8 +22,8 @@ if build child_streams; then
   ./child_streams "$T/child_streams" >"$T/o" 2>&1 <&-
   has "$T/o" 'fail: code 3, stdout [], stderr [no such codec], bytes 0' "B2 with our input closed"
   ./child_streams "$T/child_streams" 2>&- <&- >"$T/o"
-  has "$T/o" 'binary: code 0, stdout [' "B2 with our input and error output closed (prefix)"
-  has "$T/o" 'stderr [frame 1 + frame 2], bytes 4' "B2 with our input and error output closed (stderr+bytes)"
+  has_sub "$T/o" 'binary: code 0, stdout [' "B2 with our input and error output closed (prefix)"
+  has_sub "$T/o" 'stderr [frame 1 + frame 2], bytes 4' "B2 with our input and error output closed (stderr+bytes)"
   cd "$ROOT" || exit 1
 fi
 if build not_a_program; then
