@@ -111,7 +111,7 @@
     },
     "smtp": {
       "version": "0.1.0",
-      "manifest": "sha256:f65bf6e3d66e780bee2fe3b2b05ffb22315262bfda9b7e5e190d95c967433a9c"
+      "manifest": "sha256:27137f5d14388abd4fae1fe2b7e4a329b3d38f441db6c68dcf0ab02bfc13a7ab"
     },
     "sqlite": {
       "version": "0.1.0",

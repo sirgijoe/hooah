@@ -1,17 +1,32 @@
 {
   "name": "hooah",
   "displayName": "Hooah",
-  "description": "Syntax highlighting for the Hooah language (.hua). No build step: copy this folder into your VS Code extensions folder.",
-  "version": "0.1.0",
+  "description": "Syntax highlighting and Language Server (hua lsp) support for the Hooah language (.hua).",
+  "version": "0.2.0",
   "publisher": "hooah",
-  "engines": { "vscode": "^1.60.0" },
+  "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages"],
+  "activationEvents": ["onLanguage:hooah"],
+  "main": "./extension.js",
   "contributes": {
     "languages": [
       { "id": "hooah", "aliases": ["Hooah", "hua"], "extensions": [".hua"], "configuration": "./language-configuration.json" }
     ],
     "grammars": [
       { "language": "hooah", "scopeName": "source.hooah", "path": "./syntaxes/hooah.tmLanguage.json" }
-    ]
+    ],
+    "configuration": {
+      "title": "Hooah",
+      "properties": {
+        "hooah.executablePath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the Hooah compiler binary (`hua` or `hua.exe`). Leave empty to use `hua` from PATH."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
   }
 }
