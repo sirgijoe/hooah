@@ -1707,7 +1707,7 @@ rule _emit_tail_self(ctx EmitCtx, ex Int, indent Text) Text
                             if wm != ""
                                 out += f"{indent}    {wm}(_tca_{ai});\n"
                             end
-                            out += f"{indent}    hua_adopt(&_tca_{ai});\n"
+                            out += f"{indent}    _tca_{ai} = hua_adopt_val(_tca_{ai});\n"
                         end
                     end
                     out += _emit_drop_scopes(ctx.scopes, 0, indent + "    ")
@@ -3604,9 +3604,9 @@ rule _emit_raw(ctx EmitCtx, id Int) Text
         ast.EIdent(nm) => f"r_{nm}"
         ast.EIndex(ibase, iidx) =>
             if ctx.prog.exprs[ibase].ty == "Buffer"
-                return f"huaT_buffer_at({_emit_expr(ctx, ibase)}, {_emit_raw(ctx, iidx)})"
+                return f"huaT_buffer_at({_emit_borrowed(ctx, ibase)}, {_emit_raw(ctx, iidx)})"
             end
-            _unbox_raw(nt, f"huaT_list_elem({_emit_expr(ctx, ibase)}, {_emit_raw(ctx, iidx)})")
+            _unbox_raw(nt, f"huaT_list_elem({_emit_borrowed(ctx, ibase)}, {_emit_raw(ctx, iidx)})")
         ast.EBool(b) =>
             if b
                 return "true"
@@ -3681,7 +3681,7 @@ rule _emit_raw(ctx EmitCtx, id Int) Text
                     end
                 _ => _ = 0
             end
-            be = _emit_expr(ctx, base)
+            be = _emit_borrowed(ctx, base)
             fi = _data_field_idx(ctx, ctx.prog.exprs[base].ty, fname)
             if fi >= 0
                 return _unbox_raw(nt, f"huaT_field_at({be}, {fi})")
@@ -3702,7 +3702,7 @@ rule _emit_raw(ctx EmitCtx, id Int) Text
             end
             wc = _wire_call(ctx, id)
             if wc.name != ""
-                return f"huaT_{wc.name}({_emit_expr(ctx, wc.base)}, {_int_arg(ctx, wc.args[0])})"
+                return f"huaT_{wc.name}({_emit_borrowed(ctx, wc.base)}, {_int_arg(ctx, wc.args[0])})"
             end
             tg = _call_target(ctx, id)
             when tg
@@ -4032,6 +4032,24 @@ rule _sound_kind(what Text) Text
     "CAP_SOUND_MIDI"
 end
 
+// Borrowed container/record emission: avoids hua_clone/g_temp churn when a record field is only read for indexing, .len, or nested field access.
+rule _emit_borrowed(ctx EmitCtx, id Int) Text
+    if ctx.typed and id >= 0 and id < ctx.prog.exprs.len
+        when ctx.prog.exprs[id].kind
+            ast.EField(base, fname) =>
+                bt = ctx.prog.exprs[base].ty
+                if _has_data_field(ctx, bt, fname)
+                    fi = _data_field_idx(ctx, bt, fname)
+                    if fi >= 0
+                        return f"huaT_field_at({_emit_borrowed(ctx, base)}, {fi})"
+                    end
+                end
+            _ => _ = 0
+        end
+    end
+    _emit_expr(ctx, id)
+end
+
 rule _emit_expr(ctx EmitCtx, id Int) Text
     if ctx.verify
         return _v_expr(ctx, id, _emit_plain(ctx, id))
@@ -4224,7 +4242,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
             end
             "hua_nothing()"
         ast.EIndex(base, idx_id) =>
-            be = _emit_expr(ctx, base)
+            be = _emit_borrowed(ctx, base)
             ie = _emit_expr(ctx, idx_id)
             f"hua_index_get({be}, {ie})"
         ast.ESlice(base, st, en) =>
@@ -7110,7 +7128,7 @@ rule _emit_native_glue(mods {Text: ast.ProgramAst}, origins {Text: Text}, m ast.
     drops = ""
     each pm from r.params
         ps.add(f"HuaVal v_{pm.name}")
-        adopts += f"    hua_adopt(&v_{pm.name});\n"
+        adopts += f"    v_{pm.name} = hua_adopt_val(v_{pm.name});\n"
         drops += f"hua_drop(v_{pm.name}); "
     end
     np = _native_parts(mods, origins, m.name, plugin, r, drops)
@@ -7385,7 +7403,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
                     out += f"    HuaVal v_{ln} = {_flat_box(m.name, pm.ty, pn)};\n"
                 end
                 pscope.add(ln)
-                out += f"    hua_adopt(&v_{ln});\n"
+                out += f"    v_{ln} = hua_adopt_val(v_{ln});\n"
             end
         end
         vtypes = {Text: Text}()

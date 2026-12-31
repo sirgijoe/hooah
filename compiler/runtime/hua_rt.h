@@ -364,6 +364,7 @@ static inline void hua_temp_sweep(size_t mark) {
 #if defined(_MSC_VER) && !defined(__clang__)
 HuaVal hua_move(HuaVal* v);
 void hua_adopt(HuaVal* v);
+HuaVal hua_adopt_val(HuaVal v);
 #else
 static inline HuaVal hua_move(HuaVal* v) {
     HuaVal t = *v;
@@ -376,6 +377,10 @@ static inline HuaVal hua_move(HuaVal* v) {
 static inline void hua_adopt(HuaVal* v) {
     if (v->flags & HUA_MOVED) { v->flags &= (uint8_t)~HUA_MOVED; return; }
     (void)hua_own(*v);
+}
+static inline HuaVal hua_adopt_val(HuaVal v) {
+    if (v.flags & HUA_MOVED) { v.flags &= (uint8_t)~HUA_MOVED; return v; }
+    return hua_own(v);
 }
 #endif
 void hua_rt_check_leaks(void);

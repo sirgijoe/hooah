@@ -1313,6 +1313,11 @@ void hua_adopt(HuaVal* v) {
     if (v->flags & HUA_MOVED) { v->flags &= (uint8_t)~HUA_MOVED; return; }
     (void)hua_own(*v);
 }
+
+HuaVal hua_adopt_val(HuaVal v) {
+    if (v.flags & HUA_MOVED) { v.flags &= (uint8_t)~HUA_MOVED; return v; }
+    return hua_own(v);
+}
 #endif
 
 /* The same for an argument of a call of a rule: the field's reference goes to the callee itself (flagged like hua_move) so the callee
