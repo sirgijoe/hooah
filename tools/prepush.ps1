@@ -12,13 +12,17 @@
 param(
     [string]$Mac = $env:HUA_PREPUSH_MAC,
     [string]$MacKeyAlias = $env:HUA_PREPUSH_MAC_KEYALIAS,
-    [int]$WinJ = 4, [int]$LinuxJ = 8, [int]$MacJ = 4,
+    [int]$WinJ = 0, [int]$LinuxJ = 8, [int]$MacJ = 4,
     [switch]$Serial, [switch]$SkipWindows, [switch]$SkipLinux, [switch]$SkipMac,
     [string[]]$Tests = @()
 )
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location -LiteralPath $root
+
+# Jobs on Windows: by the size of the PC (28 threads: manifest 12, suites 8). GitHub runners are small and use 4.
+if ($WinJ -lt 1) { $WinJ = [Math]::Max(4, [Math]::Min(12, [int]([Environment]::ProcessorCount / 2))) }
+$SuiteJ = [Math]::Min(8, $WinJ)
 
 # Quick mode: only the named Windows suites, in this folder as it is now.
 $Tests = @($Tests | ForEach-Object { $_ -split "," } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
@@ -138,7 +142,7 @@ if (-not $SkipWindows) {
             @("unicode", "unicode data byte-identical", ".\$hua run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_prepush.bin 17.0.0", {
                     if ((Get-FileHash plugins/unicode/data/unidata.bin).Hash -ne (Get-FileHash build/unidata_prepush.bin).Hash) { "unidata.bin mismatch" } }),
             @("mcp", "mcp parity and refusals", "$ps compiler\tests\mcp_parity\run.ps1"),
-            @("suites", "Windows suites", "$ps tools\run_winsuites.ps1 -j 4"),
+            @("suites", "Windows suites", "$ps tools\run_winsuites.ps1 -j $SuiteJ"),
             @("manifest", "manifest fixtures", "set HUA_TEST_TIMEOUT=120&& $ps tools\run_manifest.ps1 -j $WinJ")
         )
         Push-Location -LiteralPath $win

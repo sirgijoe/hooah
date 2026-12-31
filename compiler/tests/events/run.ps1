@@ -58,7 +58,13 @@ $LiveUi = Join-Path $T "live_ui.exe"
 Run $Hua "build `"$D\live_ui.hua`" -o `"$LiveUi`""; Ok ($rc -eq 0) "live_ui.hua builds"
 Run $LiveUi "mixed live_ui.exe send.exe"; Oks 7 "a key, a socket, a child and a timer in one wait"
 Run $LiveUi "step x x"; Oks 5 "u.step"
-Run $LiveUi "drag live_ui.exe send.exe $($Secs * 1000)"; Oks 2 "a drag does not stop the program"
+# A key or click ends the window's move loop (done:3): that try proves nothing, so drag again. A late beat is never tried again.
+foreach ($try in 1..3) {
+    Run $LiveUi "drag live_ui.exe send.exe $($Secs * 1000)"
+    if (-not ($out -match 'in the drag all the time \(done:3\)')) { break }
+    if ($try -lt 3) { Write-Host "     a drag does not stop the program: try $try was interrupted, dragging again" }
+}
+Oks 2 "a drag does not stop the program"
 Write-Host ("     " + ($out -join "; "))
 Run $LiveUi "flood live_ui.exe send.exe"; Oks 2 "the window thread under load"
 Write-Host ("     " + ($out -join "; "))
