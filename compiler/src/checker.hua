@@ -7864,7 +7864,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: `.sorted` with no key cannot order `{_elem_type(bt)}` items (they would keep their old order); use `.sorted(field)` or `.sorted(rule)`")
                         end
                         ty = bt
-                        if mname == "concat" and args.len == 1 and ast.half_known(bt)
+                        if mname == "concat" and args.len == 1 and (bt == "[?]" or ast.half_known(bt))
                             ty = _merged(bt, prog.exprs[args[0]].ty)
                         end
                     else if mname in ["first", "last"] and (bt.starts_with("[") or bt == "?")
@@ -8102,6 +8102,18 @@ rule _refine_stmt(prog ast.ProgramAst, env Env, st ast.StmtNode) Env
                                             env = _half_fill(env, nm, f"[{ety}]")
                                             if env.names.contains(nm) and env.names[nm] in ["[?]", "[Option?]"] and _known_ty(ety)
                                                 env.names[nm] = "[" + _filled(_elem_type(env.names[nm]), ety) + "]"
+                                            end
+                                        ast.EIndex(ib, _) =>
+                                            when prog.exprs[ib].kind
+                                                ast.EIdent(nm) =>
+                                                    ety = _stored_ty(prog, args[0])
+                                                    if _known_ty(ety)
+                                                        env = _half_fill(env, nm, f"[[{ety}]]")
+                                                        if env.names.contains(nm) and env.names[nm] in ["[?]", "[[?]]"]
+                                                            env.names[nm] = f"[[{ety}]]"
+                                                        end
+                                                    end
+                                                _ => _ = 0
                                             end
                                         _ => _ = 0
                                     end
@@ -9483,11 +9495,15 @@ rule _unify_ty(pat Text, actual Text, tparams [Text], ur UnifyRes, ln Int, rname
     if p in tparams
         if ur.subs.contains(p)
             prev = ur.subs[p]
-            if prev != a and not _type_compat(a, prev)
-                if _type_compat(prev, a)
-                    ur.subs[p] = a
-                else
-                    ur.errs.add(f"line {ln}: type parameter `{p}` of `{rname}` cannot be both `{prev}` and `{a}`")
+            if prev != a
+                if _open_ty(prev) and _type_compat(a, prev)
+                    ur.subs[p] = _merged(prev, a)
+                else if not _type_compat(a, prev)
+                    if _type_compat(prev, a)
+                        ur.subs[p] = a
+                    else
+                        ur.errs.add(f"line {ln}: type parameter `{p}` of `{rname}` cannot be both `{prev}` and `{a}`")
+                    end
                 end
             end
         else

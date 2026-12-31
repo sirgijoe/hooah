@@ -511,7 +511,13 @@ rule _parse_or(p Parser) ExprParse
     end
     p = lhs.p
     cur = lhs.id
+    steps = 0
     while _tok(p).kind == "KW" and _tok(p).val == "or"
+        steps += 1
+        if steps > 400
+            p = _err(p, _tok(p).line, "more than 400 binary operators in one chain; split the expression with a variable")
+            return ExprParse(p, -1, false)
+        end
         op = _tok(p)
         p = _bump(p)
         rhs = _parse_and(p)
@@ -533,7 +539,13 @@ rule _parse_and(p Parser) ExprParse
     end
     p = lhs.p
     cur = lhs.id
+    steps = 0
     while _tok(p).kind == "KW" and _tok(p).val == "and"
+        steps += 1
+        if steps > 400
+            p = _err(p, _tok(p).line, "more than 400 binary operators in one chain; split the expression with a variable")
+            return ExprParse(p, -1, false)
+        end
         op = _tok(p)
         p = _bump(p)
         rhs = _parse_not(p)
@@ -669,7 +681,13 @@ rule _parse_add(p Parser) ExprParse
     end
     p = lhs.p
     cur = lhs.id
+    steps = 0
     while _tok(p).kind == "OP" and _tok(p).val in ["+", "-"]
+        steps += 1
+        if steps > 400
+            p = _err(p, _tok(p).line, "more than 400 binary operators in one chain; split the expression with a variable")
+            return ExprParse(p, -1, false)
+        end
         op = _tok(p)
         p = _bump(p)
         rhs = _parse_mul(p)
@@ -691,9 +709,15 @@ rule _parse_mul(p Parser) ExprParse
     end
     p = lhs.p
     cur = lhs.id
+    steps = 0
     while true
         t = _tok(p)
         if (t.kind == "OP" and t.val in ["*", "/", "%"]) or (t.kind == "KW" and t.val == "div")
+            steps += 1
+            if steps > 400
+                p = _err(p, t.line, "more than 400 binary operators in one chain; split the expression with a variable")
+                return ExprParse(p, -1, false)
+            end
             p = _bump(p)
             rhs = _parse_unary(p)
             if not rhs.ok
