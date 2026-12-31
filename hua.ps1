@@ -263,18 +263,21 @@ if ($Command -eq "test" -and $all.Count -eq 2 -and (Test-Path -LiteralPath ([str
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }
     $tlArgs = @("testlist", $D); if ($TestRec) { $tlArgs += "--recursive" }
-    $noteFile = [System.IO.Path]::GetTempFileName()
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    $rels = @(& $HuaTool @tlArgs 2>$noteFile | ForEach-Object { "$_" } | Where-Object { $_ -ne "" })
+    # stderr is taken as records and turned back into text: `2>file` writes a note there as a PowerShell error
+    $tlOut = @(& $HuaTool @tlArgs 2>&1)
     $tlRc = $LASTEXITCODE
     $ErrorActionPreference = $prevEap
-    $notes = @(Get-Content -LiteralPath $noteFile | Where-Object { $_ -ne "" }); Remove-Item -LiteralPath $noteFile -ErrorAction SilentlyContinue
+    $rels = @($tlOut | Where-Object { $_ -isnot [System.Management.Automation.ErrorRecord] } | ForEach-Object { "$_" } | Where-Object { $_ -ne "" })
+    $notes = @($tlOut | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] } | ForEach-Object { $_.Exception.Message } | Where-Object { $_ -ne "" })
     $bareArgs = @($tlArgs) + "--no-examples"
     $ErrorActionPreference = "Continue"
     $bare = @(& $HuaTool @bareArgs 2>$null | ForEach-Object { "$_" } | Where-Object { $_ -ne "" })
     $ErrorActionPreference = $prevEap
-    if ($tlRc -ne 0 -and -not ($tlRc -eq 1 -and $bare.Count -gt 0)) { $notes | ForEach-Object { [Console]::Error.WriteLine($_) }; exit $tlRc }
+    # exit 1 with nothing but notes is a folder with no tests: the summary line below says so
+    $onlyNotes = @($notes | Where-Object { -not $_.StartsWith("note: ") }).Count -eq 0
+    if ($tlRc -ne 0 -and -not ($tlRc -eq 1 -and ($bare.Count -gt 0 -or $onlyNotes))) { $notes | ForEach-Object { [Console]::Error.WriteLine($_) }; exit $tlRc }
     $listFile = [System.IO.Path]::GetTempFileName()
     Set-Content -LiteralPath $listFile -Value @($rels | ForEach-Object { Join-Path $D ($_ -replace '/', '\') }) -Encoding UTF8
     $self = $MyInvocation.MyCommand.Path; $n = 0; $failed = @(); $skip = 0; $hf = ""; $hint0 = $env:HUA_TEST_HINT; $env:HUA_TEST_HINT = "0"
