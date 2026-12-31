@@ -2904,4 +2904,4 @@ pass	compiler/tests/generics/gutil.hua
 pass	compiler/tests/p0_runtime_fixes.hua
 pass	compiler/tests/m1_soundness.hua
 pass	compiler/tests/m2_regex.hua
-pass m3_pinning_win/m3_trust_safety.hua
+pass	compiler/tests/m3_pinning_win/m3_trust_safety.hua
