@@ -1,4 +1,6 @@
 build/
+# The launcher built by bootstrap.cmd / rebuild.ps1 -Install
+/hua.exe
 # Group 20 fixture: a source category folder named build (compiler/tests/modroot/buildcat), not build output
 !/compiler/tests/modroot/buildcat/build/
 bin/

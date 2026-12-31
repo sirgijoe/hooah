@@ -104,4 +104,9 @@ Write-Host "OK: the compiler reproduces its own output (self-hosting verified)"
 if ($Install) {
     Copy-Item -LiteralPath $Final -Destination $InstalledExe -Force
     Write-Host "Updated $InstalledExe"
+    $Launcher = Join-Path $RepoRoot "hua.exe"
+    $LauncherC = Join-Path $RepoRoot "tools\hua_launcher.c"
+    cmd /c "${EnvCmd}cl /nologo /W3 /O2 /D_CRT_SECURE_NO_WARNINGS `"$LauncherC`" /Fe:`"$Launcher`" /Fo:`"$WorkDir\\`""
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "Updated $Launcher"
 }

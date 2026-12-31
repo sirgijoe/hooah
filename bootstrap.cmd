@@ -1,5 +1,6 @@
 @echo off
-rem Builds bin\hua.exe on Windows from the committed C seed (compiler\bootstrap\hua.c) plus the C runtime.
+rem Builds bin\hua.exe on Windows from the committed C seed (compiler\bootstrap\hua.c) plus the C runtime,
+rem and the hua.exe launcher in the repo root from tools\hua_launcher.c.
 rem Needs MSVC (Visual Studio or Build Tools with the C++ workload). Run it from any prompt: it uses an
 rem already-set developer shell if cl.exe is on PATH, otherwise finds Visual Studio with vswhere.
 rem No PowerShell, so no execution-policy setting is involved.
@@ -35,6 +36,9 @@ if errorlevel 1 exit /b 1
 copy /y "%OUT%\hua_seed.exe" "%ROOT%\bin\hua.exe" >nul
 if errorlevel 1 exit /b 1
 echo Installed bin\hua.exe
+cl /nologo /W3 /O2 /D_CRT_SECURE_NO_WARNINGS "%ROOT%\tools\hua_launcher.c" /Fe:"%ROOT%\hua.exe" /Fo:"%OUT%\\"
+if errorlevel 1 exit /b 1
+echo Installed hua.exe (launcher)
 echo Next: compiler\rebuild.cmd checks that the compiler reproduces its own output.
 exit /b 0
 

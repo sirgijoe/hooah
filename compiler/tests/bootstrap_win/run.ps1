@@ -7,7 +7,8 @@ $fail = 0
 function Bad($m) { Write-Host "FAIL bootstrap_win: $m"; $script:fail = 1 }
 
 try {
-    New-Item -ItemType Directory -Force -Path (Join-Path $T "compiler\bootstrap"), (Join-Path $T "compiler\runtime"), (Join-Path $T "compiler\tests") | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $T "compiler\bootstrap"), (Join-Path $T "compiler\runtime"), (Join-Path $T "compiler\tests"), (Join-Path $T "tools") | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Root "tools\hua_launcher.c") -Destination (Join-Path $T "tools\hua_launcher.c")
     Copy-Item -LiteralPath (Join-Path $Root "bootstrap.cmd") -Destination (Join-Path $T "bootstrap.cmd")
     Copy-Item -LiteralPath (Join-Path $Root "compiler\bootstrap\hua.c") -Destination (Join-Path $T "compiler\bootstrap\hua.c")
     Copy-Item -Path (Join-Path $Root "compiler\runtime\*") -Destination (Join-Path $T "compiler\runtime") -Recurse
@@ -28,6 +29,8 @@ try {
             Bad "bootstrap.cmd exited $rc without cl on PATH: $(Get-Content -LiteralPath $err -Raw)"
         } elseif (-not (Test-Path -LiteralPath (Join-Path $T "bin\hua.exe"))) {
             Bad "bin\hua.exe was not created"
+        } elseif (-not (Test-Path -LiteralPath (Join-Path $T "hua.exe"))) {
+            Bad "the hua.exe launcher was not created"
         } else {
             $ver = (& (Join-Path $T "bin\hua.exe") version 2>&1) -join ""
             if ($LASTEXITCODE -ne 0 -or $ver -notmatch '^hua ') { Bad "built bin\hua.exe version failed ($LASTEXITCODE): $ver" }
