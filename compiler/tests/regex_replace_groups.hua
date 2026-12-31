@@ -1,0 +1,89 @@
+// regex.replace group references: $1..$9, $0, $$, unmatched groups, missing-group BadPattern, and literal $.
+use regex
+
+rule _rep(pat Text, txt Text, repl Text) Text
+    when regex.replace(pat, txt, repl)
+        Pass(s) => s
+        Fail(e) => when e
+            regex.BadPattern(_, _) => "BAD"
+        end
+    end
+end
+
+rule _bad_group(pat Text, txt Text, repl Text) Bool
+    when regex.replace(pat, txt, repl)
+        Pass(_) => false
+        Fail(e) => when e
+            regex.BadPattern(p, why) => p == pat and why.len > 0
+        end
+    end
+end
+
+// Basic swap and multiple matches
+>> _rep("(\\d+)-(\\d+)", "10-20", "$2-$1") == "20-10"
+>> _rep("(\\d+)-(\\d+)", "10-20 and 30-40", "$2-$1") == "20-10 and 40-30"
+
+// $0 whole match and digit adjacency ($01, $10)
+>> _rep("\\d+", "a12b3", "[$0]") == "a[12]b[3]"
+>> _rep("(\\w+)=(\\d+)", "x=1 y=2", "$0($2:$1)") == "x=1(1:x) y=2(2:y)"
+>> _rep("a", "a", "$01") == "a1"
+>> _rep("(a)", "a", "$10") == "a0"
+
+// $$ escapes a literal $
+>> _rep("a", "a", "$$") == "$"
+>> _rep("a", "a", "$$$$") == "$$"
+>> _rep("a", "a", "$$$") == "$$"
+>> _rep("a", "a", "$$0") == "$0"
+>> _rep("a", "a", "$$1") == "$1"
+>> _rep("(a)", "a", "$$$1") == "$a"
+
+// $1 through $9 and patterns with more than 9 groups
+>> _rep("(a)(b)(c)(d)(e)(f)(g)(h)(i)", "abcdefghi", "$9$8$7$6$5$4$3$2$1") == "ihgfedcba"
+>> _rep("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)", "abcdefghij", "$9-$1") == "i-a"
+
+// Non-capturing groups, escaped parens, and parens in character classes are not counted
+>> _rep("(?:\\d+)-(\\d+)", "10-20", "$1") == "20"
+>> _bad_group("(?:\\d+)-(\\d+)", "10-20", "$2")
+>> _bad_group("(?:a)", "a", "$1")
+>> _rep("\\((\\d+)\\)", "(42)", "$1") == "42"
+>> _bad_group("\\((\\d+)\\)", "(42)", "$2")
+>> _rep("[(](\\d+)[)]", "(7)", "$1") == "7"
+>> _bad_group("[(](\\d+)[)]", "(7)", "$2")
+
+// Nested capturing groups (numbered left-to-right by opening paren)
+>> _rep("((a)(b))", "ab", "$1:$2:$3") == "ab:a:b"
+
+// Non-participating groups insert nothing and do not leak across matches or failed branches
+>> _rep("(a)|(b)", "ab", "[$1:$2]") == "[a:][:b]"
+>> _rep("(a)?b", "b ab", "[$1/$0]") == "[/b] [a/ab]"
+>> _rep("((a)c|a(b))", "ab", "$1:$2:$3") == "ab::b"
+>> _rep("(a){0}(b)", "b", "[$1:$2]") == "[:b]"
+
+// Repeated groups keep a single group number and capture the last iteration
+>> _rep("(\\w){3}", "abc", "$1") == "c"
+>> _bad_group("(\\w){3}", "abc", "$2")
+>> _rep("(\\w)+c", "abc", "$1") == "b"
+>> _rep("((a)(b)){2}", "abab", "$1-$2-$3") == "ab-a-b"
+>> _bad_group("((a)(b)){2}", "abab", "$4")
+
+// Greedy, lazy, and leftmost-first alternation with captures
+>> _rep("(a+)(a+)", "aaaa", "$1|$2") == "aaa|a"
+>> _rep("(a+?)(a+)", "aaaa", "$1|$2") == "a|aaa"
+>> _rep("(a|ab)(c|bc)", "abc", "$1-$2") == "a-bc"
+
+// Reference to a group the pattern does not have -> Fail(regex.BadPattern), even without a match
+>> _bad_group("a", "a", "$1")
+>> _bad_group("a", "bbb", "$1")
+>> _bad_group("(a)", "a", "$2")
+>> _bad_group("(a)(b)", "ab", "$9")
+>> _bad_group("(a)", "a", "$$$2")
+
+// $ followed by anything else stays as it is
+>> _rep("a", "a", "$") == "$"
+>> _rep("a", "a", "$x $& ${1} $- $") == "$x $& ${1} $- $"
+>> _rep("(a)", "a", "$x$1$y$") == "$xa$y$"
+
+// UTF-8 captures and end-of-string anchor
+>> _rep("(café) (naïve)", "café naïve", "$2 $1") == "naïve café"
+>> _rep("$", "ab", "!") == "ab!"
+>> _rep("($)", "ab", "[$1]") == "ab[]"

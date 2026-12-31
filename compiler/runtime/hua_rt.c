@@ -24457,9 +24457,11 @@ HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title) {
    leftmost-first greedy and lazy quantifiers, zero recursion during matching, and UTF-8 codepoint semantics. */
 #define RX_MAX_INST 4096
 #define RX_MAX_REPEAT 4096
+#define RX_MAX_GROUPS 9
+#define RX_MAX_SLOTS (RX_MAX_GROUPS * 2)
 
 typedef enum {
-    RX_LIT, RX_ANY, RX_ESC, RX_CLASS, RX_BOL, RX_EOL, RX_SPLIT, RX_JMP, RX_MATCH
+    RX_LIT, RX_ANY, RX_ESC, RX_CLASS, RX_BOL, RX_EOL, RX_SPLIT, RX_JMP, RX_SAVE, RX_MATCH
 } RxOp;
 
 typedef struct {
@@ -24470,6 +24472,7 @@ typedef struct {
     const char* cls_end;
     int out1;
     int out2;
+    int slot;
 } RxInst;
 
 typedef struct {
@@ -24477,8 +24480,33 @@ typedef struct {
     int len;
     int cap;
     int compile_steps;
+    int cap_limit;
     bool overflow;
 } RxProg;
+
+static int rx_count_groups(const char* pat, const char* p_end) {
+    int n = 0;
+    const char* p = pat;
+    while (p < p_end) {
+        if (*p == '\\' && p + 1 < p_end) { p += 2; continue; }
+        if (*p == '[') {
+            p++;
+            if (p < p_end && *p == '^') p++;
+            if (p < p_end && *p == ']') p++;
+            while (p < p_end && *p != ']') {
+                if (*p == '\\' && p + 1 < p_end) p += 2;
+                else p++;
+            }
+            if (p < p_end) p++;
+            continue;
+        }
+        if (*p == '(') {
+            if (!(p + 2 < p_end && p[1] == '?' && p[2] == ':')) n++;
+        }
+        p++;
+    }
+    return n;
+}
 
 static const char* rx_find_close(const char* p, const char* p_end, char open_c, char close_c) {
     int d = 1;
@@ -24603,17 +24631,34 @@ static int rx_emit(RxProg* pr, RxInst in) {
     return idx;
 }
 
-static void rx_compile_seq(RxProg* pr, const char* pat, const char* p_end);
+static void rx_compile_seq(RxProg* pr, const char* pat, const char* p_end, int* next_group);
 
-static void rx_compile_atom(RxProg* pr, const char* atom, const char* atom_end) {
+static void rx_compile_atom(RxProg* pr, const char* atom, const char* atom_end, int* next_group) {
     if (pr->overflow || atom >= atom_end) return;
     if (++pr->compile_steps > 32768) { pr->overflow = true; return; }
     RxInst in;
     memset(&in, 0, sizeof(in));
     if (*atom == '(') {
         const char* close = rx_find_close(atom + 1, atom_end, '(', ')');
-        const char* inner = (atom + 2 < close && atom[1] == '?' && atom[2] == ':') ? atom + 3 : atom + 1;
-        rx_compile_seq(pr, inner, close);
+        bool noncap = (atom + 2 < close && atom[1] == '?' && atom[2] == ':');
+        const char* inner = noncap ? atom + 3 : atom + 1;
+        int grp = 0;
+        if (!noncap) {
+            grp = (*next_group)++;
+            if (pr->cap_limit > 0 && grp <= pr->cap_limit) {
+                RxInst sv; memset(&sv, 0, sizeof(sv));
+                sv.op = RX_SAVE;
+                sv.slot = (grp - 1) * 2;
+                rx_emit(pr, sv);
+            }
+        }
+        rx_compile_seq(pr, inner, close, next_group);
+        if (!noncap && pr->cap_limit > 0 && grp <= pr->cap_limit) {
+            RxInst sv; memset(&sv, 0, sizeof(sv));
+            sv.op = RX_SAVE;
+            sv.slot = (grp - 1) * 2 + 1;
+            rx_emit(pr, sv);
+        }
         return;
     }
     if (*atom == '.') {
@@ -24656,7 +24701,7 @@ static void rx_compile_atom(RxProg* pr, const char* atom, const char* atom_end) 
     }
 }
 
-static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end) {
+static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end, int* next_group) {
     const char* p = pat;
     while (p < p_end && !pr->overflow) {
         RxInst in;
@@ -24726,13 +24771,17 @@ static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end) {
                 next++;
             }
         }
+        int g0 = *next_group;
+        int g_after = (*atom == '(') ? g0 + rx_count_groups(atom, atom_end) : g0;
         if (qmin == 1 && qmax == 1) {
-            rx_compile_atom(pr, atom, atom_end);
+            int g = g0;
+            rx_compile_atom(pr, atom, atom_end, &g);
         } else if (qmin == 0 && qmax == 1) {
             in.op = RX_SPLIT;
             int sp = rx_emit(pr, in);
             int a_start = pr->len;
-            rx_compile_atom(pr, atom, atom_end);
+            int g = g0;
+            rx_compile_atom(pr, atom, atom_end, &g);
             int a_end = pr->len;
             if (!pr->overflow) {
                 pr->inst[sp].out1 = lazy ? a_end : a_start;
@@ -24742,7 +24791,8 @@ static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end) {
             in.op = RX_SPLIT;
             int sp = rx_emit(pr, in);
             int a_start = pr->len;
-            rx_compile_atom(pr, atom, atom_end);
+            int g = g0;
+            rx_compile_atom(pr, atom, atom_end, &g);
             RxInst jmp; memset(&jmp, 0, sizeof(jmp));
             jmp.op = RX_JMP; jmp.out1 = sp;
             rx_emit(pr, jmp);
@@ -24753,7 +24803,8 @@ static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end) {
             }
         } else if (qmin == 1 && qmax == -1) {
             int a_start = pr->len;
-            rx_compile_atom(pr, atom, atom_end);
+            int g = g0;
+            rx_compile_atom(pr, atom, atom_end, &g);
             in.op = RX_SPLIT;
             int sp = rx_emit(pr, in);
             int a_end = pr->len;
@@ -24762,12 +24813,13 @@ static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end) {
                 pr->inst[sp].out2 = lazy ? a_start : a_end;
             }
         } else {
-            for (int64_t k = 0; k < qmin && !pr->overflow; k++) rx_compile_atom(pr, atom, atom_end);
+            for (int64_t k = 0; k < qmin && !pr->overflow; k++) { int g = g0; rx_compile_atom(pr, atom, atom_end, &g); }
             if (qmax < 0 && !pr->overflow) {
                 in.op = RX_SPLIT;
                 int sp = rx_emit(pr, in);
                 int a_start = pr->len;
-                rx_compile_atom(pr, atom, atom_end);
+                int g = g0;
+                rx_compile_atom(pr, atom, atom_end, &g);
                 RxInst jmp; memset(&jmp, 0, sizeof(jmp));
                 jmp.op = RX_JMP; jmp.out1 = sp;
                 rx_emit(pr, jmp);
@@ -24781,7 +24833,8 @@ static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end) {
                     in.op = RX_SPLIT;
                     int sp = rx_emit(pr, in);
                     int a_start = pr->len;
-                    rx_compile_atom(pr, atom, atom_end);
+                    int g = g0;
+                    rx_compile_atom(pr, atom, atom_end, &g);
                     int a_end = pr->len;
                     if (!pr->overflow) {
                         pr->inst[sp].out1 = lazy ? a_end : a_start;
@@ -24790,11 +24843,12 @@ static void rx_compile_branch(RxProg* pr, const char* pat, const char* p_end) {
                 }
             }
         }
+        *next_group = g_after;
         p = next;
     }
 }
 
-static void rx_compile_seq(RxProg* pr, const char* pat, const char* p_end) {
+static void rx_compile_seq(RxProg* pr, const char* pat, const char* p_end, int* next_group) {
     int* jmps = NULL;
     int njmp = 0, cjmp = 0;
     const char* b = pat;
@@ -24827,7 +24881,7 @@ static void rx_compile_seq(RxProg* pr, const char* pat, const char* p_end) {
             sp = rx_emit(pr, in);
             if (!pr->overflow) pr->inst[sp].out1 = pr->len;
         }
-        rx_compile_branch(pr, b, q);
+        rx_compile_branch(pr, b, q, next_group);
         if (has_more) {
             RxInst jmp; memset(&jmp, 0, sizeof(jmp));
             jmp.op = RX_JMP;
@@ -24850,9 +24904,12 @@ static void rx_compile_seq(RxProg* pr, const char* pat, const char* p_end) {
     xfree(jmps);
 }
 
-static void rx_prog_init(RxProg* pr, const char* pat) {
+static void rx_prog_init(RxProg* pr, const char* pat, int cap_limit) {
     memset(pr, 0, sizeof(*pr));
-    rx_compile_seq(pr, pat, pat + strlen(pat));
+    if (cap_limit > RX_MAX_GROUPS) cap_limit = RX_MAX_GROUPS;
+    pr->cap_limit = cap_limit;
+    int next_group = 1;
+    rx_compile_seq(pr, pat, pat + strlen(pat), &next_group);
     RxInst m; memset(&m, 0, sizeof(m));
     m.op = RX_MATCH;
     rx_emit(pr, m);
@@ -24870,57 +24927,108 @@ typedef struct {
 } RxThr;
 
 typedef struct {
+    int pc;            /* >= 0: instruction to explore; < 0: undo capture slot (-pc - 1) */
+    const char* saved;
+} RxStk;
+
+typedef struct {
     RxThr* cur;
     RxThr* nxt;
+    const char** cur_caps;
+    const char** nxt_caps;
     int* vis;
-    int* stk;
+    RxStk* stk;
     int cap;
+    int stk_cap;
+    int nslots;
     int gen;
 } RxVm;
 
-static void rx_vm_init(RxVm* vm, int ninst) {
+static void rx_vm_init(RxVm* vm, int ninst, int nslots) {
     int c = ninst > 0 ? ninst : 1;
+    if (nslots < 0) nslots = 0;
+    if (nslots > RX_MAX_SLOTS) nslots = RX_MAX_SLOTS;
     vm->cur = (RxThr*)xmalloc((size_t)c * sizeof(RxThr));
     vm->nxt = (RxThr*)xmalloc((size_t)c * sizeof(RxThr));
+    vm->cur_caps = nslots > 0 ? (const char**)xmalloc((size_t)c * (size_t)nslots * sizeof(const char*)) : NULL;
+    vm->nxt_caps = nslots > 0 ? (const char**)xmalloc((size_t)c * (size_t)nslots * sizeof(const char*)) : NULL;
     vm->vis = (int*)xmalloc((size_t)c * sizeof(int));
-    vm->stk = (int*)xmalloc((size_t)(c * 2 + 4) * sizeof(int));
+    vm->stk_cap = c * 2 + 4;
+    vm->stk = (RxStk*)xmalloc((size_t)vm->stk_cap * sizeof(RxStk));
     memset(vm->vis, 0, (size_t)c * sizeof(int));
     vm->cap = c;
+    vm->nslots = nslots;
     vm->gen = 0;
 }
 
 static void rx_vm_free(RxVm* vm) {
-    xfree(vm->cur); xfree(vm->nxt); xfree(vm->vis); xfree(vm->stk);
+    xfree(vm->cur); xfree(vm->nxt);
+    xfree(vm->cur_caps); xfree(vm->nxt_caps);
+    xfree(vm->vis); xfree(vm->stk);
     memset(vm, 0, sizeof(*vm));
 }
 
-static int rx_vm_add(const RxProg* pr, RxVm* vm, RxThr* list, int list_len, int start_pc, const char* match_start, const char* txt, const char* s) {
+static int rx_vm_add(const RxProg* pr, RxVm* vm, RxThr* list, const char** list_caps, int list_len, int start_pc, const char* match_start, const char* const* in_caps, const char* txt, const char* s) {
+    const char* wcaps[RX_MAX_SLOTS];
+    int nslots = vm->nslots;
+    if (nslots > 0) {
+        if (in_caps) memcpy((void*)wcaps, in_caps, (size_t)nslots * sizeof(const char*));
+        else memset((void*)wcaps, 0, (size_t)nslots * sizeof(const char*));
+    }
     int top = 0;
-    vm->stk[top++] = start_pc;
+    vm->stk[top].pc = start_pc;
+    vm->stk[top].saved = NULL;
+    top++;
     while (top > 0) {
-        int pc = vm->stk[--top];
+        RxStk st = vm->stk[--top];
+        if (st.pc < 0) {
+            int slot = -st.pc - 1;
+            if (slot >= 0 && slot < nslots) wcaps[slot] = st.saved;
+            continue;
+        }
+        int pc = st.pc;
         if (pc < 0 || pc >= pr->len) continue;
         if (vm->vis[pc] == vm->gen) continue;
         vm->vis[pc] = vm->gen;
         const RxInst* in = &pr->inst[pc];
         switch (in->op) {
             case RX_JMP:
-                vm->stk[top++] = in->out1;
+                if (top < vm->stk_cap) { vm->stk[top].pc = in->out1; vm->stk[top].saved = NULL; top++; }
                 break;
             case RX_SPLIT:
                 /* Push out2 first so out1 is popped and explored first (leftmost-first priority). */
-                vm->stk[top++] = in->out2;
-                vm->stk[top++] = in->out1;
+                if (top + 2 <= vm->stk_cap) {
+                    vm->stk[top].pc = in->out2; vm->stk[top].saved = NULL; top++;
+                    vm->stk[top].pc = in->out1; vm->stk[top].saved = NULL; top++;
+                }
                 break;
             case RX_BOL:
-                if (s == txt) vm->stk[top++] = pc + 1;
+                if (s == txt && top < vm->stk_cap) { vm->stk[top].pc = pc + 1; vm->stk[top].saved = NULL; top++; }
                 break;
             case RX_EOL:
-                if (*s == '\0') vm->stk[top++] = pc + 1;
+                if (*s == '\0' && top < vm->stk_cap) { vm->stk[top].pc = pc + 1; vm->stk[top].saved = NULL; top++; }
+                break;
+            case RX_SAVE:
+                if (nslots > 0 && in->slot >= 0 && in->slot < nslots) {
+                    if (top + 2 <= vm->stk_cap) {
+                        vm->stk[top].pc = -(in->slot + 1);
+                        vm->stk[top].saved = wcaps[in->slot];
+                        top++;
+                        wcaps[in->slot] = s;
+                        vm->stk[top].pc = pc + 1;
+                        vm->stk[top].saved = NULL;
+                        top++;
+                    }
+                } else if (top < vm->stk_cap) {
+                    vm->stk[top].pc = pc + 1; vm->stk[top].saved = NULL; top++;
+                }
                 break;
             default:
                 list[list_len].pc = pc;
                 list[list_len].start = match_start;
+                if (nslots > 0 && list_caps) {
+                    memcpy(list_caps + (size_t)list_len * (size_t)nslots, wcaps, (size_t)nslots * sizeof(const char*));
+                }
                 list_len++;
                 break;
         }
@@ -24929,26 +25037,34 @@ static int rx_vm_add(const RxProg* pr, RxVm* vm, RxThr* list, int list_len, int 
 }
 
 /* Single-pass O(N*M) leftmost-first unanchored search (Russ Cox / RE2 PikeVM). */
-static bool rx_search_prog(const RxProg* pr, RxVm* vm, const char* txt, const char* start, const char** m_start, const char** m_end) {
+static bool rx_search_prog(const RxProg* pr, RxVm* vm, const char* txt, const char* start, const char** m_start, const char** m_end, const char** out_caps) {
     if (vm->gen > 2000000000) {
         memset(vm->vis, 0, (size_t)vm->cap * sizeof(int));
         vm->gen = 0;
     }
     vm->gen++;
     int ncur = 0;
+    int nslots = vm->nslots;
     bool matched = false;
     const char* best_start = NULL;
     const char* best_end = NULL;
+    const char* best_caps[RX_MAX_SLOTS];
+    if (nslots > 0) memset((void*)best_caps, 0, (size_t)nslots * sizeof(const char*));
     const char* p = start;
     for (;;) {
         if (!matched) {
-            ncur = rx_vm_add(pr, vm, vm->cur, ncur, 0, p, txt, p);
+            ncur = rx_vm_add(pr, vm, vm->cur, vm->cur_caps, ncur, 0, p, NULL, txt, p);
         }
         if (ncur == 0) {
             if (matched || !*p) break;
             size_t sl0 = 1;
             (void)rx_cp(p, &sl0);
             p += sl0;
+            if (vm->gen > 2000000000) {
+                memset(vm->vis, 0, (size_t)vm->cap * sizeof(int));
+                vm->gen = 0;
+            }
+            vm->gen++;
             continue;
         }
         size_t sl = 1;
@@ -24966,6 +25082,7 @@ static bool rx_search_prog(const RxProg* pr, RxVm* vm, const char* txt, const ch
                 matched = true;
                 best_start = vm->cur[i].start;
                 best_end = p;
+                if (nslots > 0) memcpy((void*)best_caps, vm->cur_caps + (size_t)i * (size_t)nslots, (size_t)nslots * sizeof(const char*));
                 break;   /* leftmost-first: discard all lower-priority and later-starting threads */
             }
             if (!*p) continue;
@@ -24977,9 +25094,13 @@ static bool rx_search_prog(const RxProg* pr, RxVm* vm, const char* txt, const ch
                 case RX_CLASS: hit = rx_match_class(in->cls, in->cls_end, ch); break;
                 default: break;
             }
-            if (hit) nnxt = rx_vm_add(pr, vm, vm->nxt, nnxt, vm->cur[i].pc + 1, vm->cur[i].start, txt, next_p);
+            if (hit) {
+                const char* const* ic = nslots > 0 ? vm->cur_caps + (size_t)i * (size_t)nslots : NULL;
+                nnxt = rx_vm_add(pr, vm, vm->nxt, vm->nxt_caps, nnxt, vm->cur[i].pc + 1, vm->cur[i].start, ic, txt, next_p);
+            }
         }
         RxThr* tmp = vm->cur; vm->cur = vm->nxt; vm->nxt = tmp;
+        const char** tmpc = vm->cur_caps; vm->cur_caps = vm->nxt_caps; vm->nxt_caps = tmpc;
         ncur = nnxt;
         if (matched && ncur == 0) break;
         if (!*p) break;
@@ -24988,6 +25109,7 @@ static bool rx_search_prog(const RxProg* pr, RxVm* vm, const char* txt, const ch
     if (matched) {
         *m_start = best_start;
         *m_end = best_end;
+        if (nslots > 0 && out_caps) memcpy(out_caps, best_caps, (size_t)nslots * sizeof(const char*));
     }
     return matched;
 }
@@ -25085,7 +25207,7 @@ static bool rx_valid(const char* pat, const char** why, char* what) {
         } else if (c == '(') {
             if (p[1] == '?') {
                 if (p[2] != ':') { *why = "unsupported group syntax (only (?:...) is supported)"; return false; }
-                p += 2;   /* (?: is a plain group: no captures exist */
+                p += 2;   /* (?: is a non-capturing group */
             }
             depth++; p++; atom = false;
             if (depth > 200) { *why = "groups nested more than 200 deep"; return false; }
@@ -25175,17 +25297,77 @@ static HuaVal rx_gave_up(const char* pat) {
     return hua_fail(hua_data("regex.BadPattern", 0, 2, fn, fv, NULL));
 }
 
+static bool rx_check_repl(const char* pat, const char* rs, int ngroups, int* max_ref, HuaVal* err) {
+    int mx = 0;
+    for (const char* p = rs; *p; ) {
+        if (*p == '$') {
+            char nx = p[1];
+            if (nx == '$' || nx == '0') { p += 2; continue; }
+            if (nx >= '1' && nx <= '9') {
+                int g = nx - '0';
+                if (g > ngroups) {
+                    char reason[256];
+                    if (ngroups == 0) snprintf(reason, sizeof reason, "replacement refers to group $%d, but the pattern has no capturing groups", g);
+                    else snprintf(reason, sizeof reason, "replacement refers to group $%d, but the pattern has only %d capturing group%s", g, ngroups, ngroups == 1 ? "" : "s");
+                    HuaVal fv[2] = { hua_text(pat), hua_text(reason) };
+                    const char* fn[2] = { "pattern", "reason" };
+                    *err = hua_fail(hua_data("regex.BadPattern", 0, 2, fn, fv, NULL));
+                    return false;
+                }
+                if (g > mx) mx = g;
+                p += 2;
+                continue;
+            }
+        }
+        p++;
+    }
+    *max_ref = mx;
+    return true;
+}
+
+static void rx_append_repl(SB* sb, const char* rs, const char* ms, const char* me, const char* const* caps, int nslots) {
+    for (const char* p = rs; *p; ) {
+        if (*p == '$') {
+            char nx = p[1];
+            if (nx == '$') {
+                sb_append(sb, "$", 1);
+                p += 2;
+                continue;
+            }
+            if (nx == '0') {
+                if (me > ms) sb_append(sb, ms, (size_t)(me - ms));
+                p += 2;
+                continue;
+            }
+            if (nx >= '1' && nx <= '9') {
+                int slot = (nx - '1') * 2;
+                if (caps && slot + 1 < nslots && caps[slot] && caps[slot + 1] && caps[slot + 1] >= caps[slot]) {
+                    sb_append(sb, caps[slot], (size_t)(caps[slot + 1] - caps[slot]));
+                }
+                p += 2;
+                continue;
+            }
+            sb_append(sb, "$", 1);
+            p += 1;
+            continue;
+        }
+        const char* lit = p;
+        while (*p && *p != '$') p++;
+        sb_append(sb, lit, (size_t)(p - lit));
+    }
+}
+
 HuaVal hua_regex_matches(HuaVal pat, HuaVal txt) {
     const char* ps = (pat.tag == HUA_TEXT && pat.as.t) ? pat.as.t : "";
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
-    RxProg pr; rx_prog_init(&pr, ps);
+    RxProg pr; rx_prog_init(&pr, ps, 0);
     if (pr.overflow) { rx_prog_free(&pr); return rx_gave_up(ps); }
-    RxVm vm; rx_vm_init(&vm, pr.len);
+    RxVm vm; rx_vm_init(&vm, pr.len, 0);
     const char* ms = NULL;
     const char* me = NULL;
-    bool hit = rx_search_prog(&pr, &vm, ts, ts, &ms, &me);
+    bool hit = rx_search_prog(&pr, &vm, ts, ts, &ms, &me, NULL);
     rx_vm_free(&vm);
     rx_prog_free(&pr);
     return hua_pass(hua_bool(hit));
@@ -25196,12 +25378,12 @@ HuaVal hua_regex_find(HuaVal pat, HuaVal txt) {
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
-    RxProg pr; rx_prog_init(&pr, ps);
+    RxProg pr; rx_prog_init(&pr, ps, 0);
     if (pr.overflow) { rx_prog_free(&pr); return rx_gave_up(ps); }
-    RxVm vm; rx_vm_init(&vm, pr.len);
+    RxVm vm; rx_vm_init(&vm, pr.len, 0);
     const char* ms = NULL;
     const char* me = NULL;
-    bool hit = rx_search_prog(&pr, &vm, ts, ts, &ms, &me);
+    bool hit = rx_search_prog(&pr, &vm, ts, ts, &ms, &me, NULL);
     rx_vm_free(&vm);
     rx_prog_free(&pr);
     if (!hit) return hua_pass(hua_absent());
@@ -25213,15 +25395,15 @@ HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt) {
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
-    RxProg pr; rx_prog_init(&pr, ps);
+    RxProg pr; rx_prog_init(&pr, ps, 0);
     if (pr.overflow) { rx_prog_free(&pr); return rx_gave_up(ps); }
-    RxVm vm; rx_vm_init(&vm, pr.len);
+    RxVm vm; rx_vm_init(&vm, pr.len, 0);
     HuaVal out = hua_list_new();
     const char* cur = ts;
     for (;;) {
         const char* ms = NULL;
         const char* me = NULL;
-        if (!rx_search_prog(&pr, &vm, ts, cur, &ms, &me)) break;
+        if (!rx_search_prog(&pr, &vm, ts, cur, &ms, &me, NULL)) break;
         hua_list_add(&out, hua_text_n(ms, (size_t)(me - ms)));
         if (me > ms) cur = me;
         else {
@@ -25237,23 +25419,28 @@ HuaVal hua_regex_find_all(HuaVal pat, HuaVal txt) {
 HuaVal hua_regex_replace(HuaVal pat, HuaVal txt, HuaVal repl) {
     const char* ps = (pat.tag == HUA_TEXT && pat.as.t) ? pat.as.t : "";
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
+    const char* rs = (repl.tag == HUA_TEXT && repl.as.t) ? repl.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
-    RxProg pr; rx_prog_init(&pr, ps);
+    int ngroups = rx_count_groups(ps, ps + strlen(ps));
+    int max_ref = 0;
+    if (!rx_check_repl(ps, rs, ngroups, &max_ref, &bad)) return bad;
+    RxProg pr; rx_prog_init(&pr, ps, max_ref);
     if (pr.overflow) { rx_prog_free(&pr); return rx_gave_up(ps); }
-    RxVm vm; rx_vm_init(&vm, pr.len);
-    const char* rs = (repl.tag == HUA_TEXT && repl.as.t) ? repl.as.t : "";
+    int nslots = max_ref * 2;
+    RxVm vm; rx_vm_init(&vm, pr.len, nslots);
     SB sb = {0};
     const char* cur = ts;
     for (;;) {
         const char* ms = NULL;
         const char* me = NULL;
-        if (!rx_search_prog(&pr, &vm, ts, cur, &ms, &me)) break;
+        const char* caps[RX_MAX_SLOTS];
+        if (!rx_search_prog(&pr, &vm, ts, cur, &ms, &me, nslots > 0 ? caps : NULL)) break;
         if (ms > cur) sb_append(&sb, cur, (size_t)(ms - cur));
-        sb_str(&sb, rs);
+        rx_append_repl(&sb, rs, ms, me, nslots > 0 ? caps : NULL, nslots);
         if (me > ms) cur = me;
         else {
-            if (*ms == '\0') break;
+            if (*ms == '\0') { cur = ms; break; }
             sb_append(&sb, ms, rx_step(ms));
             cur = ms + rx_step(ms);
         }
@@ -25271,16 +25458,16 @@ HuaVal hua_regex_split(HuaVal pat, HuaVal txt) {
     const char* ts = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
     HuaVal bad;
     if (rx_bad(ps, &bad)) return bad;
-    RxProg pr; rx_prog_init(&pr, ps);
+    RxProg pr; rx_prog_init(&pr, ps, 0);
     if (pr.overflow) { rx_prog_free(&pr); return rx_gave_up(ps); }
-    RxVm vm; rx_vm_init(&vm, pr.len);
+    RxVm vm; rx_vm_init(&vm, pr.len, 0);
     HuaVal out = hua_list_new();
     const char* start = ts;   /* where the piece being built begins */
     const char* cur = ts;     /* where the next search begins */
     for (;;) {
         const char* ms = NULL;
         const char* me = NULL;
-        if (!rx_search_prog(&pr, &vm, ts, cur, &ms, &me)) break;
+        if (!rx_search_prog(&pr, &vm, ts, cur, &ms, &me, NULL)) break;
         if (me == ms && (ms == start || *ms == '\0')) {
             /* an empty match at the start of a piece, or at the end of the text, cuts nothing: look further on */
             if (*ms == '\0') break;
