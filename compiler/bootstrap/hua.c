@@ -174397,7 +174397,7 @@ static HuaVal m5_entry_ruleT__walk_native_dir(HuaVal v_cap, HuaVal v_prefix, Hua
                         if (_c_207_1) {
                             hua_at(483);
                             size_t _tm_s_206 = hua_temp_mark();
-                            (void)((hua_pend_push(hua_fstr(4, v_rel, hua_text_lit(" is in a native folder but not listed in files (run `hua pin "), huaT_field_get_idx(v_m, 1), hua_text_lit("`); C code must not read unpinned files"))), hua_list_add_pend(&v_bad)));
+                            (void)((hua_pend_push(hua_fstr(4, v_rel, hua_text_lit(" is in a native include folder but not listed in files (run `hua pin "), huaT_field_get_idx(v_m, 1), hua_text_lit("`); C code must not read unpinned files"))), hua_list_add_pend(&v_bad)));
                             hua_temp_sweep(_tm_s_206);
                         }
                     }

@@ -22,7 +22,7 @@ rule _run_out(r proc.Runner, cmd Text) Text
 end
 
 >> _run_len(proc.fake({"emit": _bin()}), "emit") == 5
->> _run_out(proc.fake({"emit": _bin()}), "emit") == ""
+>> _run_out(proc.fake({"emit": _bin()}), "emit").len == 5
 >> _run_len(proc.fake({"say": "héllo"}), "say") == 6
 >> _run_out(proc.fake({"say": "hello"}), "say") == "hello"
 
