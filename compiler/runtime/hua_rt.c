@@ -3172,13 +3172,35 @@ HuaVal hua_text_words(HuaVal t) {
     NEED_TEXT(t);
     HuaVal list = hua_list_new();
     HuaList* lp = list.as.l;
-    const char* s = t.as.t;
-    while (*s) {
-        while (*s && hua_isspace_a((unsigned char)*s)) s++;
-        if (!*s) break;
-        const char* start = s;
-        while (*s && !hua_isspace_a((unsigned char)*s)) s++;
-        list_push_owned(lp, hua_text_n_raw(start, (size_t)(s - start)));
+    const unsigned char* u = (const unsigned char*)t.as.t;
+    size_t slen = hua_str_len(t);
+    size_t i = 0;
+    while (i < slen) {
+        while (i < slen) {
+            if (u[i] < 0x80) {
+                if (!hua_isspace_a(u[i])) break;
+                i++;
+            } else {
+                size_t next = i;
+                uint32_t cp = 0;
+                if (!utf8_decode_one(u, &next, &cp) || !hua_is_unicode_space(cp)) break;
+                i = next;
+            }
+        }
+        if (i >= slen) break;
+        size_t start = i;
+        while (i < slen) {
+            if (u[i] < 0x80) {
+                if (hua_isspace_a(u[i])) break;
+                i++;
+            } else {
+                size_t next = i;
+                uint32_t cp = 0;
+                if (utf8_decode_one(u, &next, &cp) && hua_is_unicode_space(cp)) break;
+                i = (next > i) ? next : (i + 1);
+            }
+        }
+        list_push_owned(lp, hua_text_n_raw(t.as.t + start, i - start));
     }
     return list;
 }
@@ -4059,6 +4081,30 @@ static HuaVal sys_read_impl(HuaVal path, HuaVal orig, bool as_bytes) {
 #endif
     FILE* f = rt_fopen(path.as.t, "rb");
     if (!f) {
+#ifdef _WIN32
+        DWORD we = GetLastError();
+        if (we == ERROR_SHARING_VIOLATION || we == ERROR_LOCK_VIOLATION) {
+            HuaVal fv2[2] = { orig, hua_text("file is locked by another process") };
+            const char* fn2[2] = { "path", "reason" };
+            return hua_fail(hua_data("fs.Failed", 3, 2, fn2, fv2, NULL));
+        }
+        if (we == ERROR_ACCESS_DENIED || errno == EACCES || errno == EPERM) {
+            wchar_t* wp = path_wide(path.as.t);
+            DWORD attr = GetFileAttributesW(wp);
+            xfree(wp);
+            if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                HuaVal fv1[1] = { orig };
+                const char* fn1[1] = { "path" };
+                return hua_fail(hua_data("fs.Denied", 1, 1, fn1, fv1, NULL));
+            }
+        }
+#else
+        if (errno == EACCES || errno == EPERM) {
+            HuaVal fv1[1] = { orig };
+            const char* fn1[1] = { "path" };
+            return hua_fail(hua_data("fs.Denied", 1, 1, fn1, fv1, NULL));
+        }
+#endif
         HuaVal fv[1] = { orig };
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.NotFound", 0, 1, fn, fv, NULL));
@@ -12358,11 +12404,11 @@ HuaVal hua_sys_stdin_read(int64_t n) {
 
 /* ---------------------------------------------------------------- proc */
 
-/* proc.Result(code, stdout, ok, stdout_bytes, stderr): `stdout` is the output as Text up to its first NUL byte, `stdout_bytes` is every
-   byte, `stderr` is what run_args caught of the error output ("" for run, whose child writes to our own stderr, and for a fake) */
+/* proc.Result(code, stdout, ok, stdout_bytes, stderr): `stdout` is the output as Text (NUL and bad UTF-8 bytes become U+FFFD),
+   `stdout_bytes` is every byte, `stderr` is what run_args caught of the error output ("" for run, whose child writes to our own stderr, and for a fake) */
 static HuaVal make_proc_result_err(int64_t code, const char* out_s, size_t n, const char* err_s, size_t en) {
     const char* fn[5] = { "code", "stdout", "ok", "stdout_bytes", "stderr" };
-    HuaVal fv[5] = { hua_int(code), text_of_raw(out_s ? out_s : "", out_s ? strnlen(out_s, n) : 0), hua_bool(code == 0), hua_bytes_n(out_s ? out_s : "", out_s ? n : 0),
+    HuaVal fv[5] = { hua_int(code), text_of_raw(out_s ? out_s : "", out_s ? n : 0), hua_bool(code == 0), hua_bytes_n(out_s ? out_s : "", out_s ? n : 0),
                      text_of_raw(err_s ? err_s : "", err_s ? en : 0) };
     return hua_data("proc.Result", 0, 5, fn, fv, NULL);
 }
@@ -13293,6 +13339,7 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
         dup2(o, 1); dup2(e, 2);
         close(o); close(e);
         if (envp) environ = envp;
+        signal(SIGPIPE, SIG_DFL);
         execvp(ex, argv);
         int why = errno;
         if (write(w, &why, sizeof why) < 0) {}
@@ -13715,6 +13762,7 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
         close(pfd[0]); close(pfd[1]); close(efd[0]);
         if (wd[0] && chdir(wd) != 0) { char c = 1; if (write(efd[1], &c, 1) < 0) {} _exit(127); }
         if (envp) environ = envp;
+        signal(SIGPIPE, SIG_DFL);
         execvp(prog, av);
         { char c = 1; if (write(efd[1], &c, 1) < 0) {} }
         _exit(127);
@@ -14190,6 +14238,7 @@ HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) 
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); if (nul > 2) close(nul); }
         if (wd[0] && chdir(wd) != 0) { if (write(efd[1], &no, sizeof no) < 0) {} _exit(127); }
         if (envp) environ = envp;
+        signal(SIGPIPE, SIG_DFL);
         execvp(prog, av);
         if (write(efd[1], &no, sizeof no) < 0) {}
         _exit(127);
@@ -24164,6 +24213,7 @@ static int dlg_spawn(char* const argv[], SB* out) {
         if (nul >= 0) { dup2(nul, 0); dup2(nul, 2); if (nul > 2) close(nul); }
         dup2(pfd[1], 1);
         close(pfd[0]); close(pfd[1]);
+        signal(SIGPIPE, SIG_DFL);
         execvp(argv[0], argv);
         _exit(127);
     }

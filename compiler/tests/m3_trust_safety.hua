@@ -1,0 +1,72 @@
+// M3 trust, ipnet, plugin overflow/parse, and runtime safety tests.
+use ipnet
+use bignum
+use semver
+use cron
+use dates
+use jwt
+use json
+
+rule _ip(s Text) ipnet.Addr
+    ipnet.parse_addr(s).or(ipnet.Addr(false, [0, 0, 0, 0]))
+end
+
+rule _cidr(s Text) ipnet.Net
+    ipnet.parse_cidr(s).or(ipnet.Net(ipnet.Addr(false, [0, 0, 0, 0]), 0))
+end
+
+// ipnet: IPv4-mapped, IPv4-compatible, NAT64, 6to4 classification & containment
+>> ipnet.is_loopback(_ip("::ffff:127.0.0.1"))
+>> ipnet.is_loopback(_ip("::127.0.0.1"))
+>> ipnet.is_loopback(_ip("64:ff9b::7f00:1"))
+>> ipnet.is_loopback(_ip("2002:7f00:1::"))
+>> ipnet.is_private(_ip("::ffff:10.0.0.1"))
+>> ipnet.is_private(_ip("::10.0.0.1"))
+>> ipnet.is_private(_ip("64:ff9b::10.0.0.1"))
+>> ipnet.is_private(_ip("2002:0a00:0001::"))
+>> ipnet.is_link_local(_ip("64:ff9b::169.254.1.1"))
+>> ipnet.is_multicast(_ip("2002:e000:0001::"))
+>> ipnet.contains(_cidr("127.0.0.0/8"), _ip("::ffff:127.0.0.1")).or(false)
+>> ipnet.contains(_cidr("127.0.0.0/8"), _ip("::127.0.0.1")).or(false)
+>> ipnet.contains(_cidr("127.0.0.0/8"), _ip("64:ff9b::7f00:1")).or(false)
+>> ipnet.contains(_cidr("127.0.0.0/8"), _ip("2002:7f00:1::")).or(false)
+>> ipnet.contains(_cidr("10.0.0.0/8"), _ip("::1")).is_fail
+
+// .words splits on Unicode spaces (U+00A0, U+3000) matching .trim
+>> "a\u{00A0}b\u{3000}c".words == ["a", "b", "c"]
+>> "\u{00A0}\u{3000}hi\u{00A0}".words == ["hi"]
+
+// bignum.dec_parse rejects double signs and non-digits
+>> bignum.dec_parse("+-5").is_fail
+>> bignum.dec_parse("-+5").is_fail
+>> bignum.dec_parse("--5").is_fail
+>> bignum.dec_parse("1.-2").is_fail
+>> bignum.dec_parse("-5.25").is_pass
+
+// semver: spaced comparator ranges and overflow protection
+>> semver.matches("1.5.0", ">= 1.0.0 < 2.0.0").or(false)
+>> not semver.matches("2.0.0", ">= 1.0.0 < 2.0.0").or(true)
+>> semver.parse_range("^9223372036854775807.0.0").is_fail
+>> semver.parse_range("~1.9223372036854775807.0").is_fail
+
+// cron: huge step does not overflow R801
+>> cron.parse("1/9223372036854775807 * * * *").is_pass
+
+// dates.add_months: huge offset does not overflow R801
+>> dates.add_months(dates.Date(2025, 1, 15), 9223372036854775000).year > 2025
+
+// jwt: huge float exp returns Fail instead of R801 fault
+rule _jwt_big_exp() Bool
+    sec = Bytes("secret")
+    claims = json.parse<json.Value>("{\"exp\": 1e300}").or(json.Null)
+    tok = jwt.encode(jwt.JwtHS256, claims, sec)
+    when tok
+        Fail(_) => false
+        Pass(t) => jwt.verify(t, sec, 1700000000, jwt.options()).is_fail
+    end
+end
+>> _jwt_big_exp()
+
+rule main(sys)
+    sys.print("m3_trust_safety ok")
+end

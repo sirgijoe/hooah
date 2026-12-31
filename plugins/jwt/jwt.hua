@@ -196,7 +196,12 @@ rule _num_claim(claims json.Value, key Text) Int? fails Error
         Hold(v) =>
             when v
                 json.Int(n) => Pass(Hold(n))
-                json.Float(x) => Pass(Hold(x.floor))
+                json.Float(x) =>
+                    if x != x or x < -9000000000000000000.0 or x > 9000000000000000000.0
+                        Fail(JwtBadClaim(f"claim `{key}` is out of range"))
+                    else
+                        Pass(Hold(x.floor))
+                    end
                 _ => Fail(JwtBadClaim(f"claim `{key}` must be a number"))
             end
     end

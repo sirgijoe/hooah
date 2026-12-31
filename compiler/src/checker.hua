@@ -7935,7 +7935,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = bt
                     else if mname == "count" and (bt.starts_with("[") or bt == "Text" or bt == "?")
                         ty = "Int"
-                    else if bt == "?" and not env.cur_rule.starts_with("__genpre__")
+                    else if bt == "?" and mname != "" and not env.cur_rule.starts_with("__genpre__")
                         prog.errors.add(f"line {ln}: cannot call `.{mname}(..)` on a value whose type is not known; give the collection or variable a type")
                     else if bt != "?" and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
                         mhint = _method_hint(mname)

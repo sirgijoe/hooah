@@ -451,16 +451,26 @@ rule _read_data(cap fs.Read, prefix Text, m Manifest) DataRead
     dr
 end
 
-// Recursively walk a native include folder so nested headers, extensionless files, and binary files cannot bypass pinning.
+// Parent folder of a relative plugin path (`src/foo.c` -> `src`, `foo.c` -> `.`).
+rule _rel_parent(p Text) Text
+    parts = p.split("/")
+    if parts.len <= 1
+        return "."
+    end
+    parts[0..parts.len - 1].join("/")
+end
+
+// Recursively walk a native folder so nested headers, extensionless files, and binary files cannot bypass pinning.
 rule _walk_native_dir(cap fs.Read, prefix Text, dir Text, m Manifest, bad [Text], depth Int) [Text]
     if depth > 16
+        bad.add(f"native folder `{dir}` exceeds maximum nesting depth (16); flatten the plugin folder")
         return bad
     end
     listed = cap.list(f"{prefix}{dir}")
     when listed
         Fail(_) =>
             if depth == 0
-                bad.add(f"native include folder `{dir}` cannot be read")
+                bad.add(f"native folder `{dir}` cannot be read")
             end
         Pass(names) =>
             each nm from names
@@ -471,22 +481,74 @@ rule _walk_native_dir(cap fs.Read, prefix Text, dir Text, m Manifest, bad [Text]
                 if not cap.list(f"{prefix}{rel}").is_fail
                     bad = _walk_native_dir(cap, prefix, rel, m, bad, depth + 1)
                 else if not (rel in m.files) and not cap.read_bytes(f"{prefix}{rel}").is_fail
-                    bad.add(f"{rel} is in a native include folder but not listed in files (run `hua pin {m.name}`); C code must not read unpinned files")
+                    bad.add(f"{rel} is in a native folder but not listed in files (run `hua pin {m.name}`); C code must not read unpinned files")
                 end
             end
     end
     bad
 end
 
-// A native plugin's include folders: every file in them (recursively) must be listed in `files`, or C could read an unhashed header.
+// Reject `#include` directives that try to escape the plugin folder (`..` or absolute path).
+rule _check_native_includes(cap fs.Read, prefix Text, m Manifest, bad [Text]) [Text]
+    each fk from m.files.keys.sorted
+        if fk.ends_with(".hua") or fk.ends_with(".md") or fk.ends_with(".json")
+            continue
+        end
+        when cap.read(f"{prefix}{fk}")
+            Fail(_) => continue
+            Pass(body) =>
+                each raw_line from body.lines
+                    ln = raw_line.trim
+                    if not ln.starts_with("#")
+                        continue
+                    end
+                    rest = ln[1..ln.len].trim
+                    if not rest.starts_with("include")
+                        continue
+                    end
+                    after = rest[7..rest.len].trim
+                    if after.starts_with("\"") or after.starts_with("<")
+                        close = "\""
+                        if after.starts_with("<")
+                            close = ">"
+                        end
+                        inner_rest = after[1..after.len]
+                        end_i = inner_rest.index_of(close).or(-1)
+                        if end_i > 0
+                            inc_path = inner_rest[0..end_i].replace("\\", "/")
+                            if inc_path.contains("..") or inc_path.starts_with("/") or (inc_path.len >= 2 and inc_path[1..2] == ":")
+                                bad.add(f"{fk} has disallowed #include `{inc_path}` (must stay inside the plugin folder)")
+                            end
+                        end
+                    end
+                end
+        end
+    end
+    bad
+end
+
+// A native plugin's include and source folders: every file in them (recursively) must be listed in `files`, or C could read an unhashed header.
 rule _unlisted_native_files(cap fs.Read, prefix Text, m Manifest) [Text]
     bad = [Text]()
     when m.native
         Absent => _ = 0
         Hold(nb) =>
+            dirs = [Text]()
             each inc from nb.include
-                bad = _walk_native_dir(cap, prefix, inc, m, bad, 0)
+                if not (inc in dirs)
+                    dirs.add(inc)
+                end
             end
+            each src from nb.sources
+                pdir = _rel_parent(src)
+                if not (pdir in dirs)
+                    dirs.add(pdir)
+                end
+            end
+            each d from dirs
+                bad = _walk_native_dir(cap, prefix, d, m, bad, 0)
+            end
+            bad = _check_native_includes(cap, prefix, m, bad)
     end
     bad
 end
@@ -875,7 +937,11 @@ rule _resolve_dep(files fs.Read, shipped fs.Read, origin Text, dep Text, st Load
                     st.bundle.errors.add(f"plugin `{origin}`: `use {dep}` is not one of its modules and not in its `requires`")
                     return st
                 end
-                st = _load_plugin(files, shipped, dep, shipped.exists(f"{dep}/plugin.json") and not files.exists(f"plugins/{dep}/plugin.json"), st)
+                if shipped.exists(f"{dep}/plugin.json") and files.exists(f"plugins/{dep}/plugin.json")
+                    st.bundle.errors.add(f"plugin `{dep}` exists in this project and in Hooah's shipped set; remove or rename plugins/{dep}")
+                    return st
+                end
+                st = _load_plugin(files, shipped, dep, shipped.exists(f"{dep}/plugin.json"), st)
                 when _manifest_of(st, dep)
                     Hold(other) =>
                         if other.version != want
@@ -1296,13 +1362,33 @@ rule _strip_plugin_tests(mods [ast.LoadedModule], entry_path Text) [ast.LoadedMo
     kept
 end
 
+// Recursively collect every file under a native folder for `hua pin`.
+rule _pin_walk_dir(rd fs.Read, dir Text, names [Text], depth Int) [Text]
+    if depth > 16
+        return names
+    end
+    listed = rd.list(dir).or([Text]())
+    each ln from listed
+        rel = f"{dir}/{ln}"
+        if dir == "."
+            rel = ln
+        end
+        if not rd.list(rel).is_fail
+            names = _pin_walk_dir(rd, rel, names, depth + 1)
+        else if rd.exists(rel) and not (rel in names)
+            names.add(rel)
+        end
+    end
+    names
+end
+
 // `hua pin <plugin folder>`: record the current hash of every file plugin.json lists.
 rule _pin(folder Text, files fs.Files, out io.Out) fails Text
     rd = files.read_only(folder)
     txt = rd.read("plugin.json").or_err(f"cannot read plugin.json in {folder}")?
     m = json.parse<Manifest>(txt).or_err("plugin.json: cannot read it as a plugin manifest")?
     // Pin every file the manifest names, not only the ones already in `files`: each module, the fm file, data files,
-    // the native sources, the audit file and every file in a native include folder.
+    // the native sources, the audit file and every file in a native include or source folder (recursively).
     names = m.files.keys
     each md from m.modules
         if not (f"{md}.hua" in names)
@@ -1321,9 +1407,14 @@ rule _pin(folder Text, files fs.Files, out io.Out) fails Text
     when m.native
         Absent => _ = 0
         Hold(nb) =>
+            walk_dirs = [Text]()
             each sn from nb.sources
                 if not (sn in names)
                     names.add(sn)
+                end
+                pdir = _rel_parent(sn)
+                if not (pdir in walk_dirs)
+                    walk_dirs.add(pdir)
                 end
             end
             if nb.audit != "" and not (nb.audit in names)
@@ -1333,16 +1424,12 @@ rule _pin(folder Text, files fs.Files, out io.Out) fails Text
                 if _bad_manifest_path(inc)
                     return Fail(f"plugin.json names the include folder `{inc}`, which is not a relative path inside the plugin folder")
                 end
-                listed = rd.list(inc).or([Text]())
-                each ln from listed
-                    rel = f"{inc}/{ln}"
-                    if inc == "."
-                        rel = ln
-                    end
-                    if rd.exists(rel) and not (rel in names)
-                        names.add(rel)
-                    end
+                if not (inc in walk_dirs)
+                    walk_dirs.add(inc)
                 end
+            end
+            each wd from walk_dirs
+                names = _pin_walk_dir(rd, wd, names, 0)
             end
     end
     fresh = {Text: Text}()
@@ -3436,26 +3523,27 @@ rule _write_native(files fs.Files, bundle ast.ModuleBundle, st LoadState, out_pa
                         header = codegen.native_header(bundle, np.name)
                         hpath = f"{out_path}.{np.name}.gen.h"
                         files.write(hpath, header).or_err(f"cannot write {hpath}")?
-                        incs = [Text]()
-                        each inc from nb.include
-                            incs.add(path.join(np.folder, inc))
-                        end
+                        // Stage only pinned files into an isolated folder so unpinned/stray files can never be compiled or included,
+                        // and hash the actual staged bytes into the cache key so a deleted or poisoned file can never pollute another plugin.
+                        stage_root = f"{out_path}.plug/{np.name}"
                         deps = [Text]()
                         each fk from m.files.keys.sorted
-                            under = false
-                            each inc2 from nb.include
-                                if inc2 == "." or fk.starts_with(inc2 + "/")
-                                    under = true
-                                end
+                            raw_b = files.read_bytes(path.join(np.folder, fk)).or_err(f"cannot read pinned file {fk} of plugin `{np.name}`")?
+                            deps.add(f"{fk}=sha256:{hash.sha256(raw_b)}")
+                            if not fk.ends_with(".hua") and not fk.ends_with(".md") and not fk.ends_with(".json")
+                                dst = path.join(stage_root, fk)
+                                _ = files.make_dir(path.parent(dst))
+                                files.write_bytes(dst, raw_b).or_err(f"cannot stage {fk} for plugin `{np.name}`")?
                             end
-                            if under or fk in nb.sources
-                                deps.add(f"{fk}={m.files[fk]}")
-                            end
+                        end
+                        incs = [Text]()
+                        each inc from nb.include
+                            incs.add(path.join(stage_root, inc))
                         end
                         common = f"{m.name} {m.version} abi{nb.abi}\n{nb.defines.join(";")}\n{header}{deps.join("\n")}\n"
                         each src from nb.sources
                             key = hash.sha256(f"{common}{src}")
-                            lines.add(f"cc\t{key}\t{path.join(np.folder, src)}\t{hpath}\t{_or_dash(incs.join(";"))}\t{_or_dash(nb.defines.join(";"))}")
+                            lines.add(f"cc\t{key}\t{path.join(stage_root, src)}\t{hpath}\t{_or_dash(incs.join(";"))}\t{_or_dash(nb.defines.join(";"))}")
                         end
                         each os from nb.system_libs.keys.sorted
                             each lb from nb.system_libs[os]

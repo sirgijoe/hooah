@@ -1,5 +1,5 @@
 // proc_bytes_real.hua: a real program's output keeps every byte in `proc.Result.stdout_bytes`, for run and run_args (C2);
-// `.stdout` is the same output as Text cut at the first NUL byte. Linux and macOS (sh, printf). `hua run` prints "proc_bytes_real ok".
+// `.stdout` is the same output as Text with NUL and invalid UTF-8 replaced by U+FFFD. Linux and macOS (sh, printf). `hua run` prints "proc_bytes_real ok".
 
 rule main(sys)
     r = sys.proc
@@ -15,14 +15,14 @@ rule main(sys)
                 got = Text(x.stdout_bytes)
                 bad.add(f"run bytes {got}")
             end
-            if x.stdout != "a"
+            if x.stdout != "a\u{FFFD}b\u{FFFD}\n"
                 bad.add(f"run stdout [{x.stdout}]")
             end
         Fail(e) => bad.add(f"run failed {e}")
     end
     when r.run_args("sh", ["-c", "printf '\\000\\001\\377'; exit 2"], 0)
         Pass(x) =>
-            if x.stdout_bytes.to_list != [0, 1, 255] or x.code != 2 or x.stdout != ""
+            if x.stdout_bytes.to_list != [0, 1, 255] or x.code != 2 or x.stdout.len != 3
                 bad.add("run_args bytes")
             end
         Fail(e) => bad.add(f"run_args failed {e}")

@@ -105,6 +105,9 @@ rule _parse_field(field Text, lo Int, hi Int, kind Int) [Bool] fails Error
         cur = r_lo
         while cur <= r_hi
             bits[cur] = true
+            if cur > r_hi - step
+                break
+            end
             cur += step
         end
     end

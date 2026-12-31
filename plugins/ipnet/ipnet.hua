@@ -288,6 +288,12 @@ end
 
 rule contains(n Net, a Addr) Bool fails Error
     if n.addr.is_v6 != a.is_v6
+        if not n.addr.is_v6 and a.is_v6
+            when _v4_embedded(a)
+                Hold(v4) => return Pass(_mask_bytes(v4.bytes, n.prefix) == n.addr.bytes)
+                Absent => _ = 0
+            end
+        end
         return Fail(IpMismatch("cannot check IPv4/IPv6 containment across address families"))
     end
     Pass(_mask_bytes(a.bytes, n.prefix) == n.addr.bytes)
@@ -428,13 +434,51 @@ rule is_v6(a Addr) Bool
     a.is_v6
 end
 
-rule _v4_unmap(a Addr) Addr
-    Addr(false, [a.bytes[12], a.bytes[13], a.bytes[14], a.bytes[15]])
+// Extract embedded IPv4 from transition IPv6 ranges:
+//   - IPv4-mapped (::ffff:0:0/96)
+//   - IPv4-compatible (::/96, excluding :: and ::1)
+//   - NAT64 well-known prefix (64:ff9b::/96)
+//   - 6to4 (2002::/16)
+rule _v4_embedded(a Addr) Addr?
+    if not a.is_v6
+        return Absent
+    end
+    if is_v4_mapped(a)
+        return Hold(Addr(false, [a.bytes[12], a.bytes[13], a.bytes[14], a.bytes[15]]))
+    end
+    // 6to4: 2002::/16 (0x20, 0x02) embeds IPv4 in bytes 2..5
+    if a.bytes[0] == 32 and a.bytes[1] == 2
+        return Hold(Addr(false, [a.bytes[2], a.bytes[3], a.bytes[4], a.bytes[5]]))
+    end
+    // NAT64: 64:ff9b::/96 (0x00, 0x64, 0xff, 0x9b, 8 zero bytes) embeds IPv4 in bytes 12..15
+    if a.bytes[0] == 0 and a.bytes[1] == 100 and a.bytes[2] == 255 and a.bytes[3] == 155
+        ok = true
+        each i from 4..12
+            if a.bytes[i] != 0
+                ok = false
+            end
+        end
+        if ok
+            return Hold(Addr(false, [a.bytes[12], a.bytes[13], a.bytes[14], a.bytes[15]]))
+        end
+    end
+    // IPv4-compatible: ::/96 (12 zero bytes), excluding :: and ::1
+    z12 = true
+    each i from 0..12
+        if a.bytes[i] != 0
+            z12 = false
+        end
+    end
+    if z12 and not (a.bytes[12] == 0 and a.bytes[13] == 0 and a.bytes[14] == 0 and (a.bytes[15] == 0 or a.bytes[15] == 1))
+        return Hold(Addr(false, [a.bytes[12], a.bytes[13], a.bytes[14], a.bytes[15]]))
+    end
+    Absent
 end
 
 rule is_unspecified(a Addr) Bool
-    if is_v4_mapped(a)
-        return is_unspecified(_v4_unmap(a))
+    when _v4_embedded(a)
+        Hold(v4) => return is_unspecified(v4)
+        Absent => _ = 0
     end
     each b from a.bytes
         if b != 0
@@ -445,8 +489,9 @@ rule is_unspecified(a Addr) Bool
 end
 
 rule is_loopback(a Addr) Bool
-    if is_v4_mapped(a)
-        return is_loopback(_v4_unmap(a))
+    when _v4_embedded(a)
+        Hold(v4) => return is_loopback(v4)
+        Absent => _ = 0
     end
     if not a.is_v6
         return a.bytes[0] == 127
@@ -460,8 +505,9 @@ rule is_loopback(a Addr) Bool
 end
 
 rule is_private(a Addr) Bool
-    if is_v4_mapped(a)
-        return is_private(_v4_unmap(a))
+    when _v4_embedded(a)
+        Hold(v4) => return is_private(v4)
+        Absent => _ = 0
     end
     if not a.is_v6
         b0 = a.bytes[0]
@@ -479,8 +525,9 @@ rule is_private(a Addr) Bool
 end
 
 rule is_link_local(a Addr) Bool
-    if is_v4_mapped(a)
-        return is_link_local(_v4_unmap(a))
+    when _v4_embedded(a)
+        Hold(v4) => return is_link_local(v4)
+        Absent => _ = 0
     end
     if not a.is_v6
         return a.bytes[0] == 169 and a.bytes[1] == 254
@@ -490,8 +537,9 @@ rule is_link_local(a Addr) Bool
 end
 
 rule is_multicast(a Addr) Bool
-    if is_v4_mapped(a)
-        return is_multicast(_v4_unmap(a))
+    when _v4_embedded(a)
+        Hold(v4) => return is_multicast(v4)
+        Absent => _ = 0
     end
     if not a.is_v6
         return a.bytes[0] >= 224 and a.bytes[0] <= 239

@@ -7,11 +7,11 @@
     },
     "bignum": {
       "version": "0.1.0",
-      "manifest": "sha256:4cda1300f6403ce14a3201e501ea75d6679e68a987cfdfe84383ba06591cdb30"
+      "manifest": "sha256:ac9f1a9289693aa0a8df3419d07030c0e634c7496eb066416cff4905cc62ced8"
     },
     "cron": {
       "version": "0.1.0",
-      "manifest": "sha256:91d99ac83e44f2294bd2b2211f3dbe4f0bc18ff6be0c3170deb8c01555ec1e0d"
+      "manifest": "sha256:c7b0b1438fbea0071a4222fddbfe989c9f83b09c2699d64df52df67bf22af173"
     },
     "crypto": {
       "version": "0.1.0",
@@ -19,7 +19,7 @@
     },
     "dates": {
       "version": "0.1.0",
-      "manifest": "sha256:c72f4d3606989c048613f01bbd5f2d8e33eda550d9a31a86bc04240987f7e8dd"
+      "manifest": "sha256:0ede450a9894b52677a45995b6ab0ed06acce85217b97d9c2c16db9eeae1c9da"
     },
     "dns": {
       "version": "0.1.0",
@@ -35,7 +35,7 @@
     },
     "httpd": {
       "version": "0.1.0",
-      "manifest": "sha256:efd1b6fadb5bd6661b1c22290dfbb97fb79316c8386b1c27c567772638d7e7be"
+      "manifest": "sha256:76b2177e0997cd0cbdda43954c0bd46f31c1eee2ce5306fe1cb8bc57d0e39909"
     },
     "image": {
       "version": "0.1.0",
@@ -47,11 +47,11 @@
     },
     "ipnet": {
       "version": "0.1.0",
-      "manifest": "sha256:7292b012c6a09bf0999818400e5cf24a5f3cbe6461d15952306e669096a8aea8"
+      "manifest": "sha256:42df1a77676e3f3c7e68de84530847443997001484bef5a851779f0215d64a79"
     },
     "jwt": {
       "version": "0.1.0",
-      "manifest": "sha256:ed66a149a153477c19d08de14acd76fe250402b00c4ae907f6b50fffa343d218"
+      "manifest": "sha256:1539ea1799161c92ee73222f2c60d88998a3f9c0ad7ce6accbde327f3a8cab95"
     },
     "log": {
       "version": "0.1.0",
@@ -103,7 +103,7 @@
     },
     "semver": {
       "version": "0.1.0",
-      "manifest": "sha256:4bbe1229890229c16c199ec063ba2bea8d2d1f030fdeb8c8975b19c0b2b77515"
+      "manifest": "sha256:5faa140bdeb83b9ffa0c7f50a338f6cbd2e0b85b569397512d01a337299c58a1"
     },
     "sigv4": {
       "version": "0.1.0",

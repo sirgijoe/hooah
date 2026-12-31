@@ -788,6 +788,14 @@ rule _conn_step(n net.Net, c Conn, readable Bool, lim Limits) _Step
         end
     end
     if cur.buf.is_empty or cur.need_more
+        if not readable
+            stalls = cur.stalls + 1
+            if stalls > 250
+                n.close(cur.id)
+                return _Step(cur, false, Absent)
+            end
+            return _Step(Conn(cur.id, cur.buf, cur.served, cur.pending, cur.need_more, cur.out, cur.last, stalls), true, Absent)
+        end
         return _Step(cur, true, Absent)
     end
     p = parse_request(cur.buf, lim)

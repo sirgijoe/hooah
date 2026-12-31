@@ -143,9 +143,21 @@ end
 >> add_months(Date(2026, 3, 31), -1) == Date(2026, 2, 28)
 >> add_months(Date(2026, 5, 10), 24) == Date(2028, 5, 10)
 rule add_months(d Date, n Int) Date
-    total = d.year * 12 + (d.month - 1) + n
-    y = _fdiv(total, 12)
-    m = _emod(total, 12) + 1
+    dy = _fdiv(n, 12)
+    dm = _emod(n, 12)
+    m0 = (d.month - 1) + dm
+    carry = _fdiv(m0, 12)
+    m = _emod(m0, 12) + 1
+    // Clamp extreme year offsets so add_months never overflows 64-bit Int
+    y_off = dy + carry
+    y = d.year
+    if y_off > 0 and y > 9000000000000000000 - y_off
+        y = 9000000000000000000
+    else if y_off < 0 and y < -9000000000000000000 - y_off
+        y = -9000000000000000000
+    else
+        y = y + y_off
+    end
     dim = days_in_month(y, m)
     day = d.day
     if day > dim

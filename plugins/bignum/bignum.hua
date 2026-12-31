@@ -668,7 +668,7 @@ rule dec_parse(text Text) Dec fails Text
             return Fail("bignum.dec_parse: not a decimal: '" + text + "'")
         end
     end
-    if whole.is_empty
+    if whole.is_empty or not whole.is_digits or (not frac.is_empty and not frac.is_digits)
         return Fail("bignum.dec_parse: not a decimal: '" + text + "'")
     end
     c = parse(neg_sign + whole + frac)
