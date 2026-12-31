@@ -6,6 +6,41 @@
 # Each run uses its own work directory (removed at the end) and the runtime object is compiled once per
 # key (hash of the runtime sources plus the compiler flags) in build\rt\<key>, so concurrent runs never share files.
 $ErrorActionPreference = "Stop"
+# Exact Windows CommandLineToArgvW quoting so PowerShell 5.1 never strips quotes or empty args when invoking native tools
+function Format-WinArg([string]$Arg) {
+    if ($null -eq $Arg -or $Arg.Length -eq 0) { return '""' }
+    if ($Arg -notmatch '[\s"]') { return $Arg }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $bs = 0
+    for ($ci = 0; $ci -lt $Arg.Length; $ci++) {
+        $ch = $Arg[$ci]
+        if ($ch -eq '\') { $bs++ }
+        elseif ($ch -eq '"') {
+            if ($bs -gt 0) { [void]$sb.Append('\', $bs * 2); $bs = 0 }
+            [void]$sb.Append('\"')
+        } else {
+            if ($bs -gt 0) { [void]$sb.Append('\', $bs); $bs = 0 }
+            [void]$sb.Append($ch)
+        }
+    }
+    if ($bs -gt 0) { [void]$sb.Append('\', $bs * 2) }
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+function Invoke-NativeExact([string]$Exe, [string[]]$ArgList, [switch]$CaptureStdout) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = (($ArgList | ForEach-Object { Format-WinArg $_ }) -join ' ')
+    $psi.UseShellExecute = $false
+    if ($CaptureStdout) { $psi.RedirectStandardOutput = $true }
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $out = $null
+    if ($CaptureStdout) { $out = $p.StandardOutput.ReadToEnd() }
+    $p.WaitForExit()
+    $script:NativeExitCode = $p.ExitCode
+    if ($CaptureStdout) { return $out }
+}
 $usage = "usage: hua.cmd <check|build|test|run> file.hua [-v] [-OutExe out.exe] [-Gui] [check: --strict] [--allow-slow (test --fuzz, patch)] [-- args]   or   hua.cmd pin|trust <plugin folder>   or   hua.cmd toolchain [status|path]   or   hua.cmd outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   hua.cmd help (every command with its flags)"
 $all = @($args)
 
@@ -253,7 +288,7 @@ while ($i -lt $all.Count) {
     if ($a -eq "--") { if ($i + 1 -lt $all.Count) { $PassArgs = @($all[($i + 1)..($all.Count - 1)]) }; break }
     elseif ($Command -eq "build" -and ($a -ieq "-OutExe" -or $a -eq "-o")) { if ($i + 1 -ge $all.Count) { [Console]::Error.WriteLine("hua: $a needs a file name"); exit 2 }; $OutExe = [string]$all[$i + 1]; $i += 2 }
     elseif ($Command -eq "build" -and $a -ieq "-Gui") { $Gui = $true; $i++ }   # run: -o and -Gui belong to the program (group 20)
-    elseif ($a -ceq "-v" -or $a -eq "--verbose") { $Verbose = $true; $i++ }
+    elseif ($Command -ne "run" -and ($a -ceq "-v" -or $a -eq "--verbose")) { $Verbose = $true; $i++ }
     elseif ($a -eq "--fuzz" -and $Command -eq "test") { $Fuzz = $true; $i++ }
     else { $PassArgs = @($all[$i..($all.Count - 1)]); break }   # no "--": everything left goes to the program
 }
@@ -287,7 +322,11 @@ try {
             $pa = [string]$all[$pi]
             if ($pa -eq "--stdin") {
                 $bodyPath = Join-Path $Work "body.hua"
-                [System.IO.File]::WriteAllText($bodyPath, [Console]::In.ReadToEnd(), (New-Object System.Text.UTF8Encoding($false)))
+                $inStream = [Console]::OpenStandardInput()
+                $ms = New-Object System.IO.MemoryStream
+                $inStream.CopyTo($ms)
+                [System.IO.File]::WriteAllBytes($bodyPath, $ms.ToArray())
+                $ms.Dispose()
                 $pArgs += @("--body-file", $bodyPath)
             } elseif ($pi -eq 1 -and $EntryAbs -ne "") {
                 $pArgs += $EntryAbs
@@ -296,8 +335,8 @@ try {
             }
         }
         $pArgs += @("--stage-c", $GenC, "--stage-hua", $StageHua, "--stage-manifest", $StageManifest)
-        $StageInfo = (& $HuaExe @pArgs | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $LASTEXITCODE; break }
+        $StageInfo = (Invoke-NativeExact $HuaExe $pArgs -CaptureStdout).Trim()
+        if ($script:NativeExitCode -ne 0) { if ($StageInfo) { Write-Host $StageInfo }; $code = $script:NativeExitCode; break }
     } else {
         $UseSplit = (($Command -eq "run" -or $Command -eq "test") -and $Mode -ne "fuzz" -and $env:HUA_SPLIT -ne "0")
         if ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "check") {   # the "compiled ..." line is build chatter: gone unless -v, then on stderr
@@ -414,7 +453,9 @@ try {
             $tmpo = Join-Path $PlanTmp ([System.IO.Path]::GetFileName($pc[4]))
             & $CcPath @CcPre @a -c $pc[0] -o $tmpo
             if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
-            try { Move-Item -LiteralPath $tmpo -Destination $pc[4] -Force -ErrorAction Stop } catch { }
+            try { Move-Item -LiteralPath $tmpo -Destination $pc[4] -ErrorAction Stop } catch {
+                if (Test-Path -LiteralPath $tmpo) { $idxP = [array]::IndexOf($PlanObjs, $pc[4]); if ($idxP -ge 0) { $PlanObjs[$idxP] = $tmpo } }
+            }
         }
         if ($PlanFail) { break }
         $PlanLibArgs = @($PlanLibs | ForEach-Object { "-l$_" })
@@ -433,7 +474,9 @@ try {
                     $utmp = Join-Path $Work "u_$ui.o"
                     & $CcPath @CcPre @GnuFlags -c $uf -o $utmp
                     if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
-                    try { Move-Item -LiteralPath $utmp -Destination $uo -Force -ErrorAction Stop } catch { }
+                    try { Move-Item -LiteralPath $utmp -Destination $uo -ErrorAction Stop } catch {
+                        if (Test-Path -LiteralPath $utmp) { $UnitObjs[$UnitObjs.Count - 1] = $utmp }
+                    }
                 }
                 $ui++
             }
@@ -519,7 +562,9 @@ try {
                 & $ClExe @ca $pc[0] "/Fo:$tmpo"
                 if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
             }
-            try { Move-Item -LiteralPath $tmpo -Destination $pc[4] -Force -ErrorAction Stop } catch { }
+            try { Move-Item -LiteralPath $tmpo -Destination $pc[4] -ErrorAction Stop } catch {
+                if (Test-Path -LiteralPath $tmpo) { $idxP = [array]::IndexOf($PlanObjs, $pc[4]); if ($idxP -ge 0) { $PlanObjs[$idxP] = $tmpo } }
+            }
         }
         if ($PlanFail) { break }
         $PlanObjArgs = ""; foreach ($o in $PlanObjs) { $PlanObjArgs += " `"$o`"" }
@@ -547,7 +592,9 @@ try {
                         & $ClExe @MsvcBase /c "/I$RtDir" $uf "/Fo:$utmp"
                         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE; $PlanFail = 1; break }
                     }
-                    try { Move-Item -LiteralPath $utmp -Destination $uo -Force -ErrorAction Stop } catch { }
+                    try { Move-Item -LiteralPath $utmp -Destination $uo -ErrorAction Stop } catch {
+                        if (Test-Path -LiteralPath $utmp) { $UnitObjs[$UnitObjs.Count - 1] = $utmp }
+                    }
                 }
                 $ui++
             }
@@ -610,8 +657,8 @@ try {
         # group 15c: a failing `test` ends with one `hua diagnose` hint line (HUA_TEST_HINT=0: none). UNTESTED-WIN
         if ($Command -eq "test" -and -not $Fuzz -and $code -ne 124 -and $env:HUA_TEST_HINT -ne "0" -and $so -match '(?m)^\d+ examples?: \d+ passed, [1-9]\d* failed\r?$') { Write-Host "hint: run hua diagnose $EntryHua to group failures by rule" }
     } else {
-        & $Built @PassArgs
-        $code = $LASTEXITCODE
+        Invoke-NativeExact $Built $PassArgs
+        $code = $script:NativeExitCode
     }
     if ($Command -eq "patch" -and $code -eq 0 -and (Test-Path -LiteralPath $StageManifest)) {
         $bakDir = Join-Path $Work "backup"

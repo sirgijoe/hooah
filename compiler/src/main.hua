@@ -3688,6 +3688,11 @@ rule main(sys) fails Text
             if clen <= 0
                 continue
             end
+            if clen > 16777216
+                err_msg = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Content-Length exceeds 16 MiB limit\"}}"
+                sys.out.write_bytes(lsp.frame_msg(err_msg))
+                return Pass(Nothing)
+            end
             body_b = sys.stdin_read(clen)
             when body_b.as_text
                 Absent => continue
@@ -4112,7 +4117,7 @@ rule _help(files fs.Files, app_dir Text, out io.Out) fails Text
     Pass(Nothing)
 end
 
-HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist", "mcp"]
+HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist", "mcp", "lsp"]
 
 // C10: one warning line per local that is assigned but never read (group 14: and per silent no-op, checker.silent_warnings), in the files of the program (not plugins), at most 5 then `(+N more warnings)`.
 rule _all_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
