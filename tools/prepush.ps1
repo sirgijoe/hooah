@@ -74,6 +74,7 @@ function ConvertTo-WslPath($p) { "/mnt/" + $p.Substring(0, 1).ToLower() + ($p.Su
 function Start-Logged($exe, $arguments, $name) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath $exe -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $logs "$name.log") -RedirectStandardError (Join-Path $logs "$name.err")
+    $null = $p.Handle   # without this, the times of a process that has ended cannot be read
     @{ Process = $p; Watch = $sw; Name = $name }
 }
 function Start-Linux {
@@ -101,7 +102,8 @@ function Wait-Posix($job, $title, [switch]$Sanitize) {
     $ok = ($out -contains "gate exit: 0") -and ($gate -match '^GATE: PASS')
     $out | Where-Object { $_ -match 'FAILED|^over:|NOT CHECKED' } | ForEach-Object { Write-Output "    $($job.Name): $_" }
     $script:skips += @($out | Where-Object { $_ -match '^skipped: ' } | ForEach-Object { "$($job.Name): $($_.Substring(9))" })
-    Add-Result "$title gate" $ok ([int]($job.Process.ExitTime - $job.Process.StartTime).TotalSeconds) $(if ($gate) { $gate } else { "no result; see build\prepush\$($job.Name).log and .err" })
+    $secs = 0; try { $secs = [int]($job.Process.ExitTime - $job.Process.StartTime).TotalSeconds } catch { }   # a time never costs a result
+    Add-Result "$title gate" $ok $secs $(if ($gate) { $gate } else { "no result; see build\prepush\$($job.Name).log and .err" })
     if ($Sanitize) { Add-Result "$title sanitizers" ($out -contains "sanitize exit: 0") 0 "" }
 }
 
@@ -176,6 +178,11 @@ else {
     if ($macJob) { Wait-Posix $macJob "Mac" }
     $notRun += "speed budgets not timed (-Serial times them)"
 }
+
+# A system that was to be tested and left no gate result is a failure, whatever went wrong.
+$have = @($results | ForEach-Object { $_[0] })
+if ($doLinux -and $have -notcontains "Linux gate") { Add-Result "Linux gate" $false 0 "no result was recorded" }
+if ($doMac -and $have -notcontains "Mac gate") { Add-Result "Mac gate" $false 0 "no result was recorded" }
 
 foreach ($s in ($skips | Sort-Object -Unique)) { Write-Output "SKIPPED $s" }
 $bad = @($results | Where-Object { -not $_[1] } | ForEach-Object { $_[0] })
