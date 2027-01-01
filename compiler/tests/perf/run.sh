@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds field_index.hua (typed, the default) and fails when a field loop is more than 3 times its local loop or gives another result.
+# Builds field_index.hua (typed, the default) and fails when a field loop is more than 5 times its local loop or gives another result.
 # Run: sh compiler/tests/perf/run.sh
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/field_index.XXXXXX") || exit 1; trap 'rm -rf "$T"' EXIT

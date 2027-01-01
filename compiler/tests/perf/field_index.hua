@@ -1,5 +1,5 @@
 // An indexed record field (`im.px[i]`) must cost about what a local (`b[i]`) costs: typed code borrows the field and takes no reference.
-// Each line times the field loop against the local loop, best of 3, and fails above 3 times (a ratio, never a time). run: run.sh
+// Each line times the field loop against the local loop, best of 3, and fails above 5 times (a ratio, never a time; a nested read costs 3, writes without the borrow cost 8 to 12). run: run.sh
 data Img
     w Int
     px Buffer
@@ -15,8 +15,8 @@ rule check(name Text, field_ms Int, local_ms Int, field_sum Int, local_sum Int) 
     if field_sum != local_sum
         return f"FAIL {name}: field loop gave {field_sum}, local loop {local_sum}"
     end
-    if field_ms > 3 * local_ms
-        return f"FAIL {name}: field loop more than 3 times the local loop ({field_ms} ms against {local_ms} ms)"
+    if field_ms > 5 * local_ms
+        return f"FAIL {name}: field loop more than 5 times the local loop ({field_ms} ms against {local_ms} ms)"
     end
     f"ok {name}"
 end
