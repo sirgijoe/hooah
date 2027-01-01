@@ -162,7 +162,8 @@ grep -q 'link.hua' "$T/a.txt" || bad "a link to a file outside the project shoul
 mkdir "$T/f"; printf 'rule first() Int\n    1\nend\n' >"$T/f/a.hua"; n=0; while [ $n -lt 1000 ]; do mkdir "$T/f/d$n"; n=$((n + 1)); done
 t0=$(date +%s); "$H" impact "$T/f/a.hua" first >"$T/a.txt" 2>&1; t1=$(date +%s)
 [ "$(tail -n 1 "$T/a.txt")" = "(project cut at 500 folders)" ] || bad "1000 folders should end with the 500-folder notice: $(tail -n 1 "$T/a.txt")"
-[ $((t1 - t0)) -le 1 ] || bad "1000 empty folders took $((t1 - t0)) s, should be under 2"
+# a guard against a blow-up, not a speed budget: it takes 0.2 s on a Mac mini, and a shared CI runner has taken 2
+[ $((t1 - t0)) -lt 10 ] || bad "1000 empty folders took $((t1 - t0)) s, should be under 10"
 n=0; while [ $n -lt 8 ]; do printf 'rule broken(\n' >"$T/c/proj/bad$n.hua"; n=$((n + 1)); done
 "$H" impact "$T/c/proj/a.hua" first 2>&1 | grep -q '+4 more' || bad "the list of files that do not parse should end with +N more"
 
