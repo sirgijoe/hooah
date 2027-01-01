@@ -47,6 +47,16 @@ foreach ($k in $kinds) {
         Ok ($said.Contains("gui ok")) "the program built with $g ($tag compiler) runs: $said"
     }
 }
+# a compiler Windows cannot run is refused, not handed to Windows to open ("Pick an app"); a .cmd is run
+[IO.File]::WriteAllText("$T\shcc", "#!/bin/sh`n"); [IO.File]::WriteAllText("$T\shcc.txt", "x"); [IO.File]::WriteAllText("$T\okcc.cmd", "@echo ran okcc`r`n@exit /b 3`r`n")
+foreach ($c in "$T\shcc", "$T\shcc.txt", "Get-Date") {
+    $env:HUA_CC = $c
+    $out = @(& cmd /c "`"$Hua`" build `"$T\g.hua`" -OutExe `"$T\no.exe`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE
+    Ok ($rc -eq 1 -and ($out -join " ").Contains("which Windows cannot run")) "HUA_CC=$c"
+}
+$env:HUA_CC = "$T\okcc.cmd"
+$out = @(& cmd /c "`"$Hua`" build `"$T\g.hua`" -OutExe `"$T\no.exe`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE
+Ok ($rc -ne 0 -and ($out -join " ").Contains("ran okcc")) "HUA_CC=okcc.cmd"
 $env:HUA_CC = $saved
 
 # a grandchild outlives a normal finish; a timeout, kill, close or end of the program while the child runs ends the tree

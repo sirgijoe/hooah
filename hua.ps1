@@ -425,6 +425,9 @@ try {
     elseif ($env:HUA_CC -and $env:HUA_CC -ine "msvc") {
         $cc = Get-Command $env:HUA_CC -ErrorAction SilentlyContinue
         if (-not $cc) { [Console]::Error.WriteLine("hua: HUA_CC is set to '$($env:HUA_CC)', which is not a program on this machine"); $code = 1; break }
+        if ($cc.CommandType -ne "Application" -or [IO.Path]::GetExtension($cc.Source) -notin ".exe", ".com", ".cmd", ".bat") {   # PowerShell would ask Windows to open it: a "Pick an app" window for each file compiled
+            [Console]::Error.WriteLine("hua: HUA_CC is set to '$($env:HUA_CC)', which Windows cannot run; name an .exe, .com, .cmd or .bat file"); $code = 1; break
+        }
         $CcKind = "gnu"; $CcPath = $cc.Source; $CcId = "override:$CcPath"
     }
     elseif (-not $env:HUA_CC) {
