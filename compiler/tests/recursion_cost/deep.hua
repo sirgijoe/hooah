@@ -1,0 +1,117 @@
+// Recursion without an end, in rules of different sizes (run.sh looks at where each stops).
+rule small(n Int) Int
+    1 + small(n + 1)
+end
+
+rule large(n Int, k Int) Int
+    a = 0
+    b = 1
+    if n % 3 == 2
+        a += (n div 3) + k * 3
+        b = a.max(b) - 3
+    end
+    if n % 4 == 3
+        a += (n div 4) + k * 4
+        b = a.max(b) - 4
+    end
+    if n % 5 == 4
+        a += (n div 5) + k * 5
+        b = a.max(b) - 5
+    end
+    if n % 6 == 5
+        a += (n div 6) + k * 6
+        b = a.max(b) - 6
+    end
+    if n % 7 == 6
+        a += (n div 7) + k * 7
+        b = a.max(b) - 7
+    end
+    if n % 8 == 7
+        a += (n div 8) + k * 8
+        b = a.max(b) - 8
+    end
+    if n % 9 == 8
+        a += (n div 9) + k * 9
+        b = a.max(b) - 9
+    end
+    if n % 10 == 9
+        a += (n div 10) + k * 10
+        b = a.max(b) - 10
+    end
+    if n % 11 == 10
+        a += (n div 11) + k * 11
+        b = a.max(b) - 11
+    end
+    if n % 12 == 11
+        a += (n div 12) + k * 12
+        b = a.max(b) - 12
+    end
+    a + b + large(n + 1, k)
+end
+
+rule mixed(n Int) Int
+    1 + other(n + 1, 2)
+end
+
+rule other(n Int, k Int) Int
+    a = 0
+    b = 1
+    if n % 3 == 2
+        a += (n div 3) + k * 3
+        b = a.max(b) - 3
+    end
+    if n % 4 == 3
+        a += (n div 4) + k * 4
+        b = a.max(b) - 4
+    end
+    if n % 5 == 4
+        a += (n div 5) + k * 5
+        b = a.max(b) - 5
+    end
+    if n % 6 == 5
+        a += (n div 6) + k * 6
+        b = a.max(b) - 6
+    end
+    if n % 7 == 6
+        a += (n div 7) + k * 7
+        b = a.max(b) - 7
+    end
+    if n % 8 == 7
+        a += (n div 8) + k * 8
+        b = a.max(b) - 8
+    end
+    if n % 9 == 8
+        a += (n div 9) + k * 9
+        b = a.max(b) - 9
+    end
+    if n % 10 == 9
+        a += (n div 10) + k * 10
+        b = a.max(b) - 10
+    end
+    if n % 11 == 10
+        a += (n div 11) + k * 11
+        b = a.max(b) - 11
+    end
+    if n % 12 == 11
+        a += (n div 12) + k * 12
+        b = a.max(b) - 12
+    end
+    a + b + mixed(n + 1)
+end
+
+rule words(n Int, sofar [Text]) Text
+    here = f"{n}-{sofar.len}-{n * 2}"
+    parts = [here, here + "x", f"{here}{here}", here.upper]
+    found = parts.keep(p => p.len > 4).map(p => f"{p}!")
+    rest = words(n + 1, sofar)
+    f"{found.join(",")} {rest} {parts[0]} {parts[1]} {sofar.len + n}"
+end
+
+rule main(sys)
+    when sys.args.get(0)
+        Hold("small") => sys.print(Text(small(0)))
+        Hold("large") => sys.print(Text(large(0, 1)))
+        Hold("mixed") => sys.print(Text(mixed(0)))
+        _ => sys.print(words(0, ["a"]))
+    end
+end

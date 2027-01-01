@@ -1,0 +1,81 @@
+// A large rule gives back what it counted for: on a plain end, on an early `return`, on `?` and after a fault in the example before.
+rule large(n Int, k Int) Int
+    a = 0
+    b = 1
+    if n == 0
+        return k
+    end
+    if n % 3 == 2
+        a += (n div 3) + k * 3
+        b = a.max(b) - 3
+    end
+    if n % 4 == 3
+        a += (n div 4) + k * 4
+        b = a.max(b) - 4
+    end
+    if n % 5 == 4
+        a += (n div 5) + k * 5
+        b = a.max(b) - 5
+    end
+    if n % 6 == 5
+        a += (n div 6) + k * 6
+        b = a.max(b) - 6
+    end
+    if n % 7 == 6
+        a += (n div 7) + k * 7
+        b = a.max(b) - 7
+    end
+    if n % 8 == 7
+        a += (n div 8) + k * 8
+        b = a.max(b) - 8
+    end
+    if n % 9 == 8
+        a += (n div 9) + k * 9
+        b = a.max(b) - 9
+    end
+    if n % 10 == 9
+        a += (n div 10) + k * 10
+        b = a.max(b) - 10
+    end
+    if n % 11 == 10
+        a += (n div 11) + k * 11
+        b = a.max(b) - 11
+    end
+    if n % 12 == 11
+        a += (n div 12) + k * 12
+        b = a.max(b) - 12
+    end
+    (a + b) % 2 + large(n - 1, k)
+end
+
+rule step(n Int) Int fails Text
+    a = n * 3 + (n div 7) - n % 11
+    b = a * 2 + (n div 5) - n % 13
+    if a % 2 == 0
+        return Fail("even")
+    end
+    c = [a, b, a + b, a - b].keep(x => x > 10).map(x => x * 2)
+    Pass(c.len + half(a + b)?)
+end
+
+rule half(n Int) Int fails Text
+    if n % 2 == 1
+        return Fail("odd")
+    end
+    Pass(n div 2)
+end
+
+rule many(n Int) Int
+    done = 0
+    each i from 0..n
+        done += step(i).or(1) % 2
+        done += large(1, 1) % 2
+    end
+    done
+end
+
+>> large(5, 1) > 0
+>> large(2000, 1) > 0
+>> large(100000000, 1) > 0
+>> large(2000, 1) > 0
+>> many(500000) > 0

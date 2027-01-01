@@ -81,6 +81,7 @@ main     -           patch_compact     compact hua patch output
 main     -           recv13            exact receiver checks
 main     -           rename9           hua rename for fields, types and variants
 main     -           rtcache           runtime cache key
+main     -           recursion_cost    the recursion limit at -O0, -O1 and -O2
 main     -           runtime8          in-place appends and typed list reads
 main     -           silent14          silent no-ops get a warning
 main     -           silent20          input that was accepted and then ignored

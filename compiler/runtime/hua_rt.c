@@ -336,6 +336,7 @@ void hua_rt_check_leaks(void) {
    every system; hua_stack_floor is a backstop for rules with very large frames (and for deeply nested data walked by
    eq, ordering, show, json.emit): the lowest stack address that is still safe, set once at start by hua_stack_init. */
 int64_t hua_depth = 0;
+int64_t hua_depth_extra = 0;
 const char* hua_rule_stack[HUA_MAX_DEPTH];
 int32_t hua_rule_line[HUA_MAX_DEPTH + 1];
 char* hua_stack_floor = NULL;
@@ -344,17 +345,17 @@ static void depth_trace_exit(void);
 void hua_depth_fault(void) {
     if (hua_test_jmp) {   /* group 18: inside a `>>` example this ends only the example, as a FAIL line naming it (was: the whole test run stopped) */
         char m[200];
-        snprintf(m, sizeof m, "recursion too deep (more than %d nested calls); the rule that calls itself never reaches its base case for this input", HUA_MAX_DEPTH);
+        snprintf(m, sizeof m, "recursion too deep (more than %d nested calls, a large rule counts for several); the rule that calls itself never reaches its base case for this input", HUA_MAX_DEPTH);
         hua_fault("R815", m);
     }
     hua_stack_floor = NULL;   /* the trace below needs a little stack */
-    fprintf(stderr, "fault[R815]: recursion too deep (more than %d nested rule calls, or the stack is full)\n", HUA_MAX_DEPTH);
+    fprintf(stderr, "fault[R815]: recursion too deep (more than %d nested rule calls, a large rule counts for several, or the stack is full)\n", HUA_MAX_DEPTH);
     depth_trace_exit();
 }
 
 void hua_depth_check_slow(int64_t d, char* sp) {
     if (hua_fuzz_jmp) hua_fuzz_call();
-    if (d >= HUA_MAX_DEPTH || (hua_stack_floor && sp < hua_stack_floor)) hua_depth_fault();
+    if (d + hua_depth_extra >= HUA_MAX_DEPTH || (hua_stack_floor && sp < hua_stack_floor)) hua_depth_fault();
 }
 
 /* Group 8 (4.8): a rule that ends by calling itself runs as a loop; one that does so more than HUA_MAX_TAIL times in a row
@@ -560,6 +561,7 @@ void hua_fuzz_fail(const char* rule_name, const char* input_desc, int is_big_pro
     static int seen_len = 0;
     g_fuzz_cases++;
     hua_depth = 0;
+    hua_depth_extra = 0;
     rt_handles_close_new();
     const char* err = hua_fuzz_err[0] ? hua_fuzz_err : "fault";
     int is_mem_budget = (strstr(err, "fuzz memory limit exceeded") != NULL);
@@ -610,6 +612,7 @@ void hua_fuzz_diff_old_fault(const char* rule_name, const char* input_desc, HuaV
     g_diff_total++;
     g_diff_changed++;
     hua_depth = 0;
+    hua_depth_extra = 0;
     rt_handles_close_new();
     if (!g_diff_rule[0]) snprintf(g_diff_rule, sizeof(g_diff_rule), "%s", rule_name);
     if (g_diff_sample_count < 3) {
@@ -4234,6 +4237,7 @@ void hua_test_assert_eq(HuaVal got, HuaVal want, const char* label) {
 }
 
 static int64_t g_test_depth0 = 0;
+static int64_t g_test_extra0 = 0;
 static size_t g_test_pend0 = 0;
 static size_t g_test_temp0 = 0;
 static size_t test_pend_len(void);
@@ -4347,6 +4351,7 @@ void hua_test_watch(const char* file, int line) {
 }
 void hua_test_begin(jmp_buf* jb) {
     g_test_depth0 = hua_depth;
+    g_test_extra0 = hua_depth_extra;
     g_test_pend0 = test_pend_len();
     hua_test_err[0] = '\0';
     hua_test_loc[0] = '\0';
@@ -4365,6 +4370,7 @@ void hua_test_faulted(const char* label) {
     hua_test_jmp = NULL;
     if (g_tw_limit_ms > 0) { tw_lock(); g_tw_active = 0; tw_unlock(); }
     hua_depth = g_test_depth0;
+    hua_depth_extra = g_test_extra0;
     rt_handles_close_new();
     test_pend_reset(g_test_pend0);
     case_free(g_test_temp0);

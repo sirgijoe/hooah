@@ -28,6 +28,7 @@ data EmitCtx
     vline Int
     vrule Text
     flat {Text: Text}
+    cost Int   // what the rule counts for in the recursion limit (_rule_cost)
 end
 
 data HoistRes
@@ -1564,7 +1565,7 @@ rule _lit_fns(m ast.LoadedModule, mods {Text: ast.ProgramAst}, id Int, wide [Tex
             ps.add(f"HuaVal v_{v}")
         end
         head = f"HUA_PART void {_lit_fn(m.name, id, k)}({ps.join(", ")})"
-        ctx = EmitCtx(m.name, m.prog, mods, part.names, false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), m.prog.exprs[id].line, "", {Text: Text}())
+        ctx = EmitCtx(m.name, m.prog, mods, part.names, false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), m.prog.exprs[id].line, "", {Text: Text}(), 1)
         pre.add(head + ";\n")
         code.add(f"{head} {{\n{_lit_adds(ctx, id, part, "_l", "    ", false)}}}\n\n")
     end
@@ -1954,7 +1955,7 @@ rule _emit_ret(ctx EmitCtx, expr_c Text, indent Text, wrap_pass Bool) Text
     if not ctx.no_tm
         out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
     end
-    out += f"{indent}    hua_depth_leave();\n"
+    out += f"{indent}    {_leave_c(ctx.cost)}\n"
     out += f"{indent}    return hua_track(_ret);\n"
     out += f"{indent}}}\n"
     out
@@ -1966,7 +1967,7 @@ rule _oent_leave(ctx EmitCtx, indent Text) Text
     if not ctx.no_tm
         out += f"{indent}hua_temp_sweep(_tm_fn);\n"
     end
-    out += f"{indent}hua_depth_leave();\n"
+    out += f"{indent}{_leave_c(ctx.cost)}\n"
     out
 end
 
@@ -2168,7 +2169,7 @@ rule _emit_ret_raw(ctx EmitCtx, ex Int, indent Text) Text
     if not ctx.no_tm
         out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
     end
-    out += f"{indent}    hua_depth_leave();\n"
+    out += f"{indent}    {_leave_c(ctx.cost)}\n"
     out += f"{indent}    return _ret;\n"
     out += f"{indent}}}\n"
     out
@@ -3321,7 +3322,7 @@ rule _emit_ret_flat(ctx EmitCtx, ex Int, indent Text) Text
     if not ctx.no_tm
         out += f"{indent}    hua_temp_sweep(_tm_fn);\n"
     end
-    out += f"{indent}    hua_depth_leave();\n"
+    out += f"{indent}    {_leave_c(ctx.cost)}\n"
     out += f"{indent}    return _ret;\n"
     out += f"{indent}}}\n"
     out
@@ -7036,7 +7037,7 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                     if not ctx.no_tm
                         out += f"{indent}hua_temp_sweep(_tm_fn);\n"
                     end
-                    out += f"{indent}hua_depth_leave();\n"
+                    out += f"{indent}{_leave_c(ctx.cost)}\n"
                     if ctx.oent
                         out += f"{indent}return true;\n"
                     else if ctx.has_err and ctx.ret_ty == "Nothing"
@@ -7943,6 +7944,56 @@ rule _eb_bigs(m ast.LoadedModule) Text
     out
 end
 
+// What a rule counts for in the recursion limit. A frame of C holds a place for about every expression of the rule when the C compiler does not
+// optimize (`hua test`), some 80 bytes each, and the stack has 640 bytes for each of the HUA_MAX_DEPTH calls; so a rule of more than
+// SMALL_NODES expressions counts for one call per 8 of them. Worked out from the source alone, the limit is the same with every C compiler.
+// No rule counts for more than MAX_COST, or the largest rules (this compiler's own) could not follow 1,500 operators in a row; for those the
+// stack itself, looked at on each of their calls, may end it first in a build that is not optimized.
+SMALL_NODES = 24
+MAX_COST = 128
+
+rule _rule_cost(prog ast.ProgramAst, r ast.RuleDecl) Int
+    n = r.params.len
+    each root from _v_roots(prog, r.body)
+        n += _node_count(prog, root)
+    end
+    if n <= SMALL_NODES
+        return 1
+    end
+    (n div 8).min(MAX_COST)
+end
+
+// The expressions in `id`; a very large literal is emitted in pieces and counts as one.
+rule _node_count(prog ast.ProgramAst, id Int) Int
+    if id < 0 or id >= prog.exprs.len or _is_big_lit(prog, id)
+        return 1
+    end
+    n = 1
+    kids = _all_kids(prog, id)
+    when prog.exprs[id].kind
+        ast.ECall(callee, _, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(cb, _) =>
+                    if not (cb in kids)
+                        n += _node_count(prog, cb)
+                    end
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    each k from kids
+        n += _node_count(prog, k)
+    end
+    n
+end
+
+rule _leave_c(cost Int) Text
+    if cost > 1
+        return f"hua_depth_leave_big({cost});"
+    end
+    "hua_depth_leave();"
+end
+
 rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: Text}, mode Text, typed Bool, sc Text, verify Bool) Text
     out = ""
     each r from m.prog.rules
@@ -7970,7 +8021,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         no_tm = false
         if tentry
             // a rule made only of scalar-pure statements needs no function-level temp mark
-            actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys).concat(rflat.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", rflat)
+            actx = EmitCtx(m.name, m.prog, mods, locals.concat(rraw.keys).concat(rflat.keys), r.err_ty != "", r.ret_ty, {Int: Text}(), [[Text]()], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", rflat, 1)
             no_tm = _block_pure(actx, r.body, r.ret_ty != "Nothing" or r.err_ty != "")
         end
         ps = [Text]()
@@ -8014,7 +8065,12 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         else
             out += f"{sc}HuaVal {_cm(m.name)}_rule_{r.name}({pstr}) {{\n"
         end
-        out += f"    hua_depth_enter(\"{m.name}.{r.name} (line {r.line})\");\n"
+        cost = _rule_cost(m.prog, r)
+        if cost > 1
+            out += f"    hua_depth_enter_big(\"{m.name}.{r.name} (line {r.line})\", {cost});\n"
+        else
+            out += f"    hua_depth_enter(\"{m.name}.{r.name} (line {r.line})\");\n"
+        end
         if not no_tm
             out += "    size_t _tm_fn = hua_temp_mark();\n"
         end
@@ -8071,7 +8127,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         if use_flat
             tco_nm = ""
         end
-        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, tco_nm, verify, vtypes, r.line, r.name, rflat)
+        ctx = EmitCtx(m.name, m.prog, mods, locals, r.err_ty != "", r.ret_ty, {Int: Text}(), [pscope], [Int](), rwide, {Text}(), {Text}(), {Text}(), {Text}(), "", typed, rraw, {Int: Text}(), no_tm, tentry and _oparam_rule(r), fg, tco_nm, verify, vtypes, r.line, r.name, rflat, cost)
         blk = _emit_block(ctx, r.body, "    ", tail)
         // a real jump ends its C line; the same words inside a string literal of the program do not
         if blk.code.contains("goto _tco_top;\n")
@@ -8083,7 +8139,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
             if not no_tm
                 out += "    hua_temp_sweep(_tm_fn);\n"
             end
-            out += "    hua_depth_leave();\n"
+            out += f"    {_leave_c(ctx.cost)}\n"
         end
         if tentry and _oparam_rule(r)
             if r.ret_ty == "Nothing"
@@ -8173,7 +8229,7 @@ end
 // The statements that set the constants of module `m` (once, before any test or `main`).
 rule _eb_init(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, verify Bool) Text
     out = ""
-    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", {Text: Text}())
+    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", {Text: Text}(), 1)
     each k from m.prog.consts
         out += "    {\n        size_t _tm_k = hua_temp_mark();\n"
         hrk = _hoist_expr_stmts(ctx, k.expr_id, "        ", false)
@@ -8217,7 +8273,7 @@ rule _eb_tests(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, veri
     out = ""
     calls = ""
     n_ex = 0
-    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", {Text: Text}())
+    ctx = EmitCtx(m.name, m.prog, mods, [Text](), false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), 0, "", {Text: Text}(), 1)
     // a FAIL line names the file: the entry's name comes from HUA_ENTRY_NAME (main.hua defines it as the file given to `hua test`)
     lab = f"\"{m.name}: "
     wfile = f"\"{m.name}.hua\""

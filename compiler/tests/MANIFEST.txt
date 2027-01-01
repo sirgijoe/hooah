@@ -1522,6 +1522,8 @@ probe	compiler/tests/rv_faults/order_abs_then_call.hua
 probe	compiler/tests/rv_faults/order_intconv_sum.hua
 probe	compiler/tests/rv_faults/order_range.hua
 probe	compiler/tests/rv_faults/order_range_plain.hua
+probe	compiler/tests/recursion_cost/deep.hua
+probe	compiler/tests/recursion_cost/after.hua
 probe	compiler/tests/rv_faults/order_receiver.hua
 probe	compiler/tests/rv_faults/order_target_index.hua
 probe	compiler/tests/rv_faults/order_place_late.hua

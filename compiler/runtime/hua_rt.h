@@ -408,6 +408,9 @@ void hua_fuzz_diff_old_fault(const char* rule_name, const char* input_desc, HuaV
 /* Recursion limit (B2): every generated rule calls hua_depth_enter("name") first and hua_depth_leave() on each exit. */
 #define HUA_MAX_DEPTH 400000
 extern int64_t hua_depth;
+/* What the large rules on the stack count for beyond the 1 that hua_depth holds for each. The generator works a rule's cost out from its
+   source, so the limit falls at the same call with every C compiler. */
+extern int64_t hua_depth_extra;
 extern const char* hua_rule_stack[HUA_MAX_DEPTH];
 extern char* hua_stack_floor;
 /* The line each rule on the stack is running, for the fault message; 0 until its first statement. Slot d belongs to the rule
@@ -446,11 +449,23 @@ static inline void hua_depth_leave(void) {
 #endif
     hua_depth--;
 }
+/* A large rule: it counts for `cost` nested calls, and both the budget and the stack are looked at on every call (one frame can be larger
+   than what 63 unchecked calls of small rules use). */
+static inline void hua_depth_enter_big(const char* name, int32_t cost) {
+    char sp;
+    hua_depth_extra += cost - 1;
+    if ((hua_depth & 63) != 0 && hua_fuzz_jmp == NULL) hua_depth_check_slow(hua_depth, &sp);
+    hua_depth_enter(name);
+}
+static inline void hua_depth_leave_big(int32_t cost) {
+    hua_depth_leave();
+    hua_depth_extra -= cost - 1;
+}
 /* faults exactly when hua_depth_enter would, pushes nothing (the wrapper of a typed entry) */
 static inline void hua_depth_probe(void) {
     char sp;
     if (hua_fuzz_jmp) hua_fuzz_call();
-    if (hua_depth >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
+    if (hua_depth + hua_depth_extra >= HUA_MAX_DEPTH || (hua_stack_floor && &sp < hua_stack_floor)) hua_depth_fault();
 }
 void hua_tag_fault(const char* want, HuaVal got);
 
