@@ -147,6 +147,8 @@ If a model or an agent is going to write Hooah from this repository, start here:
 3. `hua test <file>` prints one summary line when everything passes. Add `-v` for the full output.
 4. `hua mcp` serves 14 tools (`hua_outline`, `hua_context`, `hua_impact`, `hua_fm`, `hua_patch`, `hua_test`, `hua_rename`, `hua_search`, `hua_deps`, `hua_slice`, `hua_status`, `hua_check`, `hua_diagnose`, `hua_new`) over MCP and keeps parsed modules in memory between calls. See [`docs/FM.md`](./docs/FM.md) (`hua fm --tools`) for CLI-only commands such as `fmt`, `testlist`, and `version`.
 
+Ready-made setup for Claude Code, Cursor and Codex is in [`editors/agents/`](./editors/agents/).
+
 [`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and the limits below and [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md) say what to expect.
 
 ## Speed

@@ -12,6 +12,7 @@ All notable changes to Hooah are documented in this file.
 - Compile errors say what to write for block words used as names, `mod`, tuples, a rule inside `data`, a hidden module and foreign Option names.
 
 ### CLI, plugins and tests
+- `editors/agents/` has an MCP config and agent instructions to copy into a project that uses Hooah.
 - `hua run` hands the program's output on byte for byte when started from `hua.cmd` or `hua.exe`.
 - On Windows, `hua test <folder>` says when there are no tests.
 - Corrected stale lines in the `httpd`, `smtp`, `unicode` and `websocket` plugin manuals.
