@@ -63,7 +63,7 @@ done
 # as `hua test` builds it (one C file for each module), and checked
 printf '\n>> texts(1, "!", 5).or([Text]()).len == 9007\n>> texts(1, "!", -1).is_fail\n' >>"$T/vars.hua"
 for v in HUA_TYPED=1 HUA_TYPED=0 HUA_VERIFY=1; do
-  n=$((n+1)); env $v timeout 300 sh hua.sh test "$T/vars.hua" >"$T/o" 2>&1; grep -q '^2 examples: 2 passed, 0 failed' "$T/o" || bad "hua test, $v: $(head -c 300 "$T/o")"
+  n=$((n+1)); timeout 300 env $v sh hua.sh test "$T/vars.hua" >"$T/o" 2>&1; grep -q '^2 examples: 2 passed, 0 failed' "$T/o" || bad "hua test, $v: $(head -c 300 "$T/o")"
 done
 # a list of ordinary size is written as before
 { printf 'rule xs() [Int]\n    [\n'; items 2000 'i'; printf '    ]\nend\n\nrule main(sys)\n    sys.print(f"{xs().len}")\nend\n'; } >"$T/small.hua"
