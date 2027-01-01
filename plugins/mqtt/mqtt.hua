@@ -733,8 +733,9 @@ rule ping(n net.Net, cl Client) Nothing fails Error
     end
 end
 
-// The message in a PUBLISH packet; a QoS 1 one is acknowledged here.
-rule _message(n net.Net, cl Client, flags Int, b Bytes) Message fails Error
+// The message in a PUBLISH packet; a QoS 1 one is acknowledged here. A held one is returned even when the PUBACK cannot be sent: it is
+// off the queue, and the call that kept it may have closed the connection. The next use of the connection fails.
+rule _message(n net.Net, cl Client, flags Int, b Bytes, held Bool) Message fails Error
     qos = (flags div 2) % 4
     if qos > 1
         _abort(n, cl)
@@ -764,7 +765,9 @@ rule _message(n net.Net, cl Client, flags Int, b Bytes) Message fails Error
         when _send(n, cl, _frame(4, 0, _be16(pid)))
             Fail(e) =>
                 _abort(n, cl)
-                return Fail(e)
+                if not held
+                    return Fail(e)
+                end
             Pass(_) => _ = 0
         end
     end
@@ -775,7 +778,7 @@ end
 // connection. Automatically sends PUBACK for QoS 1. Skips PINGRESP packets if encountered.
 rule recv(n net.Net, cl Client) Message fails Error
     when _take_held(cl)?
-        Hold(h) => return _message(n, cl, h.flags, h.body)
+        Hold(h) => return _message(n, cl, h.flags, h.body, true)
         Absent => _ = 0
     end
     ib = Inbox(Bytes(""), 0)
@@ -789,7 +792,7 @@ rule recv(n net.Net, cl Client) Message fails Error
             Pass(pkt) =>
                 ib = pkt.inbox
                 if pkt.pkt_type == 3
-                    return _message(n, cl, pkt.flags, pkt.body)
+                    return _message(n, cl, pkt.flags, pkt.body, false)
                 else if pkt.pkt_type != 13
                     _abort(n, cl)
                     return Fail(MqProtocol(f"unexpected MQTT packet type {pkt.pkt_type} in recv"))

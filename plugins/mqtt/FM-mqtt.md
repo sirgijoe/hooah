@@ -47,7 +47,7 @@
   - `unsubscribe(n net.Net, cl Client, filters [Text]) Nothing fails Error` — sends `UNSUBSCRIBE` and waits for `UNSUBACK` with matching packet ID.
   - `ping(n net.Net, cl Client) Nothing fails Error` — sends `PINGREQ` and waits for `PINGRESP`.
   - `recv(n net.Net, cl Client) Message fails Error` — reads the next incoming `PUBLISH` (skipping `PINGRESP`); automatically sends `PUBACK` for incoming QoS 1 messages.
-  - `waiting(cl Client) Bool` — has a message come while `publish` (QoS 1), `subscribe`, `unsubscribe` or `ping` waited for its answer? Such messages are kept in order, also when that call failed, and `recv` returns them first, without waiting (a QoS 1 one is acknowledged then, so it still needs the connection). A program that waits with `n.wait([cl.sock], ms)` checks `waiting(cl)` too. One call keeps at most 10,000 messages or about 64 MB, then fails with `MqProtocol`.
+  - `waiting(cl Client) Bool` — has a message come while `publish` (QoS 1), `subscribe`, `unsubscribe` or `ping` waited for its answer? Such messages are kept in order, also when that call failed, and `recv` returns them first, without waiting (a QoS 1 one is acknowledged then, if the connection is still there). A program that waits with `n.wait([cl.sock], ms)` checks `waiting(cl)` too. One call keeps at most 10,000 messages or about 64 MB, then fails with `MqProtocol`.
 
 - **Errors:**
   - `error_text(e Error) Text` — formats any `mqtt.Error` as a one-line string.
