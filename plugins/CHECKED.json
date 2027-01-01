@@ -3,7 +3,7 @@
   "plugins": {
     "audio": {
       "version": "0.1.0",
-      "manifest": "sha256:f61c124b0d5bce6a0efe10a7edf731e15f30f8d2ef24035c7d0a86dd17d450fb"
+      "manifest": "sha256:eba785f6eb315852a1afd99a7bc9dca0abeae0e28d13a1af8fecf86b769c4fc5"
     },
     "bignum": {
       "version": "0.1.0",
@@ -87,11 +87,11 @@
     },
     "pdf": {
       "version": "0.1.0",
-      "manifest": "sha256:0de4c3a9afc04abf0f19aebe07636866fe79d2e45678c017b93398c0eb326b82"
+      "manifest": "sha256:9b92d8b26b25bca9520fc5ae7bc6b89a95ea2b496a1ef666375489f2ea89d74f"
     },
     "postgres": {
       "version": "0.1.0",
-      "manifest": "sha256:005f1c56fd9d4e1db074eb30907022d8561c53dc5df8da4bf8e09d7044de2f26"
+      "manifest": "sha256:d7555e7c1aac54f54d4bfcab3ab9ad997f4fa88af67695fb2f04685db1375db4"
     },
     "redis": {
       "version": "0.1.0",
@@ -135,7 +135,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:f08d52d4ad87d544c295bdab7ea4e2f09745797b515f624e98b0f0e37658e8c6"
+      "manifest": "sha256:e2c6d73f7b10fceb5f0326bf0e92b85b34d7e443c8c2959dd32d40bfd20c85eb"
     },
     "toml": {
       "version": "0.1.0",
@@ -163,7 +163,7 @@
     },
     "websocket": {
       "version": "0.1.0",
-      "manifest": "sha256:95d6b15e65d9f8289625a1b0ebc4d80e23d9ca3c1a3711989bf6ad976c85158e"
+      "manifest": "sha256:ce432e43e1019efb939854629171313e7cb49b71ee010bf7b665632b7af32876"
     },
     "xml": {
       "version": "0.1.0",

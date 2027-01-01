@@ -1,0 +1,65 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins hua run plugins/pdf/tests/append_time.hua
+// Appending a drawing operation must cost the same however long the page is: 4 times the calls may take at most 8 times
+// as long (linear is about 4, copying the page on every call is towards 16). Only ratios, never milliseconds.
+use pdf
+
+// Draw n operations of one kind; "pages" draws n fill_rect calls on each of two pages.
+rule build(kind Text, n Int) pdf.Doc fails Text
+    d = pdf.new_doc()
+    d = pdf.add_page(d, 600.0, 800.0)?
+    each i from 0..n
+        if kind == "text"
+            d = pdf.text(d, "Helvetica", 12.0, 72.0, 720.0, "row")?
+        else if kind == "rect"
+            d = pdf.rect(d, 10.0, 20.0, 30.0, 40.0)?
+        else if kind == "line"
+            d = pdf.line(d, 10.0, 20.0, 30.0, 40.0)?
+        else
+            d = pdf.fill_rect(d, 10.0, 20.0, 30.0, 40.0)?
+        end
+    end
+    if kind == "pages"
+        d = pdf.add_page(d, 600.0, 800.0)?
+        each i from 0..n
+            d = pdf.fill_rect(d, 10.0, 20.0, 30.0, 40.0)?
+        end
+    end
+    Pass(d)
+end
+
+// The fastest of 5 runs, each building the document `times` times, so that a busy machine does not decide the result.
+rule fastest(clock time.Clock, kind Text, n Int, times Int) Int fails Text
+    best = -1
+    each r from 0..5
+        t0 = clock.mono_ms()
+        each k from 0..times
+            d = build(kind, n)?
+            if pdf.page_count(d) == 0
+                return Fail("no page")
+            end
+        end
+        t = clock.mono_ms() - t0
+        if best < 0 or t < best
+            best = t
+        end
+    end
+    Pass(best)
+end
+
+rule main(sys) fails Text
+    slow = []
+    each kind from ["fill_rect", "text", "rect", "line", "pages"]
+        small = fastest(sys.clock, kind, 4000, 4)?
+        large = fastest(sys.clock, kind, 16000, 1)?
+        // small covers 4 builds of 4000, so one build is small / 4: large > 8 * one build  <=>  large > 2 * small
+        sys.print(f"{kind}: 4 x 4000 calls {small} ms, 1 x 16000 calls {large} ms")
+        if large > 2 * small
+            slow.add(kind)
+        end
+    end
+    if not slow.is_empty
+        names = slow.join(", ")
+        return Fail(f"appending is not linear for: {names}")
+    end
+    sys.print("OK")
+end

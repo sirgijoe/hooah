@@ -2932,3 +2932,4 @@ probe	compiler/tests/messages/words_ok.hua
 reject	compiler/tests/messages/is_present_call.hua	use `.is_hold` on an Option
 reject	compiler/tests/messages/tuple_type_message.hua	Hooah has no tuples; declare a record
 pass	compiler/tests/l4/glyphs_missing.hua
+probe	plugins/pdf/tests/append_time.hua

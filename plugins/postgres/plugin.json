@@ -20,6 +20,6 @@
   "files": {
     "postgres.hua": "sha256:c0473eedc81e756577451399bbaf86da68a2944ede16c9e2a3441bcda408eae4",
     "postgres_auth.hua": "sha256:17aa29466bf1068fad4b41ac56f2efd7563872b0111455d82046ce8e695457e2",
-    "FM-postgres.md": "sha256:7378f219ab2a1f275a5b8a3bbb94d29c8baa44f3b1c7afa5fa85094cb3ee9af8"
+    "FM-postgres.md": "sha256:e15491f5a058af336949b50b279dade7846f1b96fb9a0b0282516dfaacd72db9"
   }
 }
