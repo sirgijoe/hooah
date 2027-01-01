@@ -90,7 +90,8 @@ function Start-Linux {
 }
 function Start-Mac {
     $sh = Join-Path $logs "mac.sh"
-    Write-Script $sh (Get-PosixScript '$HOME/hooah-test/prepush.bundle' '$HOME/hooah-test/prepush' $MacJ)
+    # ssh brings no language setting; GitHub's Mac has one, and there the shell counts characters, not bytes
+    Write-Script $sh (@("export LANG=en_US.UTF-8") + (Get-PosixScript '$HOME/hooah-test/prepush.bundle' '$HOME/hooah-test/prepush' $MacJ))
     $opts = "-o BatchMode=yes -o ServerAliveInterval=30" + $(if ($MacKeyAlias) { " -o HostKeyAlias=$MacKeyAlias" })
     $cmd = Join-Path $logs "mac.cmd"
     [System.IO.File]::WriteAllLines($cmd, [string[]]@(

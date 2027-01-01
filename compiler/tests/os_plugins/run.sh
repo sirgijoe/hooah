@@ -44,7 +44,7 @@ if command -v tar >/dev/null 2>&1; then
     u=$(printf '\303\274ber \346\227\245\346\234\254.txt')   # the name as the tree has it, `ü` as one character
     LC_ALL=C grep -qF "$u" ours.tar || echo "ours.tar does not hold the name as it is on the disk"
     # the tar of macOS writes `ü` as `u` and a mark, also from its own archives: the name is put back, and then all must be the same
-    if [ "$(uname)" = Darwin ]; then for d in o1 o2; do mv "$d/$(printf 'u\314\210')${u#??}" "$d/$u"; done; fi
+    if [ "$(uname)" = Darwin ]; then for d in o1 o2; do mv "$d/$(printf 'u\314\210ber \346\227\245\346\234\254.txt')" "$d/$u"; done; fi
     want "$("$R" same src o1)" "same, 9 names" "ours taken apart by tar"
     want "$("$R" same src o2)" "same, 9 names" "ours.tar.gz taken apart by tar"
     n=0
