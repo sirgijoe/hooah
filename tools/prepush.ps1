@@ -4,11 +4,12 @@
 # Each system builds from a clean copy of the commit; nothing built in this folder is copied in, and uncommitted files are
 # not tested. Windows runs the steps of .github\workflows\ci-windows.yml, Linux runs tools/gate and tools/proof/sanitize.sh,
 # the Mac runs tools/gate inside ~/hooah-test.
+# The Linux sanitizer step runs next to the Linux gate, in a second Linux copy with its own temporary folder (-Serial: after it).
 # The Mac is named by -Mac or the environment variable HUA_PREPUSH_MAC (user@host); HUA_PREPUSH_MAC_KEYALIAS, if set, is
 # passed to ssh as HostKeyAlias. A system that cannot be tested is a FAIL unless it is left out with -SkipWindows,
 # -SkipLinux or -SkipMac (the result is then PARTIAL PASS).
 # -FullSanitize also runs every pass fixture with a sanitized runtime, and the whole manifest with a sanitized compiler, in a
-# second Linux copy next to the gate. It needs a few GB of memory and adds to the load.
+# further Linux copy next to the gate. It needs a few GB of memory and adds to the load.
 # The speed budgets are not timed when the systems run side by side (the load would fail them); -Serial times them.
 # Logs: build\prepush\. Exit 0 pass or partial pass, 1 fail, 2 not started.
 param(
@@ -66,7 +67,7 @@ function Remove-Copy($path) {
 function Write-Script($path, $lines) { [System.IO.File]::WriteAllText($path, (($lines -join "`n") + "`n")) }
 
 # The POSIX part, the same for Linux and the Mac: a fresh clone of the bundle, the gate, and what it skipped.
-function Get-PosixScript($bundlePath, $dir, $jobs, [switch]$Sanitize) {
+function Get-PosixScript($bundlePath, $dir, $jobs, [switch]$Budget) {
     $lines = @("rm -rf $dir && git clone -q $bundlePath $dir && cd $dir || { echo 'could not clone'; exit 1; }")
     if (-not $Serial) { $lines += "export CI=1" }   # tools/budget.hua then does not time
     $lines += "export GITHUB_ACTIONS=true"   # the runners print error annotations under it, and tests must cope with that
@@ -75,9 +76,8 @@ function Get-PosixScript($bundlePath, $dir, $jobs, [switch]$Sanitize) {
         'HUA_TOOLS=tools; . tools/cc.sh; hua_cc_select && echo "C compiler: $HUA_CC_ID"')
     $lines += @("sh tools/gate -j $jobs", 'gate=$?', "grep -hE '^(SKIP|skip )|: SKIP' build/gate.log | sort -u | sed 's/^/skipped: /'")
     # the program size limits are for the bundled zig, so they are checked with it in a step of their own (Linux)
-    if ($Sanitize) { $lines += 'env -u HUA_TOOLCHAIN_DIR sh hua.sh run tools/budget.hua -- --no-timing || gate=1' }
+    if ($Budget) { $lines += 'env -u HUA_TOOLCHAIN_DIR sh hua.sh run tools/budget.hua -- --no-timing || gate=1' }
     $lines += 'echo "gate exit: $gate"'
-    if ($Sanitize) { $lines += @("sh tools/proof/sanitize.sh 12", 'echo "sanitize exit: $?"') }
     $lines
 }
 function ConvertTo-WslPath($p) { "/mnt/" + $p.Substring(0, 1).ToLower() + ($p.Substring(2) -replace "\\", "/") }
@@ -87,16 +87,38 @@ function Start-Logged($exe, $arguments, $name) {
     $null = $p.Handle   # without this, the times of a process that has ended cannot be read
     @{ Process = $p; Watch = $sw; Name = $name }
 }
-function Start-Linux {
-    $sh = Join-Path $logs "linux.sh"
-    Write-Script $sh (Get-PosixScript "'$(ConvertTo-WslPath $bundle)'" '$HOME/hooah-prepush' $LinuxJ -Sanitize)
+function Start-LinuxScript($name, $lines) {
+    $sh = Join-Path $logs "$name.sh"
+    Write-Script $sh $lines
     # Under WSLg /tmp/.X11-unix is read-only and the window tests would skip: give this run its own, in a private mount namespace.
     & wsl.exe -- bash -c 'test ! -d /tmp/.X11-unix || test -w /tmp/.X11-unix'
-    if ($LASTEXITCODE -eq 0) { return Start-Logged "wsl.exe" @("--", "bash", "`"$(ConvertTo-WslPath $sh)`"") "linux" }
+    if ($LASTEXITCODE -eq 0) { return Start-Logged "wsl.exe" @("--", "bash", "`"$(ConvertTo-WslPath $sh)`"") $name }
     $user = "$(& wsl.exe -- id -un)".Trim()
-    $wrap = Join-Path $logs "linux-x11.sh"
+    $wrap = Join-Path $logs "$name-x11.sh"
     Write-Script $wrap @('mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix && exec su - "$1" -c "bash ''$2''"')
-    Start-Logged "wsl.exe" @("-u", "root", "--", "unshare", "-m", "--", "sh", "`"$(ConvertTo-WslPath $wrap)`"", $user, "`"$(ConvertTo-WslPath $sh)`"") "linux"
+    Start-Logged "wsl.exe" @("-u", "root", "--", "unshare", "-m", "--", "sh", "`"$(ConvertTo-WslPath $wrap)`"", $user, "`"$(ConvertTo-WslPath $sh)`"") $name
+}
+function Start-Linux {
+    Start-LinuxScript "linux" (Get-PosixScript "'$(ConvertTo-WslPath $bundle)'" '$HOME/hooah-prepush' $LinuxJ -Budget)
+}
+# The sanitizer step, in its own copy, set up as the gate's: same compiler, same variables. Its own TMPDIR, because some
+# fixtures use a fixed name in it and the gate runs the same fixtures at the same time.
+function Start-LinuxSanitize {
+    $lines = @("rm -rf `"`$HOME/hooah-prepush-san`" && git clone -q '$(ConvertTo-WslPath $bundle)' `"`$HOME/hooah-prepush-san`" && cd `"`$HOME/hooah-prepush-san`" || { echo 'could not clone'; exit 1; }")
+    if (-not $Serial) { $lines += "export CI=1" }
+    $lines += @('export GITHUB_ACTIONS=true HUA_TOOLCHAIN_DIR="$PWD/build/no-toolchain"',
+        'TMPDIR=$(mktemp -d /tmp/hua-prepush-san.XXXXXX) || exit 1; export TMPDIR; trap ''rm -rf "$TMPDIR"'' EXIT',
+        'sh ./bootstrap.sh >build.log 2>&1 || { echo "sanitize: FAIL bootstrap"; tail -n 5 build.log; exit 1; }',
+        "sh tools/proof/sanitize.sh 12", 'echo "sanitize exit: $?"')
+    Start-LinuxScript "linux-sanitize" $lines
+}
+function Wait-LinuxSanitize($job) {
+    $job.Process.WaitForExit()
+    $out = @(Get-Content -LiteralPath (Join-Path $logs "$($job.Name).log") -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace "`0", "" })
+    $line = "$($out | Where-Object { $_ -match '^sanitize: (PASS|FAIL)' } | Select-Object -Last 1)"
+    $ok = ($out -contains "sanitize exit: 0") -and $line -match '^sanitize: PASS'
+    $secs = 0; try { $secs = [int]($job.Process.ExitTime - $job.Process.StartTime).TotalSeconds } catch { }
+    Add-Result "Linux sanitizers" $ok $secs $(if ($line) { $line } else { "no result; see build\prepush\$($job.Name).log and .err" })
 }
 function Start-FullSanitize {
     $sh = Join-Path $logs "sanitize.sh"
@@ -131,7 +153,7 @@ function Start-Mac {
             "ssh $opts $Mac `"sh hooah-test/prepush.sh`""))
     Start-Logged "cmd.exe" @("/d", "/c", "`"$cmd`"") "mac"
 }
-function Wait-Posix($job, $title, $noSkip, [switch]$Sanitize) {
+function Wait-Posix($job, $title, $noSkip) {
     $job.Process.WaitForExit()
     $out = @(Get-Content -LiteralPath (Join-Path $logs "$($job.Name).log") -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace "`0", "" })
     $gate = "$($out | Where-Object { $_ -match '^GATE: ' } | Select-Object -Last 1)"
@@ -142,10 +164,9 @@ function Wait-Posix($job, $title, $noSkip, [switch]$Sanitize) {
     $refused = @($out | Where-Object { $_ -match "^skipped: SKIP ($noSkip)\b" })   # ci.yml fails these when skipped
     if ($refused.Count) { $ok = $false; $refused | ForEach-Object { Write-Output "    $($job.Name): GitHub fails on this: $($_.Substring(9))" } }
     Add-Result "$title gate" $ok $secs $(if ($gate) { $gate } else { "no result; see build\prepush\$($job.Name).log and .err" })
-    if ($Sanitize) { Add-Result "$title sanitizers" ($out -contains "sanitize exit: 0") 0 "" }
 }
 
-$linux = $null; $macJob = $null; $sanJob = $null
+$linux = $null; $linuxSan = $null; $macJob = $null; $sanJob = $null
 $linuxNoSkip = "ui_real|ui_keys|postgres_plugin"
 $notRun = @()
 if ($SkipLinux) { $notRun += "Linux NOT run" }
@@ -155,7 +176,7 @@ elseif (-not $Mac) { Add-Result "Mac gate" $false 0 "no Mac named: set HUA_PREPU
 $doLinux = -not $SkipLinux -and [bool](Get-Command wsl.exe -ErrorAction SilentlyContinue)
 $doMac = -not $SkipMac -and [bool]$Mac
 if (-not $Serial) {
-    if ($doLinux) { $linux = Start-Linux }
+    if ($doLinux) { $linux = Start-Linux; $linuxSan = Start-LinuxSanitize }
     if ($doMac) { $macJob = Start-Mac }
     if ($FullSanitize -and $doLinux) { $sanJob = Start-FullSanitize }
 }
@@ -215,12 +236,13 @@ if (-not $SkipWindows) {
 else { $notRun += "Windows NOT run" }
 
 if ($Serial) {
-    if ($doLinux) { $linux = Start-Linux; Wait-Posix $linux "Linux" $linuxNoSkip -Sanitize }
+    if ($doLinux) { $linux = Start-Linux; Wait-Posix $linux "Linux" $linuxNoSkip; $linuxSan = Start-LinuxSanitize; Wait-LinuxSanitize $linuxSan }
     if ($doMac) { $macJob = Start-Mac; Wait-Posix $macJob "Mac" "ui_keys" }
     if ($FullSanitize -and $doLinux) { $sanJob = Start-FullSanitize; Wait-FullSanitize $sanJob }
 }
 else {
-    if ($linux) { Wait-Posix $linux "Linux" $linuxNoSkip -Sanitize }
+    if ($linux) { Wait-Posix $linux "Linux" $linuxNoSkip }
+    if ($linuxSan) { Wait-LinuxSanitize $linuxSan }
     if ($macJob) { Wait-Posix $macJob "Mac" "ui_keys" }
     if ($sanJob) { Wait-FullSanitize $sanJob }
     $notRun += "speed budgets not timed (-Serial times them)"
@@ -229,6 +251,7 @@ else {
 # A system that was to be tested and left no gate result is a failure, whatever went wrong.
 $have = @($results | ForEach-Object { $_[0] })
 if ($doLinux -and $have -notcontains "Linux gate") { Add-Result "Linux gate" $false 0 "no result was recorded" }
+if ($doLinux -and $have -notcontains "Linux sanitizers") { Add-Result "Linux sanitizers" $false 0 "no result was recorded" }
 if ($doMac -and $have -notcontains "Mac gate") { Add-Result "Mac gate" $false 0 "no result was recorded" }
 
 foreach ($s in ($skips | Sort-Object -Unique)) { Write-Output "SKIPPED $s" }
@@ -241,7 +264,7 @@ if (-not $bad.Count) {
     Remove-Item -LiteralPath $bundle -Force -ErrorAction SilentlyContinue
     $copy = Join-Path $env:TEMP "hua-prepush-win"
     if (-not (Remove-Copy $copy)) { Write-Output "note: could not remove $copy" }
-    if ($doLinux) { & wsl.exe -- bash -c 'rm -rf "$HOME/hooah-prepush"' }
+    if ($doLinux) { & wsl.exe -- bash -c 'rm -rf "$HOME/hooah-prepush" "$HOME/hooah-prepush-san"' }
     if ($sanJob) { & wsl.exe -- bash -c 'rm -rf "$HOME/hooah-sanitize"' }
     if ($doMac) { $sshArgs = @("-o", "BatchMode=yes"); if ($MacKeyAlias) { $sshArgs += @("-o", "HostKeyAlias=$MacKeyAlias") }; & ssh @sshArgs $Mac "rm -rf hooah-test/prepush hooah-test/prepush.bundle hooah-test/prepush.sh" }
 }
