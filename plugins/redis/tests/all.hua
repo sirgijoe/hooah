@@ -26,8 +26,13 @@ rule sent(k Link) Text
     r.as_text.or("")
 end
 
-rule opts() redis.Options
+rule strict_opts() redis.Options
     redis.with_tls(redis.options(), redis.RdTlsOff)
+end
+
+// The fake cannot answer after a command is sent, so the other tests queue their replies ahead.
+rule opts() redis.Options
+    redis.queued_for_tests(strict_opts())
 end
 
 // Replies that have already arrived for later calls stay on the connection: a call reads its own reply and no byte more.
@@ -216,3 +221,92 @@ rule test_collections_and_publish() Text
 end
 
 >> test_collections_and_publish() == "lp=1 rp=1 lpo=hello rpo=true lr=2 hs=1 hg=hello hga=2 sa=1 sm=2 pub=1"
+
+// Unread bytes before a command: the command is not sent and the connection is closed.
+rule refused(k Link, db redis.Db) Text
+    _ = sent(k)
+    why = "sent"
+    when redis.cmd(k.n, db, ["PING"])
+        Pass(_) => why = "answered"
+        Fail(e) => why = redis.error_text(e)
+    end
+    tail = k.n.read(k.srv, 100, 0).or(Bytes("open"))
+    f"{why}; closed={tail.is_empty}"
+end
+
+OUT_OF_STEP = "protocol: unread data from the server before a command: the two sides are out of step; closed=true"
+
+// `wire` answers one PING and leaves something behind.
+rule after_one(wire Text) Text
+    k = link()
+    feed(k, wire)
+    first = redis.ping(k.n, redis.new_db(k.cli, "rd", opts())).or("lost")
+    rest = refused(k, redis.new_db(k.cli, "rd", strict_opts()))
+    f"{first}; {rest}"
+end
+
+>> after_one("+first\r\n+extra\r\n") == f"first; {OUT_OF_STEP}"
+>> after_one("+first\r\n$5\r\nhe") == f"first; {OUT_OF_STEP}"
+>> after_one("+first\r\n+ha") == f"first; {OUT_OF_STEP}"
+>> after_one("+first\r\n\n") == f"first; {OUT_OF_STEP}"
+
+rule test_stray_after_pipeline() Text
+    k = link()
+    feed(k, "+OK\r\n:1\r\n+extra\r\n")
+    got = redis.pipeline_text(k.n, redis.new_db(k.cli, "rd", opts()), [["A"], ["B"]]).or([redis.Value]())
+    rest = refused(k, redis.new_db(k.cli, "rd", strict_opts()))
+    f"{got.len}; {rest}"
+end
+
+>> test_stray_after_pipeline() == f"2; {OUT_OF_STEP}"
+
+rule test_pipeline_refused() Text
+    k = link()
+    feed(k, "+extra\r\n")
+    when redis.pipeline_text(k.n, redis.new_db(k.cli, "rd", strict_opts()), [["A"]])
+        Pass(_) => "answered"
+        Fail(e) =>
+            why = redis.error_text(e)
+            w = sent(k)
+            f"{why}; sent={w.len}"
+    end
+end
+
+>> test_pipeline_refused() == "protocol: unread data from the server before a command: the two sides are out of step; sent=0"
+
+rule test_stray_before_auth() Text
+    k = link()
+    feed(k, "+OK\r\n")
+    when redis.attach(k.n, k.cli, "rd", redis.with_password(strict_opts(), "pw"))
+        Pass(_) => "attached"
+        Fail(e) => redis.error_text(e)
+    end
+end
+
+>> test_stray_before_auth() == "protocol: unread data from the server before a command: the two sides are out of step"
+
+// Nothing unread: the command goes out, and here no answer comes.
+rule test_in_step_is_sent() Text
+    k = link()
+    when redis.cmd(k.n, redis.new_db(k.cli, "rd", strict_opts()), ["PING"])
+        Pass(_) => "answered"
+        Fail(e) =>
+            why = redis.error_text(e)
+            w = sent(k)
+            ping = w.contains("PING")
+            f"{why}; sent={ping}"
+    end
+end
+
+>> test_in_step_is_sent() == "timeout: no answer from rd:6379 in time; sent=true"
+
+rule test_peer_closed() Text
+    k = link()
+    _ = k.n.close(k.srv)
+    when redis.cmd(k.n, redis.new_db(k.cli, "rd", strict_opts()), ["PING"])
+        Pass(_) => "answered"
+        Fail(e) => redis.error_text(e)
+    end
+end
+
+>> test_peer_closed() == "connection closed: the server closed the connection"

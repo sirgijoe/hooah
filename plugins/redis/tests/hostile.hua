@@ -9,7 +9,7 @@ rule probe(raw Text, max_bulk Int, max_array Int, max_depth Int) Text
     s = n.accept(l, 0).or(0)
     defer n.close(s)
     _ = n.write(s, Bytes(raw))
-    o = redis.with_limits(redis.with_tls(redis.options(), redis.RdTlsOff), max_bulk, max_array, max_depth)
+    o = redis.with_limits(redis.with_tls(redis.queued_for_tests(redis.options()), redis.RdTlsOff), max_bulk, max_array, max_depth)
     db = redis.new_db(c, "rd", o)
     when redis.cmd(n, db, ["PING"])
         Pass(v) => "ok"

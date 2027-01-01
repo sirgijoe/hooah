@@ -1,6 +1,6 @@
 # FM-redis
 
-`use redis` is a Redis RESP2 client written in pure Hooah (no native client library): it speaks the RESP2 protocol over `net.Net` and uses the `tls` plugin for encryption. It needs `net` (from `main`: `sys.net`; tests use `net.fake()`) and requires `tls 0.1.0`. One connection is a `redis.Db`, holding the socket, optional `tls.Conn`, and limits, with no buffered bytes left between calls: a call reads its own replies and no byte more, so replies that are already there wait for the calls that follow. Every network call takes `net.Net` (`sys.net`) first.
+`use redis` is a RESP2 client written in pure Hooah over `net.Net`, using the `tls` plugin for encryption. It needs `net` (from `main`: `sys.net`; tests use `net.fake()`) and requires `tls 0.1.0`. One connection is a `redis.Db`, holding the socket, `tls.Conn?` and limits, with no buffered bytes: a call reads only its own replies, and bytes unread before a command fail it with `RdProtocol` and close it (tests queuing replies ahead use `queued_for_tests(o)`). Every network call takes `net.Net` first.
 
 - **Types:**
   - `TlsMode`: `RdTlsOff`, `RdTlsRequire` (default).
@@ -123,7 +123,7 @@ rule offline_get() Text
     c = n.connect("rd:6379", 0).or(0)
     s = n.accept(l, 0).or(0)
     _ = n.write(s, Bytes("+OK\r\n"))
-    o = redis.with_tls(redis.with_password(redis.options(), "pw"), redis.RdTlsOff)
+    o = redis.with_tls(redis.with_password(redis.queued_for_tests(redis.options()), "pw"), redis.RdTlsOff)
     when redis.attach(n, c, "rd", o)
         Fail(e) => return redis.error_text(e)
         Pass(db) =>
@@ -163,7 +163,7 @@ rule offline_pipeline() Text
     c = n.connect("rd:6379", 0).or(0)
     s = n.accept(l, 0).or(0)
     _ = n.write(s, Bytes("+OK\r\n:42\r\n-ERR bad\r\n"))
-    db = redis.new_db(c, "rd", redis.with_tls(redis.options(), redis.RdTlsOff))
+    db = redis.new_db(c, "rd", redis.with_tls(redis.queued_for_tests(redis.options()), redis.RdTlsOff))
     cmds = [["SET", "k", "1"], ["INCR", "k"], ["BAD"]]
     when redis.pipeline_text(n, db, cmds)
         Fail(e) => return redis.error_text(e)

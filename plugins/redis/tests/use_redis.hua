@@ -10,7 +10,7 @@ rule session() Text
     s = n.accept(l, 0).or(0)
     defer n.close(s)
     _ = n.write(s, Bytes(fixtures.SIMPLE_OK))
-    o = redis.with_tls(redis.with_password(redis.options(), "pw"), redis.RdTlsOff)
+    o = redis.with_tls(redis.with_password(redis.queued_for_tests(redis.options()), "pw"), redis.RdTlsOff)
     when redis.attach(n, c, "rd", o)
         Fail(e) => return redis.error_text(e)
         Pass(db) =>

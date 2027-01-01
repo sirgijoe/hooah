@@ -21,6 +21,7 @@ data Options
     max_bulk Int
     max_array Int
     max_depth Int
+    queued_ok Bool
 end
 
 choice Error
@@ -53,6 +54,7 @@ data Db
     max_bulk Int
     max_array Int
     max_depth Int
+    queued_ok Bool
 end
 
 READ_MAX = 262144
@@ -66,37 +68,37 @@ MIN_REPLY = 3
 >> options().tls_mode == RdTlsRequire
 >> options().max_depth == 64
 rule options() Options
-    Options("", "", 0, RdTlsRequire, tls.default_options().roots, false, 30000, 67108864, 1000000, 64)
+    Options("", "", 0, RdTlsRequire, tls.default_options().roots, false, 30000, 67108864, 1000000, 64, false)
 end
 
 >> with_password(options(), "pw").password == "pw"
 rule with_password(o Options, password Text) Options
-    Options(o.user, password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+    Options(o.user, password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth, o.queued_ok)
 end
 
 >> with_auth(options(), "alice", "pw").user == "alice"
 rule with_auth(o Options, user Text, password Text) Options
-    Options(user, password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+    Options(user, password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth, o.queued_ok)
 end
 
 >> with_db(options(), 3).db == 3
 rule with_db(o Options, db Int) Options
-    Options(o.user, o.password, db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+    Options(o.user, o.password, db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth, o.queued_ok)
 end
 
 >> with_tls(options(), RdTlsOff).tls_mode == RdTlsOff
 rule with_tls(o Options, mode TlsMode) Options
-    Options(o.user, o.password, o.db, mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+    Options(o.user, o.password, o.db, mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth, o.queued_ok)
 end
 
 >> with_roots(options(), Bytes("pem")).roots == Bytes("pem")
 rule with_roots(o Options, pem Bytes) Options
-    Options(o.user, o.password, o.db, o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+    Options(o.user, o.password, o.db, o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth, o.queued_ok)
 end
 
 >> insecure_for_tests(options()).insecure
 rule insecure_for_tests(o Options) Options
-    Options(o.user, o.password, o.db, o.tls_mode, o.roots, true, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+    Options(o.user, o.password, o.db, o.tls_mode, o.roots, true, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth, o.queued_ok)
 end
 
 >> with_timeout(options(), 500).timeout_ms == 500
@@ -106,12 +108,18 @@ rule with_timeout(o Options, ms Int) Options
     if wait <= 0
         wait = -1
     end
-    Options(o.user, o.password, o.db, o.tls_mode, o.roots, o.insecure, wait, o.max_bulk, o.max_array, o.max_depth)
+    Options(o.user, o.password, o.db, o.tls_mode, o.roots, o.insecure, wait, o.max_bulk, o.max_array, o.max_depth, o.queued_ok)
 end
 
 >> with_limits(options(), 100, 20, 8).max_depth == 8
 rule with_limits(o Options, max_bulk Int, max_array Int, max_depth Int) Options
-    Options(o.user, o.password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_bulk, max_array, max_depth)
+    Options(o.user, o.password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_bulk, max_array, max_depth, o.queued_ok)
+end
+
+// For offline tests over `net.fake()`, which can only answer ahead: unread bytes do not fail a command.
+>> queued_for_tests(options()).queued_ok
+rule queued_for_tests(o Options) Options
+    Options(o.user, o.password, o.db, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth, true)
 end
 
 // ---- network & TLS -------------------------------------------------------------------------------------------
@@ -160,10 +168,10 @@ rule _send(n net.Net, db Db, b Bytes) Nothing fails Error
     end
 end
 
-rule _recv(n net.Net, db Db, max Int) Bytes fails Error
+rule _recv(n net.Net, db Db, max Int, ms Int) Bytes fails Error
     when db.conn
         Hold(c) =>
-            when tls.read(n, c, max, db.timeout_ms)
+            when tls.read(n, c, max, ms)
                 Fail(e) => return Fail(_tlserr(e))
                 Pass(b) =>
                     if b.len == 0
@@ -172,7 +180,7 @@ rule _recv(n net.Net, db Db, max Int) Bytes fails Error
                     return Pass(b)
             end
         Absent =>
-            when n.read(db.sock, max, db.timeout_ms)
+            when n.read(db.sock, max, ms)
                 Fail(e) => return Fail(_neterr(e))
                 Pass(b) =>
                     if b.len == 0
@@ -187,6 +195,25 @@ rule _abort(n net.Net, db Db)
     when db.conn
         Hold(c) => tls.close(n, c)
         Absent => n.close(db.sock)
+    end
+end
+
+// Before a command is sent nothing may be waiting to be read: such bytes would be taken as its answer.
+rule _in_step(n net.Net, db Db) Nothing fails Error
+    if db.queued_ok
+        return Pass(Nothing)
+    end
+    when _recv(n, db, 1, 0)
+        Pass(_) =>
+            _abort(n, db)
+            return Fail(RdProtocol("unread data from the server before a command: the two sides are out of step"))
+        Fail(e) =>
+            when e
+                RdTimeout(_) => return Pass(Nothing)
+                _ =>
+                    _abort(n, db)
+                    return Fail(e)
+            end
     end
 end
 
@@ -243,7 +270,7 @@ end
 // Never asks for more than the replies being read still need: what follows them stays on the connection for the next call (a Db holds
 // no bytes between calls).
 rule _fill_more(n net.Net, db Db, ib Inbox, want Int) Inbox fails Error
-    chunk = _recv(n, db, want.min(READ_MAX))?
+    chunk = _recv(n, db, want.min(READ_MAX), db.timeout_ms)?
     Pass(Inbox(ib.buf[ib.pos..ib.buf.len].concat(chunk), 0))
 end
 
@@ -354,7 +381,7 @@ end
 // ---- connect & TLS -------------------------------------------------------------------------------------------
 
 rule new_db(sock Int, host Text, o Options) Db
-    Db(sock, Absent, host, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth)
+    Db(sock, Absent, host, o.timeout_ms, o.max_bulk, o.max_array, o.max_depth, o.queued_ok)
 end
 
 rule start_tls(db Db, o Options) Db fails Error
@@ -371,7 +398,7 @@ rule start_tls(db Db, o Options) Db fails Error
         Pass(c) =>
             fk.close(c.id)
             conn = tls.Conn(db.sock, c.sess, db.host, false)
-            return Pass(Db(db.sock, Hold(conn), db.host, db.timeout_ms, db.max_bulk, db.max_array, db.max_depth))
+            return Pass(Db(db.sock, Hold(conn), db.host, db.timeout_ms, db.max_bulk, db.max_array, db.max_depth, db.queued_ok))
     end
 end
 
@@ -421,6 +448,7 @@ rule attach(n net.Net, sock Int, host Text, o Options) Db fails Error
             args.add(Bytes(o.user))
         end
         args.add(Bytes(o.password))
+        _in_step(n, db)?
         when _send(n, db, encode_command(args))
             Fail(e) =>
                 _abort(n, db)
@@ -445,6 +473,7 @@ rule attach(n net.Net, sock Int, host Text, o Options) Db fails Error
         end
     end
     if o.db > 0
+        _in_step(n, db)?
         when _send(n, db, encode_command([Bytes("SELECT"), Bytes(Text(o.db))]))
             Fail(e) =>
                 _abort(n, db)
@@ -492,6 +521,7 @@ end
 // ---- commands & pipelining -----------------------------------------------------------------------------------
 
 rule _exchange_one(n net.Net, db Db, wire Bytes) Value fails Error
+    _in_step(n, db)?
     when _send(n, db, wire)
         Fail(e) =>
             _abort(n, db)
@@ -541,6 +571,7 @@ rule pipeline(n net.Net, db Db, cmds [[Bytes]]) [Value] fails Error
         parts.add(encode_command(in_list))
     end
     wire = _join(parts)
+    _in_step(n, db)?
     when _send(n, db, wire)
         Fail(e) =>
             _abort(n, db)

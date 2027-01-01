@@ -49,7 +49,7 @@ rule outcome(bs [Int]) Text
     s = n.accept(l, 0).or(0)
     defer n.close(s)
     _ = n.write(s, Bytes(bs).or(Bytes("")))
-    o = redis.with_limits(redis.with_tls(redis.options(), redis.RdTlsOff), 100000, 1000, 16)
+    o = redis.with_limits(redis.with_tls(redis.queued_for_tests(redis.options()), redis.RdTlsOff), 100000, 1000, 16)
     db = redis.new_db(c, "rd", o)
     when redis.cmd(n, db, ["PING"])
         Pass(v) => "ok"

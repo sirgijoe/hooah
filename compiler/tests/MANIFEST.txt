@@ -1457,13 +1457,13 @@ pass	plugins/mysql/tests/hostile.hua	131 examples: 131 passed
 support	plugins/mysql/tests/tls_certs.hua
 pass	plugins/mysql/tests/tls_upgrade.hua	125 examples: 125 passed
 pass	plugins/mysql/tests/use_mysql.hua	119 examples: 119 passed
-pass	plugins/redis/tests/all.hua	32 examples: 32 passed
+pass	plugins/redis/tests/all.hua	42 examples: 42 passed
 support	plugins/redis/tests/fixtures.hua
-pass	plugins/redis/tests/fuzz.hua	26 examples: 26 passed
-pass	plugins/redis/tests/hostile.hua	35 examples: 35 passed
+pass	plugins/redis/tests/fuzz.hua	27 examples: 27 passed
+pass	plugins/redis/tests/hostile.hua	36 examples: 36 passed
 support	plugins/redis/tests/tls_certs.hua
-pass	plugins/redis/tests/tls_upgrade.hua	28 examples: 28 passed
-pass	plugins/redis/tests/use_redis.hua	24 examples: 24 passed
+pass	plugins/redis/tests/tls_upgrade.hua	30 examples: 30 passed
+pass	plugins/redis/tests/use_redis.hua	25 examples: 25 passed
 pass	plugins/mqtt/tests/all.hua	43 examples: 43 passed
 support	plugins/mqtt/tests/fixtures.hua
 pass	plugins/mqtt/tests/fuzz.hua	31 examples: 31 passed

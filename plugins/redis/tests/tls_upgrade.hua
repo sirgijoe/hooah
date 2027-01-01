@@ -13,7 +13,7 @@ rule server_conn(sock Int) tls.Conn fails tls.Error
     Pass(tls.Conn(sock, t.sess, "", false))
 end
 
-rule run_tls(host Text, roots Bytes, insecure Bool, deep Bool) Text
+rule run_tls(host Text, roots Bytes, insecure Bool, deep Bool, queued Bool) Text
     f = net.fake()
     l = f.listen("rd:6379").or(0)
     defer f.close(l)
@@ -21,6 +21,9 @@ rule run_tls(host Text, roots Bytes, insecure Bool, deep Bool) Text
     s = f.accept(l, 0).or(0)
     defer f.close(s)
     o = redis.with_roots(redis.options(), roots)
+    if queued
+        o = redis.queued_for_tests(o)
+    end
     if insecure
         o = redis.insecure_for_tests(o)
     end
@@ -67,8 +70,11 @@ rule run_tls(host Text, roots Bytes, insecure Bool, deep Bool) Text
     end
 end
 
->> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
->> run_tls("127.0.0.1", Bytes(tls_certs.CERT_PEM), false, false) == "handshake done"
->> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, true) == "ans=PONG saw_ping=true"
->> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), false, false).starts_with("TLS: the server's certificate was not accepted:")
->> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), true, false) == "handshake done"
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, false, true) == "handshake done"
+>> run_tls("127.0.0.1", Bytes(tls_certs.CERT_PEM), false, false, true) == "handshake done"
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, true, true) == "ans=PONG saw_ping=true"
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), false, false, true).starts_with("TLS: the server's certificate was not accepted:")
+>> run_tls("wrong.example", Bytes(tls_certs.CERT_PEM), true, false, true) == "handshake done"
+
+// A reply already there when the command is about to be sent, here over TLS.
+>> run_tls("localhost", Bytes(tls_certs.CERT_PEM), false, true, false) == "protocol: unread data from the server before a command: the two sides are out of step"
