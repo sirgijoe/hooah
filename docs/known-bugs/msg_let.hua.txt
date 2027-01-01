@@ -1,4 +1,0 @@
-rule main(sys)
-    let x = 1
-    sys.print(x)
-end

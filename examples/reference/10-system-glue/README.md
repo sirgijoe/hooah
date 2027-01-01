@@ -11,5 +11,5 @@ Proves these capabilities work together:
 Run: `./hua.sh run examples/reference/10-system-glue/backup.hua -- backup <src folder> <dst folder>` then `-- verify <dst folder>`
 Test: `./hua.sh test examples/reference/10-system-glue/backup.hua`
 
-Gaps: `.zip` archives (`files.zip`, `unzip`) need real files and have no fake, so they are not used here (gzip per file instead).
-`sys.env` was not given a fake to test the host name path; the host is a parameter of `backup` instead.
+Gaps: `.zip` archives (`files.zip`, `unzip`) had no fake when this was written, so they are not used here (gzip per file instead); they work on a fake disk now (`compiler/tests/fake_zip.hua`).
+The host name path is not tested through `env.fake` (added later); the host is a parameter of `backup` instead.

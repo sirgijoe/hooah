@@ -11,4 +11,4 @@ Proves these capabilities work together:
 Run: `./hua.sh run examples/reference/09-game/catch.hua` (opens a window on Windows, Linux with X11 or XWayland, and macOS; elsewhere it prints that no window could be opened)
 Test: `./hua.sh test examples/reference/09-game/catch.hua`
 
-Gaps: the real window, key names and the tick rate were not checked by eye here (the Linux window layer is tested on a virtual X server, macOS and Windows are UNTESTED). The fake does not record rectangles (only `draw_text` pixels), so drawing of balls and basket is untested. No sound.
+Gaps: this game's real window, key names and tick rate were not checked by eye when it was written (the window layer itself is tested with real windows on Linux and Windows, `compiler/tests/ui_real` and `compiler/tests/ui_keys`, and not on macOS). When this was written `u.fake_pixel` read only `draw_text` pixels, so the drawing of balls and basket has no test; it reads rectangles now. The game has no sound.

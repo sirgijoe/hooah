@@ -33,7 +33,7 @@ Running `unsloth/gemma-4-12B-it` QLoRA/bf16 on an H100 PCIe (`PyTorch 2.14.1+cu1
 
 Hooah compiles to **standard C11** (`cl /nologo /W3 /O2 /std:c11` on Windows) and verifies that the compiler reproduces its own output (`.\compiler\rebuild.cmd -Install` compares the SHA256 of the C it generates in two passes). Because MSVC `cl.exe` does not support GNU statement expressions (`({ ... })`), all lowering must produce standard C11 statements.
 
-### Fixes Verified by `compiler/tests/miscompile-tests/` (15 / 15 Passing)
+### Fixes Verified by `compiler/tests/miscompile-tests/` (15 of 15 fixtures passing when this was written; the folder has grown since)
 
 | Area | Root Cause | Fix |
 | :--- | :--- | :--- |
@@ -52,6 +52,8 @@ Hooah compiles to **standard C11** (`cl /nologo /W3 /O2 /std:c11` on Windows) an
 
 ## 3. `Val-104` Benchmark & Loss Progression (`104` tasks / `100` oracle applicable)
 
+These rows are from the scoring runs made during training. The published scores, on the compiler of 2026-12-06 with one repair round, are in the first table of `docs/BENCHMARK-LEDGER.md` and differ by a point or two (`4b-2` 34, `9b-2` 44).
+
 | Model / Checkpoint | Setup | Compile (`Final`) | Self-Test Pass | Oracle (`S1 -> Final`) | S2 Leaks |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | `gemma4:12b` (zero-shot) | Ollama baseline, 1-shot | `11 / 104` (`10.6%`) | `7 / 104` | `4 -> 5 / 100` (`5.0%`) | `4` |
@@ -65,7 +67,7 @@ Hooah compiles to **standard C11** (`cl /nologo /W3 /O2 /std:c11` on Windows) an
 | `hooah-qwen3.5:9b-1` | Best-of-4 | **`102 / 104` (`98.1%`)** | **`58 / 104`** | **`56 / 100` (`56.0%`)** | `1` |
 | `qwen35-9b-oblit-bf16` | H100 `bf16`, 1-shot | `95 / 104` (`91.3%`) | `33 / 104` | `35 -> 35 / 100` (`35.0%`) | `0` |
 
-### Active H100 Run: `gemma4-12b-it-bf16` (`unsloth/gemma-4-12B-it`, `--no-unsloth`)
+### H100 run `gemma4-12b-it-bf16` (`unsloth/gemma-4-12B-it`, `--no-unsloth`; finished, scored as `hooah-gemma4-12b-1` in `docs/BENCHMARK-LEDGER.md`: 39 of 100)
 - `eval_loss` trajectory: `0.2489` (step 50) -> `0.2174` (step 100) -> `0.2008` (step 150) -> `0.1937` (step 200) -> `0.1895` (step 250) -> `0.1869` (step 300) -> `0.1863` (step 350) -> `0.1821` (step 400).
 
 ---

@@ -11,5 +11,5 @@ Files: `webapp.hua`, `tests.hua` (real HTTP bytes through `net.fake()`, client a
 Test: `./hua.sh test examples/reference/03-webapp/tests.hua`   Build: `./hua.sh build examples/reference/03-webapp/webapp.hua`
 Also run once for real with curl (POST, GET, then SIGTERM).
 
-GAPS: no `sqlite` plugin (the notes live in one JSON file behind `load_notes` / `save_notes`, the only two rules
-a database would replace) and no HTTP-server plugin (the small HTTP parser here is the program's own, one connection at a time, no keep-alive, no TLS).
+Not used here: the `sqlite` and `httpd` plugins, which were added after this program was written. The notes live in one JSON file behind
+`load_notes` / `save_notes` (the only two rules a database would replace), and the small HTTP parser is the program's own (one connection at a time, no keep-alive, no TLS).

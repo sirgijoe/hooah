@@ -12,5 +12,5 @@ clipboard, drawn pixels, settings round trip, restoring an off-screen window, al
 Test: `./hua.sh test examples/reference/04-taskboard/tests.hua`   Build: `./hua.sh build examples/reference/04-taskboard/taskboard.hua`
 
 GAPS: the real window opens on Windows, Linux (X11 or XWayland) and macOS; with no window system `u.open` answers false, so `main` fails with a clear
-message. The window itself was NOT seen by anyone here (the Linux window layer is tested on a virtual X server only; macOS and Windows are UNTESTED) (Joseph's check on Windows: run it, add, tick, delete, resize, close, reopen).
-`ui.fake_pixel` records only text pixels, so rectangles cannot be checked in tests. The fake has no `open`, hence the `run` / `session` split.
+message. This program's own window was not checked by eye when it was written (by hand on Windows: run it, add, tick, delete, resize, close, reopen). The window layer itself is tested with real windows on Linux (a virtual X server) and Windows (`compiler/tests/ui_real`, `compiler/tests/ui_keys`), and not on macOS.
+When this was written `u.fake_pixel` read only text pixels, so the tests do not check rectangles; it reads them now. Under `ui.fake`, `u.open` answers false and opens nothing, hence the `run` / `session` split.

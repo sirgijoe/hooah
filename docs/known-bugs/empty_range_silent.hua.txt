@@ -1,5 +1,0 @@
-rule main(sys)
-    each i from 10..0
-        sys.print(i)
-    end
-end

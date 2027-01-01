@@ -1,4 +1,0 @@
-rule main(sys)
-    v = [1].first
-    sys.print(v and true)
-end

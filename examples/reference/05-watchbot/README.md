@@ -13,4 +13,4 @@ recovery, restart, webhook down, corrupt state, stop request).
 Test: `./hua.sh test examples/reference/05-watchbot/tests.hua`   Build: `./hua.sh build examples/reference/05-watchbot/watchbot.hua`
 Also run once for real against a closed port (alerts, SIGINT stop).
 
-GAPS: no time-zone data (summary hour is UTC; the `zones` plugin does not exist). `http.fake` cannot change its answers over time or record posts, so tests build one fake per round.
+GAPS: the summary hour is UTC (the `zones` plugin, added later, is not used here). `http.fake` cannot change its answers over time or record posts, so tests build one fake per round.

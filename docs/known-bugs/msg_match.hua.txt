@@ -1,5 +1,0 @@
-rule main(sys)
-    match 1
-        _ => sys.print(1)
-    end
-end

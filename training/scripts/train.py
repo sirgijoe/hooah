@@ -36,8 +36,8 @@ HOME = os.path.expanduser("~/hooah-train")
 # LoRA target names. BASE: the full-attention and MLP projections (the original list).
 # LINEAR_ATTN_CANDIDATES: projection names of linear-attention (Gated DeltaNet) layers; the ones
 # that exist in the loaded model are added. in_proj_b / in_proj_a (one output per head, tiny)
-# are deliberately left out. The names come from docs/TRAINING-BEST-PRACTICES-AUDIT.md (read from
-# the transformers Qwen3.5 file); whether they exist is checked on the loaded model.
+# are deliberately left out. The names were read from the transformers Qwen3.5 file (in an audit
+# note that is no longer in the repository); whether they exist is checked on the loaded model.
 BASE_LORA_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 LINEAR_ATTN_CANDIDATES = ["in_proj_qkv", "in_proj_z", "out_proj", "in_proj_qkvz", "kv_a_proj_with_mqa", "kv_b_proj"]
 
@@ -663,8 +663,8 @@ def find_ggufs(root):
 # The seven lines below are those of the stock Qwen3.5 model in Ollama, as seen with
 # `ollama show --modelfile qwen3.5:9b` on 2026-11-27, EXCEPT presence_penalty: the stock
 # value is 1.5, changed to 0 on 2026-11-29 because a presence penalty discourages repeating
-# identifiers and keywords, which code does constantly (docs/EVAL-VS-TRAINING-PROMPTS.md,
-# row 13). Edit them here if Ollama changes.
+# identifiers and keywords, which code does constantly (from a comparison note that is no
+# longer in the repository). Edit them here if Ollama changes.
 MODELFILE_LINES = """TEMPLATE {{ .Prompt }}
 RENDERER qwen3.5
 PARSER qwen3.5
