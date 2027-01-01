@@ -2028,6 +2028,53 @@ rule _parse_defer(p Parser) StmtParse
     _add_stmt(p, ast.SDefer(ex.id, ignored), t.line)
 end
 
+>> parse("rule f(x Int)\n    match x\n        1 => g()\n        _ => g()\n    end\n    y = 1\nend\n").errors == ["line 2: Hooah has no `match`; write `when`"]
+>> parse("rule f(x Int)\n    if x > 0\n        y = 1\n    end\n    elif x < 0\n        y = 2\n    end\nend\n").errors == ["line 5: Hooah has no `elif`; write `else if`"]
+>> parse("rule f(x Int)\n    if x > 0\n        y = 1\n    elif x < 0\n        y = 2\n    end\n    let z = 1\nend\n").errors == ["line 4: Hooah has no `elif`; write `else if`", "line 7: Hooah has no `let` keyword; assign directly (`z = ...`)"]
+>> parse("rule f(x Int)\n    if x > 0\n        match x\n            _ => g()\n        end\n    end\n    let z = 1\nend\n").errors == ["line 3: Hooah has no `match`; write `when`", "line 7: Hooah has no `let` keyword; assign directly (`z = ...`)"]
+>> parse("rule f(x Int)\n    match x\n        1 => g()\n    end\n    match x\n        2 => g()\n    end\nend\n").errors == ["line 2: Hooah has no `match`; write `when`", "line 5: Hooah has no `match`; write `when`"]
+>> parse("rule f(x Int)\n    match x\n    let z = 1\nend\n").errors == ["line 2: Hooah has no `match`; write `when`", "line 3: Hooah has no `let` keyword; assign directly (`z = ...`)"]
+
+// A foreign block (`match x` .. `end`, or `elif` after its `if` was closed) goes as a whole, or its body and `end` give a second error.
+// Skips the header line, the deeper-indented lines under it and an `end` in the header's column; stops before that line's NL.
+rule _skip_foreign_block(p Parser) Parser
+    col = _tok(p).col
+    while true
+        while _tok(p).kind != "NL" and _tok(p).kind != "EOF"
+            p = _bump(p)
+        end
+        here = p.pos
+        p = _skip_nl(p)
+        t = _tok(p)
+        if t.kind != "EOF" and t.col > col
+            continue
+        end
+        if t.kind == "KW" and t.val == "end" and t.col == col
+            while _tok(p).kind != "NL" and _tok(p).kind != "EOF"
+                p = _bump(p)
+            end
+        else
+            p.pos = here
+        end
+        break
+    end
+    p
+end
+
+// `elif` inside a still open `if`: the nearest line above that is not deeper and is not an `elif`/`else` is that `if`, whose `end` stays
+rule _in_open_if(p Parser) Bool
+    col = _tok(p).col
+    i = p.pos - 1
+    while i >= 0
+        t = p.tokens[i]
+        if t.col <= col and t.kind != "NL" and (i == 0 or p.tokens[i - 1].kind == "NL") and t.val != "elif" and t.val != "else"
+            return t.val == "if" and t.col == col
+        end
+        i -= 1
+    end
+    false
+end
+
 rule _parse_stmt(p Parser) StmtParse
     t = _tok(p)
     if _kw_as_name(p)
@@ -2046,10 +2093,14 @@ rule _parse_stmt(p Parser) StmtParse
             end
             if t.val == "elif" and nt.kind != "NL" and nt.kind != "EOF" and not (nt.kind == "OP" and nt.val == "=") and nt.kind != "("
                 p = _err(p, t.line, "Hooah has no `elif`; write `else if`")
+                if not _in_open_if(p)
+                    p = _skip_foreign_block(p)
+                end
                 return StmtParse(p, -1, false)
             end
             if t.val == "match" and nt.kind != "NL" and nt.kind != "EOF" and not (nt.kind == "OP" and nt.val == "=") and not (nt.kind in ["(", "[", "."])
                 p = _err(p, t.line, "Hooah has no `match`; write `when`")
+                p = _skip_foreign_block(p)
                 return StmtParse(p, -1, false)
             end
         end

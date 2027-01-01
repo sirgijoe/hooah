@@ -5,6 +5,7 @@ All notable changes to Hooah are documented in this file.
 ## [Unreleased]
 
 ### Language and runtime
+- `match`, and an `elif` after a finished `if`, report one error: the whole block is skipped, not only its first line.
 - `regex.replace` takes capture group references: `$1` to `$9`, `$0` for the whole match and `$$` for a `$`.
 - A regex class range may end in `\n`, `\r` or `\t`.
 - `ui.draw_text` draws a box for a character the built-in font lacks (CJK, emoji) instead of nothing; joiners and variation selectors stay invisible.
