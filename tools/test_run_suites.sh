@@ -94,13 +94,50 @@ for f in compiler/tests/*/run.ps1; do
   s=$(basename "$(dirname "$f")")
   grep -Eq "\"$s\"|^# Not listed.*[ ,:(]$s([ ,.)]|\$)" tools/run_winsuites.ps1 || bad "compiler/tests/$s/run.ps1 is not run by tools/run_winsuites.ps1"
 done
-# 7. GitHub's Mac has no `timeout`: a suite that calls it defines the stand-in itself (a Mac that has one cannot show this)
-for f in compiler/tests/*/run.sh; do
-  grep -qE '(^|[;&|(` ])timeout [0-9"$]' "$f" || continue
-  grep -qE '^command -v timeout .*\|\| timeout\(\)' "$f" || bad "$f calls \`timeout\` and does not define it for a Mac without one"
-done
-# the stand-in is a shell function, which `env` cannot start
-e=$(grep -nE '(^|[;&|( ])env [^|;]*[^|;[:alnum:]_]timeout ' compiler/tests/*/run.sh); [ -z "$e" ] || bad "\`env ... timeout\` fails on a Mac without timeout (write \`timeout N env ...\`): $e"
+# 7. GitHub's Mac has no `timeout`. A script that calls it defines a shell function of that name there, which works only where the
+# shell itself starts the command: not after `env`, `exec`, `xargs`, `nohup` or a variable, not inside `sh -c "..."`, and after
+# VAR=x the variable stays set. So: no_stand_in names a script that calls `timeout` without the function, bad_call the lines where
+# `timeout` is not the first word of a command (write `timeout N env VAR=x program`).
+CALL='timeout +(-[-a-zA-Z]|[0-9]+([^0-9>]|$)|"?\$)'
+no_stand_in() { for f in "$@"; do grep -vE '^ *#|^command -v timeout ' "$f" | grep -qE "(^|[^A-Za-z0-9_])$CALL" && ! grep -qE '^command -v timeout .*\|\| timeout\(\)' "$f" && echo "$f"; done; }
+bad_call() {   # what may stand before it is taken away first; any other call left over is wrong
+  for f in "$@"; do
+    sed -E -e '/^ *#/d' -e '/^command -v timeout /d' -e ':a' -e "s/(^|[;&|({\`]|(^|[ ;&|({])(then|do|else|if|elif|while|until|!) )( *)$CALL/\1 TIMEOUT \5/" -e 'ta' "$f" | grep -E "(^|[^A-Za-z0-9_])$CALL" | sed "s|^|$f: |"
+  done
+}
+i=0
+while IFS= read -r l; do   # each of these must be found
+  i=$((i + 1)); printf '%s\n' "$l" >"$T/call$i"; [ -n "$(bad_call "$T/call$i")" ] || bad "the timeout check misses: $l"
+done <<'END'
+env $v timeout 300 sh x
+  env -u XDG HOME="$T/home" timeout 60 "$T/p" draw
+n=$((n+1)); env A=1 timeout "$S" p
+A=1 timeout 5 p
+out=$(A="b c" timeout 5 p)
+exec timeout 5 p
+nohup timeout 5 p &
+ls | xargs -n 1 timeout 5 p
+$TE R="$PR" timeout 300 ./hua.sh
+sh -c "timeout 5 p"
+sh -c 'cd x; exec timeout 5 p'
+timeout 5 a; env timeout -s INT 5 b
+END
+while IFS= read -r l; do   # and none of these
+  printf '%s\n' "$l" >"$T/call"; [ -z "$(bad_call "$T/call")" ] || bad "the timeout check refuses: $l"
+done <<'END'
+timeout 60 env A=1 "$T/p" x
+  n=$((n+1)); timeout --preserve-status -s INT 1 "$T/p" >"$T/o" 2>&1
+o=$(timeout 90 p); (cd x && timeout 30 "$T/p") | timeout 3 q
+if timeout 180 cc x; then timeout 5 a; else ! timeout "$S" b; fi
+run() { timeout 60 "$T/p" "$@"; }
+has run_timeout timeout "x" timeout.out
+TO=$(command -v timeout 2>/dev/null)
+# env A=1 timeout 5 p
+END
+[ -n "$(no_stand_in "$T/call1")" ] || bad "a script without the stand-in is not found"
+set -- $(ls compiler/tests/*/*.sh tools/*.sh tools/proof/*.sh | grep -v '^tools/test_run_suites.sh$')
+e=$(no_stand_in "$@"); [ -z "$e" ] || bad "these call \`timeout\` and do not define it for a Mac without one: $e"
+e=$(bad_call "$@"); [ -z "$e" ] || bad "a shell function cannot be called like this, so it fails on a Mac without \`timeout\`: $e"
 sh tools/run_suites.sh --list >"$T/names" 2>"$T/e" || bad "--list on the real list: $(tr '\n' '|' <"$T/e")"
 [ $fail -eq 0 ] && echo "PASS run_suites"
 exit $fail

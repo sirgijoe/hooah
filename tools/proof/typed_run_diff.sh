@@ -4,6 +4,7 @@
 # Usage: sh tools/proof/typed_run_diff.sh [-j N] [-s SKIPFILE]     default -j 2; the skip list defaults to tools/proof/typed_run_skip.txt
 # (one path per line, # comments: fixtures that touch clocks, the real network, windows or real random). Details of each difference: build/typed_run/<key>.{boxed,typed}.{out,err,rc}
 # HUA_CC (default `cc`) picks the C compiler. Exit 0 when nothing differs.
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 ROOT=$(cd "$(dirname "$0")/../.." && pwd) || exit 2
 cd "$ROOT" || exit 2
 if [ "$1" = "--one" ]; then   # worker: --one <class> <path>
@@ -13,7 +14,7 @@ if [ "$1" = "--one" ]; then   # worker: --one <class> <path>
   sub=test; [ "$cls" = probe ] && sub=run
   for m in boxed typed; do
     if [ $m = typed ]; then TE="env -u HUA_TYPED"; else TE="env HUA_TYPED=0"; fi
-    $TE HUA_PLUGIN_ROOT="$PR" timeout 300 ./hua.sh $sub "$f" >"$W/$k.$m.out" 2>"$W/$k.$m.err" </dev/null; echo $? >"$W/$k.$m.rc"
+    timeout 300 $TE HUA_PLUGIN_ROOT="$PR" ./hua.sh $sub "$f" >"$W/$k.$m.out" 2>"$W/$k.$m.err" </dev/null; echo $? >"$W/$k.$m.rc"
   done
   for m in boxed typed; do grep -v '^compiled ' "$W/$k.$m.out" >"$W/$k.$m.o2"; done   # that line names a work directory
   if cmp -s "$W/$k.boxed.o2" "$W/$k.typed.o2" && cmp -s "$W/$k.boxed.err" "$W/$k.typed.err" && cmp -s "$W/$k.boxed.rc" "$W/$k.typed.rc"; then

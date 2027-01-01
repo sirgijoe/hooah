@@ -559,7 +559,7 @@ rule main(sys) fails Text
     kinds = kinds_of(lines)
     pre = "cd " + dir + " && "
     chk_cmd = pre + "sh " + root + "/hua.sh check " + name + " 2>&1"
-    tst_cmd = pre + "timeout 40 sh " + root + "/hua.sh test " + name + " 2>&1"
+    tst_cmd = pre + "perl -e 'alarm shift; exec @ARGV' 40 sh " + root + "/hua.sh test " + name + " 2>&1"
     alt_cmd = pre + "sh " + root2 + "/hua.sh check " + name + " 2>&1"
     base = exec(runner, chk_cmd)
     bt = exec(runner, tst_cmd)

@@ -112,7 +112,7 @@ has "$T/o" "2 files, 1 FAIL (b.hua)" "test <folder> with a warning in its first 
 if build sys_font_fallback; then
   F="$T/home/.local/share/fonts"; [ "$(uname)" = Darwin ] && F="$T/home/Library/Fonts"
   mkdir -p "$F"; "$T/sys_font_fallback" make "$F"
-  env -u XDG_DATA_HOME HOME="$T/home" timeout 60 "$T/sys_font_fallback" draw </dev/null >"$T/o" 2>&1
+  timeout 60 env -u XDG_DATA_HOME HOME="$T/home" "$T/sys_font_fallback" draw </dev/null >"$T/o" 2>&1
   has "$T/o" "square true, missing true 0" "a font of the system"
   [ "$(uname)" = Linux ] && has "$T/o" "own memory below 40 MB: true" "a font of the system"
   rm -rf "$T/home"
