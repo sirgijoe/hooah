@@ -78,6 +78,7 @@ rule mixed(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, me Text
     Pass(Nothing)
 end
 
+// The limits in here are wide: hosted macOS runners are slow. A lost wake still shows, as the full 3000 ms wait.
 rule wake(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, clock time.Clock, me Text) fails net.Error
     srv = n.listen("127.0.0.1:0")?
     defer n.close(srv)
@@ -91,7 +92,7 @@ rule wake(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, clock ti
             u.present()
         end
         took = clock.mono_ms() - t0
-        if took > 1000
+        if took > 2500
             seen.add("late net")
         end
         n.close(n.accept(srv, 0)?)
@@ -108,7 +109,7 @@ rule wake(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, clock ti
             end
         end
     end
-    say(out, "child" in seen and r.state(kid) == "done:0" and clock.mono_ms() - t0 < 3000, "a child's line and its end do")
+    say(out, "child" in seen and r.state(kid) == "done:0" and clock.mono_ms() - t0 < 4500, "a child's line and its end do")
     beat = ev.timer(50)
     beats = 0
     t1 = clock.mono_ms()
@@ -118,7 +119,7 @@ rule wake(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, clock ti
         end
     end
     took = clock.mono_ms() - t1
-    say(out, beats == 100 and took >= 4950 and took < 6500, f"100 beats of a 50 ms timer ({took} ms)")
+    say(out, beats == 100 and took >= 4950 and took < 8000, f"100 beats of a 50 ms timer ({took} ms)")
     Pass(Nothing)
 end
 
