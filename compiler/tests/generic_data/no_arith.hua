@@ -1,0 +1,7 @@
+data Box<T>
+    val T
+end
+
+rule main(sys)
+    sys.print(Box("a").val + 1)
+end

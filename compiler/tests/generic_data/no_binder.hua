@@ -1,0 +1,13 @@
+data Box<T>
+    val T
+end
+
+rule f(b Box<Int>) Text
+    when b
+        Box(v) => v
+    end
+end
+
+rule main(sys)
+    sys.print("x")
+end

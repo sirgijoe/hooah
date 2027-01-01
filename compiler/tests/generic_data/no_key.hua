@@ -1,0 +1,11 @@
+data Cache<K, V>
+    m {K: V}
+end
+
+rule f(c Cache<Float, Int>) Int
+    1
+end
+
+rule main(sys)
+    sys.print("x")
+end

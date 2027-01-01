@@ -1232,6 +1232,27 @@ rule _type_words(mods [ast.LoadedModule], home Text, ty Text) [Text]
         at = queue[queue.len - 1][0]
         t = queue[queue.len - 1][1]
         queue.remove_at(queue.len - 1)
+        // the types inside `Box<fs.Files>` count as well, at any depth
+        if t.contains("(=") and not ast.is_rule_ty(t)
+            if t.ends_with("?")
+                queue.add([at, t[0..t.len - 1]])
+                continue
+            end
+            if t.starts_with("[") and t.ends_with("]")
+                queue.add([at, t[1..t.len - 1]])
+                continue
+            end
+            if t.starts_with("{") and t.contains(": ")
+                mid = t.index_of(": ").or(0)
+                queue.add([at, t[1..mid]])
+                queue.add([at, t[mid + 2..t.len - 1]])
+                continue
+            end
+            each ga from ast.gen_data_args(t)
+                queue.add([at, ga])
+            end
+            t = ast.gen_data_base(t)
+        end
         // an `action` type is written `rule(=*..` inside
         if t.contains("rule(=*") and not ("action" in words)
             words.add("action")
@@ -1340,10 +1361,10 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
                     // every type inside the parameter's type counts: `fs.Files?`, `[proc.Runner]`, a record that holds one
                     each tw from _type_words(mods, lm.name, pa.ty)
                         if tw == "System" or tw == "io.Out"
-                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin gets authority only through the capabilities in `needs`")
+                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{ast.show_types(pa.ty)}`; a plugin gets authority only through the capabilities in `needs`")
                         end
                         if tw == "dialogs.Picker"
-                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{pa.ty}`; a plugin cannot open dialogs")
+                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{ast.show_types(pa.ty)}`; a plugin cannot open dialogs")
                         end
                         if tw == "action"
                             // what it holds is said by the call that hands it over, so the manifest has to say that it takes one
@@ -1356,7 +1377,7 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
                         cw = _cap_word(tw)
                         if cw != ""
                             if not (cw in m.needs)
-                                bad.add(f"plugin `{m.name}` takes `{pa.ty}` in rule `{r.name}` but plugin.json needs only {m.needs}; add \"{cw}\" to needs or remove the parameter")
+                                bad.add(f"plugin `{m.name}` takes `{ast.show_types(pa.ty)}` in rule `{r.name}` but plugin.json needs only {m.needs}; add \"{cw}\" to needs or remove the parameter")
                             end
                             used.add(cw)
                         end
@@ -4797,7 +4818,7 @@ end
 rule _ren_field_plan(pm impact.Project, root Text, file Text, tyn Text, fld Text, new Text, files fs.Files, app_dir Text, env_root Text?) RenPlan fails Text
     dfi = pm.focus
     dpf = pm.files[dfi]
-    dd = ast.DataDecl("", [ast.FieldDecl](), 0, 0)
+    dd = ast.DataDecl("", [ast.FieldDecl](), 0, 0, [Text]())
     found = false
     dnames = [Text]()
     each d from dpf.prog.datas

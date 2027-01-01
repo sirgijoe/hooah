@@ -1,0 +1,45 @@
+// A generic record of another module.
+use boxes
+
+data Own
+    b boxes.Box<Int>
+    p boxes.Pair<Text, [Int]>
+end
+
+data Mine
+    n Int
+end
+
+rule total(bs [boxes.Box<Int>]) Int
+    t = 0
+    each b from bs
+        t += b.val
+    end
+    t
+end
+
+>> boxes.Box(4).val == 4
+>> boxes.Box<Text>("a").val == "a"
+>> boxes.wrap(3).val + 1 == 4
+>> boxes.open(boxes.Box("x")) == "x"
+>> boxes.ints().val == 7
+>> boxes.ints() == boxes.Box(7)
+>> total([boxes.Box(1), boxes.wrap(2), boxes.ints()]) == 10
+>> boxes.shelf("s", [1, 2]).boxes.map(b => b.val) == [1, 2]
+>> boxes.shelf("s", ["q"]).label.name == "s"
+>> boxes.named("n").val.name == "n"
+>> boxes.open(boxes.named("n")) == boxes.Item("n")
+>> boxes.wrap(Mine(5)).val.n == 5
+>> boxes.wrap(boxes.wrap(Mine(5))).val.val.n == 5
+>> Own(boxes.Box(1), boxes.Pair("k", [2])).p.second[0] == 2
+
+rule arm(b boxes.Box<Int>) Int
+    when b
+        boxes.Box(v) => v + 1
+    end
+end
+>> arm(boxes.Box(2)) == 3
+
+rule main(sys)
+    sys.print(f"{boxes.wrap(Mine(5))} {boxes.Pair(1, "a")}")
+end

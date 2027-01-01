@@ -21,6 +21,13 @@ if [ -f "$T/rep" ] && grep -q '^HOLE\|^UNKNOWN' "$T/rep"; then bad "ok.hua is co
 ok; HUA_VERIFY=1 HUA_VERIFY_REPORT="$T/rep3" sh "$HS" test compiler/tests/result_slots/half_good.hua >"$T/o" 2>&1; rc=$?
 [ $rc -eq 0 ] && ! grep -q '^HOLE' "$T/rep3" 2>/dev/null || bad "half_good.hua under the mode (exit $rc): $(cat "$T/rep3" "$T/o" 2>/dev/null | grep -v '^UNKNOWN' | tr '\t\n' ' |' | head -c 400)"
 
+# generic records: each field is tested against the type argument the record was made with
+for g in ops uses json_csv places; do
+  say="^HOLE\\|^UNKNOWN"; [ $g = uses ] && say="^HOLE"   # a generic rule of another module does not say where a type of this one is declared
+  rm -f "$T/rep4"; ok; HUA_VERIFY=1 HUA_VERIFY_REPORT="$T/rep4" sh "$HS" test compiler/tests/generic_data/$g.hua >"$T/o" 2>&1; rc=$?
+  [ $rc -eq 0 ] && ! grep -q "$say" "$T/rep4" 2>/dev/null || bad "generic_data/$g.hua under the mode (exit $rc): $(cat "$T/rep4" "$T/o" 2>/dev/null | tr '\t\n' ' |' | head -c 400)"
+done
+
 ok; HUA_VERIFY=1 bin/hua build $D/ok.hua "$T/on.c" >/dev/null 2>&1
 sed 's/"Int", \("[^"]*", [^,]*, [0-9]*, "value Box\.w"\)/"Text", \1/' "$T/on.c" >"$T/sab.c"
 cmp -s "$T/on.c" "$T/sab.c" && bad "found no test for the value Box.w in the C"

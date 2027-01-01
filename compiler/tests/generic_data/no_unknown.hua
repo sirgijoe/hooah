@@ -1,0 +1,8 @@
+data Box<T>
+    val U
+    b T
+end
+
+rule main(sys)
+    sys.print("x")
+end

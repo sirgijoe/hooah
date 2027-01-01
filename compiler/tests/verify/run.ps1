@@ -28,6 +28,16 @@ if ($rc -ne 0) { Write-Bad "half_good.hua under the mode (exit $rc): $o" }
 if (Test-Path -LiteralPath "$T\rep3") { $r = @(Select-String -LiteralPath "$T\rep3" -Pattern "^HOLE"); if ($r.Count) { Write-Bad "half_good.hua is correct, but reported: $($r[0].Line)" } }
 $env:HUA_VERIFY_REPORT = $null
 
+# generic records: each field is tested against the type argument the record was made with
+foreach ($g in "ops", "uses", "json_csv", "places") {
+    $say = if ($g -eq "uses") { "^HOLE" } else { "^(HOLE|UNKNOWN)" }   # a generic rule of another module does not say where a type of this one is declared
+    $n++; $env:HUA_VERIFY = "1"; $env:HUA_VERIFY_REPORT = "$T\rep_$g"
+    $o = Invoke-Hua "test compiler\tests\generic_data\$g.hua"
+    if ($rc -ne 0) { Write-Bad "generic_data\$g.hua under the mode (exit $rc): $o" }
+    if (Test-Path -LiteralPath "$T\rep_$g") { $r = @(Select-String -LiteralPath "$T\rep_$g" -Pattern $say); if ($r.Count) { Write-Bad "generic_data\$g.hua is correct, but reported: $($r[0].Line)" } }
+}
+$env:HUA_VERIFY_REPORT = $null
+
 foreach ($f in Get-ChildItem "$D\holes\*.hua" -Exclude *_lib.hua -ErrorAction SilentlyContinue) {
     $n++; $env:HUA_VERIFY = $null; $o = Invoke-Hua "check $D\holes\$($f.Name)"
     if ($rc -ne 0) { continue }

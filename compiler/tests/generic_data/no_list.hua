@@ -1,0 +1,9 @@
+data Box<T>
+    val T
+end
+
+rule main(sys)
+    xs = [Box(1)]
+    xs.add(Box("a"))
+    sys.print(xs.len)
+end

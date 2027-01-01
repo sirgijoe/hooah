@@ -1,0 +1,11 @@
+data Box<T>
+    val T
+end
+
+rule f(b Box<Int fails Text>) Int
+    1
+end
+
+rule main(sys)
+    sys.print("x")
+end

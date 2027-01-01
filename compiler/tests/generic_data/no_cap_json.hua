@@ -1,0 +1,9 @@
+use json
+
+data Box<T>
+    val T
+end
+
+rule main(sys)
+    sys.print(json.emit(Box(sys.out)))
+end

@@ -1,0 +1,7 @@
+data Box<T>
+    val T
+end
+
+rule main(sys)
+    sys.print(Box(1) == Box("a"))
+end

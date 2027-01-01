@@ -425,6 +425,113 @@ rule _read_cell_ty(p Parser) BlockParse
     BlockParse(p, [id])
 end
 
+data TypeArgs
+    p Parser
+    args [Text]     // none after an error
+end
+
+// The `<Int, [Text]>` after the name of a generic record.
+rule _read_type_args(p Parser, name Text) TypeArgs
+    ln = _tok(p).line
+    args = [Text]()
+    while args.is_empty or _tok(p).kind == ","
+        ta = _read_type_str(_bump(p))
+        p = ta.p
+        if ta.stmts.len == 0
+            return TypeArgs(_err(p, ln, f"expected a type inside `{name}<..>`, found `{_tok(p).val}`"), [])
+        end
+        args.add(_expr_at(p, ta.stmts[0]).ty)
+    end
+    if _tok(p).kind == "KW" and _tok(p).val == "fails"
+        return TypeArgs(_err(p, ln, f"a type argument of `{name}<..>` is a plain value, not a result that may have failed; handle the failure first"), [])
+    end
+    // `Box<Box<Int>>`: `>>` is one token; the second `>` stays for the outer type
+    if _tok(p).kind == "TEST" and _tok(p).val == ">>"
+        p.tokens[p.pos].kind = "OP"
+        p.tokens[p.pos].val = ">"
+        return TypeArgs(p, args)
+    end
+    if not (_tok(p).kind == "OP" and _tok(p).val == ">")
+        return TypeArgs(_err(p, ln, f"expected `,` or `>` after a type argument of `{name}<..>`, found `{_tok(p).val}`"), [])
+    end
+    TypeArgs(_bump(p), args)
+end
+
+// The index after the `>` that closes the `<` at `lt`, when only what can stand in a list of types is between them; else -1.
+rule _type_args_end(p Parser, lt Int) Int
+    depth = 0
+    parens = 0
+    each i from lt..p.tokens.len
+        t = p.tokens[i]
+        if t.val == "<" and t.kind == "OP"
+            depth += 1
+        else if t.val == ">" and t.kind == "OP" or t.val == ">>" and t.kind == "TEST"
+            depth -= t.val.len
+            if depth <= 0
+                if depth < 0 or parens > 0
+                    return -1
+                end
+                return i + 1
+            end
+        else if t.kind == "(" and _is_fn_ty_at(p, i - 1)
+            parens += 1
+        else if t.kind == ")" and parens > 0
+            parens -= 1
+        else if not (t.kind in ["IDENT", "[", "]", "{", "}", ":", ",", ".", "?"] or t.kind == "KW" and t.val == "Nothing")
+            return -1
+        end
+    end
+    -1
+end
+
+// Is the `<` after the expression `id` the start of type arguments, as in `Box<Int>(1)` and `m.Box<Int>(1)`, and not less-than, as in
+// `f(LIMIT < x, y > (2))`? A name of this file has to be declared with `data`. What another file declares is not known here: there the name has to
+// look like a type (`m.Box`), and not like a constant (`m.MAX_SIZE`), and so do all the names between `<` and `>`.
+rule _ctor_args_at(p Parser, id Int) Bool
+    name = ""
+    own = true
+    when _expr_at(p, id).kind
+        ast.EIdent(nm) => name = nm
+        ast.EField(b, nm) =>
+            when _expr_at(p, b).kind
+                ast.EIdent(_) =>
+                    name = nm
+                    own = false
+                _ => return false
+            end
+        _ => return false
+    end
+    if not _type_like(name)
+        return false
+    end
+    to = _type_args_end(p, p.pos)
+    if to < 0 or to >= p.tokens.len or p.tokens[to].kind != "("
+        return false
+    end
+    if own and p.tokens.any(t => t.kind == "KW" and t.val in ["rule", "data"])
+        return (1..p.tokens.len).any(i => p.tokens[i].val == name and p.tokens[i - 1].kind == "KW" and p.tokens[i - 1].val == "data")
+    end
+    // the expression in an f-string comes without the rest of its file
+    if name.len == 1
+        return false
+    end
+    each i from p.pos..to
+        t = p.tokens[i]
+        is_mod = p.tokens[i + 1].kind == "." or t.val in ["rule", "action"]
+        if t.kind == "IDENT" and not is_mod and not _type_like(t.val)
+            return false
+        end
+    end
+    true
+end
+
+// A capital first, and not all capitals as in the name of a constant; one letter may be a type parameter.
+>> _type_like("Box") and _type_like("T") and _type_like("URLs") and not _type_like("LIMIT") and not _type_like("box") and not _type_like("MAX_2")
+rule _type_like(name Text) Bool
+    c = name[0]
+    c.is_letters and c == c.upper and (name.len == 1 or name != name.upper)
+end
+
 rule _read_type_str(p Parser) BlockParse
     // Reuse a lightweight parser returning [dummy] and storing text in EIdent; returns p + dummy
     t = _tok(p)
@@ -517,6 +624,14 @@ rule _read_type_str(p Parser) BlockParse
                 name = f"{name}.{nt.val}"
                 p = _bump(p)
             end
+        end
+        if _tok(p).kind == "OP" and _tok(p).val == "<"
+            ta = _read_type_args(p, name)
+            p = ta.p
+            if ta.args.is_empty
+                return BlockParse(p, [Int]())
+            end
+            name = ast.gen_data_ty(name, ta.args)
         end
         if _tok(p).kind == "?"
             p = _bump(p)
@@ -857,7 +972,8 @@ rule _try_skip_type_args(p Parser, strict Bool) Parser
     p
 end
 
-// Type arguments `<T>` follow only these names (json.parse<T>, csv.recs<T>, x.ask<T>); anywhere else `<` is less-than.
+// Type arguments `<T>` follow only these names (json.parse<T>, csv.recs<T>, x.ask<T>) and the name of a generic record (`_ctor_args_at`);
+// anywhere else `<` is less-than.
 rule _generic_callee(p Parser, id Int) Bool
     when _expr_at(p, id).kind
         ast.EField(_, nm) => return nm in ["parse", "recs", "ask"]
@@ -894,7 +1010,14 @@ rule _postfix_on(base ExprParse) ExprParse
             p = _err(p, _tok(p).line, "more than 200 `.name`, call, index or `?` steps in one chain; split it with a variable")
             return ExprParse(p, -1, false)
         end
-        if _tok(p).kind == "OP" and _tok(p).val == "<" and _generic_callee(p, cur)
+        if _tok(p).kind == "OP" and _tok(p).val == "<" and _ctor_args_at(p, cur)
+            ta = _read_type_args(p, "")
+            p = ta.p
+            if ta.args.is_empty
+                return ExprParse(p, -1, false)
+            end
+            targ_str = ta.args.join(", ")
+        else if _tok(p).kind == "OP" and _tok(p).val == "<" and _generic_callee(p, cur)
             old_pos = p.pos
             p2 = _try_skip_type_args(p, _builtin_generic_callee(p, cur))
             p.prog = p2.prog
@@ -907,6 +1030,15 @@ rule _postfix_on(base ExprParse) ExprParse
                     parts_t.add(">")
                 end
                 targ_str = parts_t.join("")
+                if (old_pos + 2..p2.pos).any(i => p.tokens[i].val == "<" and p.tokens[i - 1].val != "Cell")
+                    // `json.parse<Box<Int>>(..)`
+                    ta = _read_type_args(p, "")
+                    if ta.args.is_empty
+                        return ExprParse(ta.p, -1, false)
+                    end
+                    targ_str = ta.args.join(", ")
+                    p2 = ta.p
+                end
                 p = p2
             end
         end
@@ -1264,6 +1396,21 @@ rule _parse_primary(p Parser) ExprParse
         return _add_expr(ct.p, ast.EIdent(_expr_at(ct.p, ct.stmts[0]).ty), t.line)
     end
     if t.kind == "IDENT"
+        // a type in an expression: `[Box<Int>]()`, `{Text: m.Pair<Int, Text>}()`
+        lt = p.pos + 1
+        if _tok_at(p, 1).kind == "." and _tok_at(p, 2).kind == "IDENT"
+            lt += 2
+        end
+        if lt < p.tokens.len and p.tokens[lt].kind == "OP" and p.tokens[lt].val == "<"
+            to = _type_args_end(p, lt)
+            if to > 0 and to < p.tokens.len and p.tokens[to].kind in ["]", "}", ":", "?"]
+                gt = _read_type_str(p)
+                if gt.stmts.len == 0
+                    return ExprParse(gt.p, -1, false)
+                end
+                return _add_expr(gt.p, ast.EIdent(_expr_at(gt.p, gt.stmts[0]).ty), t.line)
+            end
+        end
         p = _bump(p)
         return _add_expr(p, ast.EIdent(t.val), t.line)
     end
@@ -2384,7 +2531,28 @@ rule _parse_data(p Parser) Parser
         return _skip_line(p)
     end
     name = nt.val
-    p = _line_end(_bump(p), "the `data " + name + "` line ends after the name; put {found} on the next line")
+    p = _bump(p)
+    tparams = [Text]()
+    if _tok(p).kind == "OP" and _tok(p).val == "<"
+        p = _bump(p)
+        while _tok(p).kind == "IDENT"
+            tparams.add(_tok(p).val)
+            p = _bump(p)
+            if _tok(p).kind != ","
+                break
+            end
+            p = _bump(p)
+        end
+        if not (_tok(p).kind == "OP" and _tok(p).val == ">")
+            p = _err(p, t.line, f"expected a type parameter name, `,` or `>` in `data {name}<..>`, found `{_tok(p).val}`; write `data {name}<T>`")
+            return _skip_line(p)
+        end
+        p = _bump(p)
+        if tparams.len == 0
+            p = _err(p, t.line, f"`data {name}<>` needs at least one type parameter, such as `data {name}<T>`")
+        end
+    end
+    p = _line_end(p, "the `data " + name + "` line ends after the name; put {found} on the next line")
     fields = [ast.FieldDecl]()
     while true
         p = _skip_nl(p)
@@ -2419,7 +2587,7 @@ rule _parse_data(p Parser) Parser
     else
         p = _err(p, t.line, f"expected `end` for `data {name}`{_missing_end_hint(p)}")
     end
-    p.prog.datas.add(ast.DataDecl(name, fields, t.line, end_ln))
+    p.prog.datas.add(ast.DataDecl(name, fields, t.line, end_ln, tparams))
     p
 end
 
@@ -2432,7 +2600,15 @@ rule _parse_choice(p Parser) Parser
         return _skip_line(p)
     end
     name = nt.val
-    p = _line_end(_bump(p), "the `choice " + name + "` line ends after the name; put {found} on the next line")
+    if _tok_at(p, 1).kind != "STR" and _tok_at(p, 1).val == "<"
+        p = _err(p, t.line, f"`choice {name}` cannot have type parameters, only a rule or a `data` record can; write the types in its variants (`Some(v Int)`)")
+        while not (_tok(p).kind in ["NL", "EOF"])
+            p = _bump(p)
+        end
+    else
+        p = _bump(p)
+    end
+    p = _line_end(p, "the `choice " + name + "` line ends after the name; put {found} on the next line")
     vars = [ast.VariantDecl]()
     while true
         p = _skip_nl(p)
@@ -3010,7 +3186,7 @@ rule parse(src Text) ast.ProgramAst
         if t.kind == "IDENT" and t.val == "native" and _tok_at(p, 1).kind == "IDENT" and _tok_at(p, 1).val == "handle" and _tok_at(p, 2).kind == "IDENT"
             seen_item = true
             hn = _tok_at(p, 2)
-            p.prog.datas.add(ast.DataDecl(hn.val, [ast.FieldDecl](), hn.line, hn.line))
+            p.prog.datas.add(ast.DataDecl(hn.val, [ast.FieldDecl](), hn.line, hn.line, [Text]()))
             p.prog.natives.add(f"handle {hn.val}")
             p = _skip_line(_bump(_bump(_bump(p))))
             continue

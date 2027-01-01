@@ -1,0 +1,7 @@
+data Box<>
+    val Int
+end
+
+rule main(sys)
+    sys.print("x")
+end

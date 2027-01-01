@@ -362,7 +362,7 @@ rule _rule_sig(r ast.RuleDecl) Text
     if r.err_ty != ""
         out += f" fails {r.err_ty}"
     end
-    out
+    ast.show_types(out)
 end
 
 rule _hover_text(prog ast.ProgramAst, name Text) Text
@@ -378,9 +378,13 @@ rule _hover_text(prog ast.ProgramAst, name Text) Text
         if d.name == name
             fs = [Text]()
             each fd from d.fields
-                fs.add(f"    {fd.name} {fd.ty}")
+                fs.add(f"    {fd.name} {ast.show_types(fd.ty)}")
             end
-            return f"```hua\ndata {d.name}\n{fs.join("\n")}\nend\n```"
+            tp = ""
+            if d.tparams.len > 0
+                tp = f"<{d.tparams.join(", ")}>"
+            end
+            return f"```hua\ndata {d.name}{tp}\n{fs.join("\n")}\nend\n```"
         end
     end
     each ch from prog.choices
@@ -392,7 +396,7 @@ rule _hover_text(prog ast.ProgramAst, name Text) Text
                 else
                     vfs = [Text]()
                     each fd from v.fields
-                        vfs.add(f"{fd.name} {fd.ty}")
+                        vfs.add(f"{fd.name} {ast.show_types(fd.ty)}")
                     end
                     vs.add(f"    {v.name}({vfs.join(", ")})")
                 end

@@ -1,0 +1,71 @@
+// Generic records in every place a type can stand: a choice, a constant, a rule value, an option, the failure of a result, a Cell.
+data Box<T>
+    val T
+end
+data Pair<A, B>
+    first A
+    second B
+end
+choice Shape
+    None
+    Held(b Box<Int>, ps [Pair<Text, Box<Float>>])
+end
+LIMIT = 4
+DEF = Box(3)
+DEFS = [Pair("a", 1), Pair("b", 2)]
+rule area(s Shape) Float
+    when s
+        None => 0.0
+        Held(b, ps) => Float(b.val) + ps[0].second.val
+    end
+end
+>> area(Held(Box(2), [Pair("x", Box(1.5))])) == 3.5
+>> DEF.val + LIMIT == 7
+>> DEFS[1].second == 2
+rule app(f Box<rule(Int) Int>, n Int) Int
+    f.val(n)
+end
+rule dbl(n Int) Int
+    n * 2
+end
+>> app(Box(dbl), 4) == 8
+>> app(Box((n Int) => n + 1), 4) == 5
+rule deep(x Box<Box<Box<[Text?]>>>) Int
+    x.val.val.val.len
+end
+>> deep(Box(Box(Box([Hold("a"), Absent])))) == 2
+rule look(o Box<Int>?) Int
+    when o
+        Hold(Box(v)) => v
+        Absent => 0
+    end
+end
+>> look(Hold(Box(5))) == 5
+>> look(Absent) == 0
+rule cellbox() Int
+    c = Box(Cell(1))
+    c.val.set(9)
+    d = c
+    d.val.get
+end
+>> cellbox() == 9
+rule try_it(ok Bool) Box<Int> fails Pair<Int, Text>
+    if ok
+        return Pass(Box(1))
+    end
+    Fail(Pair(4, "bad"))
+end
+>> try_it(false).is_fail
+>> try_it(true).or(Box(0)).val == 1
+rule grow(xs [Box<Int>]) [Box<Int>]
+    each i from 0..xs.len
+        xs[i].val += 1
+    end
+    xs
+end
+>> grow([Box(1), Box(2)]).map(b => b.val) == [2, 3]
+>> f"{Pair(Box(1), [Box("q")])}" == "Pair(first: Box(val: 1), second: [Box(val: \"q\")])"
+>> Text(Box(1.0)) != ""
+rule main(sys)
+    sys.print(f"{DEF} {Pair(1, {"a": Box(2)})}")
+end

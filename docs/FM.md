@@ -13,7 +13,7 @@
 <!-- desc: peritem map, keep, any, all, fold -->
 <!-- desc: rulevalues rules as values, callbacks -->
 <!-- desc: inline x => e, captured copies, action(..) -->
-<!-- desc: generics generic rules: rule f<T>(x T) T -->
+<!-- desc: generics generic rules, records: Box<T> -->
 <!-- desc: cell Cell<T>: one shared value that changes -->
 <!-- desc: sorting sort keys, desc, stable -->
 <!-- desc: maps maps {K: V}: get, remove, order -->
@@ -283,27 +283,27 @@ end
 >> longest(fs.fake({"a": "one\nthree\n"}), "a") == Pass(5)
 ```
 <!-- chunk: generics -->
-<!-- brief: - Generic rules: `rule first<T>(xs [T]) T?`, `rule get_or<K, V>(m {K: V}, k K, d V) V`. Type arguments are inferred from call arguments (`first([1, 2])`, `first([Int]())`). Monomorphized to specialized native code per concrete type; works across `use` modules. -->
-- Generic rules parameterize a rule over one or more types (`<T>`, `<K, V>`): type parameters can appear in parameter types, return/`fails` types, and empty collection constructors (`[T]()`, `{K: V}()`).
-- At each call site, type arguments are inferred from the arguments (`first([1, 2])` and `first([Int]())` both give an `Int?`). Conflicting types (e.g. `same(1, "a")`), shadowing existing types (`rule g<Int>`), or invalid operations inside an instantiated body are compile-time errors.
-- Each concrete instantiation is monomorphized at compile time into a specialized typed rule (zero runtime boxing overhead) and works across `use` modules (`util.first([1, 2])`).
+<!-- brief: - Generic rules and records: `rule first<T>(xs [T]) T?`, `data Pair<A, B>`. The arguments say the types (`first([1, 2])`, `Pair(1, "a")`) or you do (`first([Int]())`, `Box<[Int]>([])`); a written type names them all (`p Pair<Int, Text>`, `[Box<Int>]()`). Works across `use` modules. -->
+- A rule or a `data` record can take type parameters (`<T>`, `<K, V>`), used in its parameter, return, `fails` and field types and in `[T]()`, `{K: V}()`.
+- The arguments of a call give the types: `first([1, 2])`, `Pair(1, "a")`. When they do not, write them: `first([Int]())`, `Box<[Int]>([])`. Conflicts (`same(1, "a")`) and the name of an existing type as a parameter are errors.
+- A record type is written with its arguments (`b Box<Int>`, `m.Pair<Int, [Text]>?`); `Box<Int>` does not fit `Box<Float>`. In a pattern it is `Box(v)`. Each field uses its parameter; a record may hold its own type (`kids [Tree<T>]`).
 ```
+data Pair<A, B>
+    first A
+    second B
+end
+
+rule swap<A, B>(p Pair<A, B>) Pair<B, A>
+    Pair(first: p.second, second: p.first)
+end
+
 rule first<T>(xs [T]) T?
-    if xs.len == 0
-        return Absent
-    end
-    Hold(xs[0])
+    xs.get(0)
 end
 
-rule get_or<K, V>(m {K: V}, k K, d V) V
-    m.get(k).or(d)
-end
-
+>> swap(Pair(1, "a")).first == "a"
 >> first([10, 20]) == Hold(10)
->> first(["a", "b"]) == Hold("a")
 >> first([Int]()) == Absent
->> get_or({"a": 1}, "a", 0) == 1
->> get_or({"a": 1}, "z", 9) == 9
 ```
 <!-- chunk: cell -->
 <!-- brief: - `Cell<T>`: a place several rules share: `hits = Cell(0)`, `hits.get` (a copy), `hits.set(v)`. A copy of a Cell is the same Cell. `T` is plain data (no rule, capability, Cell or plugin handle such as an open database). It counts as a capability: an inline rule that captures one is an `action`; no `==`, print, map key, JSON or constant. -->

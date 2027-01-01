@@ -1,4 +1,5 @@
 use ast
+use checker
 
 data EmitCtx
     mod_name Text
@@ -288,8 +289,9 @@ rule _variant_field_names(prog ast.ProgramAst, name Text) Text
 end
 
 rule _has_data_field(ctx EmitCtx, ty Text, fname Text) Bool
+    bty = ast.gen_data_base(ty)
     each dd from ctx.prog.datas
-        if dd.name == ty
+        if dd.name == bty
             each fd from dd.fields
                 if fd.name == fname
                     return true
@@ -297,11 +299,11 @@ rule _has_data_field(ctx EmitCtx, ty Text, fname Text) Bool
             end
         end
     end
-    dot = ty.index_of(".")
+    dot = bty.index_of(".")
     when dot
         Hold(di) =>
-            mname = ty[0..di]
-            dname = ty[di + 1..ty.len]
+            mname = bty[0..di]
+            dname = bty[di + 1..bty.len]
             if ctx.mods.contains(mname)
                 mp = ctx.mods[mname]
                 each dd from mp.datas
@@ -318,7 +320,7 @@ rule _has_data_field(ctx EmitCtx, ty Text, fname Text) Bool
             // a record that came back from a call into another module is typed by its bare name: look in every module
             each mk from ctx.mods.keys
                 each dd2 from ctx.mods[mk].datas
-                    if dd2.name == ty
+                    if dd2.name == bty
                         each fd2 from dd2.fields
                             if fd2.name == fname
                                 return true
@@ -333,8 +335,9 @@ end
 
 // Compile-time 0-based field index of `fname` in record type `ty`, or -1 when unknown or ambiguous across modules.
 rule _data_field_idx(ctx EmitCtx, ty Text, fname Text) Int
+    bty = ast.gen_data_base(ty)
     each dd from ctx.prog.datas
-        if dd.name == ty
+        if dd.name == bty
             each i from 0..dd.fields.len
                 if dd.fields[i].name == fname
                     return i
@@ -343,11 +346,11 @@ rule _data_field_idx(ctx EmitCtx, ty Text, fname Text) Int
             return -1
         end
     end
-    dot = ty.index_of(".")
+    dot = bty.index_of(".")
     when dot
         Hold(di) =>
-            mname = ty[0..di]
-            dname = ty[di + 1..ty.len]
+            mname = bty[0..di]
+            dname = bty[di + 1..bty.len]
             if ctx.mods.contains(mname)
                 mp = ctx.mods[mname]
                 each dd from mp.datas
@@ -366,7 +369,7 @@ rule _data_field_idx(ctx EmitCtx, ty Text, fname Text) Int
             hits = 0
             each mk from ctx.mods.keys
                 each dd2 from ctx.mods[mk].datas
-                    if dd2.name == ty
+                    if dd2.name == bty
                         hits += 1
                         each i from 0..dd2.fields.len
                             if dd2.fields[i].name == fname
@@ -439,6 +442,38 @@ rule _choice_variant_tag(ctx EmitCtx, sty Text, pmod Text, pname Text) Int
     -1
 end
 
+// The type `ty`, as written in module `sc`, with a module before each name.
+rule _shape_full(ctx EmitCtx, sc Text, ty Text) Text
+    when _prog_of(ctx, sc)
+        Hold(pr) => checker.full_ty(sc, pr, ty)
+        Absent => ty
+    end
+end
+
+// How a shape names the type `ty` of module `sc`. A generic record goes by its full name (`m.Box<[m.Item]>`), the key of its own record.
+rule _shape_name(ctx EmitCtx, sc Text, ty Text) Text
+    if ty.contains("(=")
+        return ast.show_types(_shape_full(ctx, sc, ty))
+    end
+    ty
+end
+
+// The shape of the generic record type `ty` (a full name): its name there and its fields.
+rule _shape_instance(ctx EmitCtx, ty Text) ast.DataDecl
+    base = ast.gen_data_base(ty).split(".")
+    fields = [ast.FieldDecl]()
+    when _prog_of(ctx, base[0])
+        Hold(pr) =>
+            each dd from pr.datas
+                if dd.name == base.last.or("")
+                    fields = checker.instance_fields(base[0], pr, dd, ast.gen_data_args(ty))
+                end
+            end
+        Absent => _ = 0
+    end
+    ast.DataDecl(ast.show_types(ty), fields, 0, 0, [])
+end
+
 // Shape descriptor for json.parse<T> / csv.recs<T>: one record per reachable data type or choice variant, joined by ";".
 // `D|key|Name|field|type|...` for a data type, `V|key|Choice|Variant|field|type|...` for a choice variant; key is module.Name.
 rule _prog_of(ctx EmitCtx, mname Text) ast.ProgramAst?
@@ -466,6 +501,22 @@ rule _shape_defs(ctx EmitCtx, root Text) Text
             if w in ["Int", "Float", "Text", "Bool", "Nothing"]
                 continue
             end
+            if ast.is_gen_data_ty(w)
+                inst = _shape_instance(ctx, _shape_full(ctx, sc, w))
+                key = inst.name
+                if key in seen or inst.fields.is_empty
+                    continue
+                end
+                seen.add(key)
+                out += "D|" + key + "|" + key.split("<")[0].split(".").last.or("")
+                each fd from inst.fields
+                    out += "|" + fd.name + "|" + ast.show_types(fd.ty)
+                    queue.add(fd.ty)
+                    scopes.add(sc)
+                end
+                out += ";"
+                continue
+            end
             mname = sc
             dname = w
             dot = w.index_of(".")
@@ -487,7 +538,7 @@ rule _shape_defs(ctx EmitCtx, root Text) Text
                             seen.add(key)
                             out += "D|" + key + "|" + dname
                             each fd from dd.fields
-                                out += "|" + fd.name + "|" + fd.ty
+                                out += "|" + fd.name + "|" + _shape_name(ctx, mname, fd.ty)
                                 queue.add(fd.ty)
                                 scopes.add(mname)
                             end
@@ -500,7 +551,7 @@ rule _shape_defs(ctx EmitCtx, root Text) Text
                             each vd from cd.variants
                                 out += "V|" + key + "|" + dname + "|" + vd.name
                                 each fd from vd.fields
-                                    out += "|" + fd.name + "|" + fd.ty
+                                    out += "|" + fd.name + "|" + _shape_name(ctx, mname, fd.ty)
                                     queue.add(fd.ty)
                                     scopes.add(mname)
                                 end
@@ -612,7 +663,7 @@ end
 
 rule _shape_call(ctx EmitCtx, cfunc Text, arg Text, tname Text) Text
     defs = _shape_defs(ctx, tname)
-    f"{cfunc}({arg}, \"{_esc_c(tname)}\", \"{_esc_c(ctx.mod_name)}\", \"{_esc_c(defs)}\")"
+    f"{cfunc}({arg}, \"{_esc_c(_shape_name(ctx, ctx.mod_name, tname))}\", \"{_esc_c(ctx.mod_name)}\", \"{_esc_c(defs)}\")"
 end
 
 rule _emit_data_args(ctx EmitCtx, tmod Text, dname Text, dd ast.DataDecl, args [Int], arg_names [Text]) Text
@@ -633,7 +684,11 @@ rule _emit_data_args(ctx EmitCtx, tmod Text, dname Text, dd ast.DataDecl, args [
         end
         dargs.add(f"\"{fnm}\"")
         if aidx >= 0
-            dargs.add(_checked(ctx, args[aidx], dd.fields[fi].ty, _v_slot(ctx, tmod, dd.fields[fi].ty, args[aidx], f"field {dname}.{fnm}", _emit_expr(ctx, args[aidx]))))
+            sty = dd.fields[fi].ty
+            if dd.tparams.len > 0
+                sty = ""   // the whole record is tested, with its type arguments
+            end
+            dargs.add(_checked(ctx, args[aidx], dd.fields[fi].ty, _v_slot(ctx, tmod, sty, args[aidx], f"field {dname}.{fnm}", _emit_expr(ctx, args[aidx]))))
         else
             dargs.add("hua_nothing()")
         end
@@ -3098,12 +3153,12 @@ end
 
 // Plain-scalar module-local `data` record (1..8 fields, all Int/Float/Bool): eligible for flat C struct representation.
 rule _flat_data(prog ast.ProgramAst, ty Text) ast.DataDecl?
-    if ty == "" or ty == "?" or ty.contains(".") or ty.contains("[") or ty.contains("{") or ty.contains("!") or ty.ends_with("?")
+    if ty == "" or ty == "?" or ty.contains(".") or ty.contains("[") or ty.contains("{") or ty.contains("!") or ty.contains("<") or ty.ends_with("?")
         return Absent
     end
     each dd from prog.datas
         if dd.name == ty
-            if dd.fields.len < 1 or dd.fields.len > 8
+            if dd.tparams.len > 0 or dd.fields.len < 1 or dd.fields.len > 8
                 return Absent
             end
             each fd from dd.fields
@@ -5868,9 +5923,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             end
                         end
                         each dd from ctx.prog.datas
-                            if dd.name == tname
+                            if dd.name == ast.gen_data_base(tname)
                                 dfs = _shape_defs(ctx, tname)
-                                return f"hua_ai_ask_as({be}, {_emit_expr(ctx, args[0])}, \"{_esc_c(tname)}\", \"{_esc_c(ctx.mod_name)}\", \"{_esc_c(dfs)}\")"
+                                return f"hua_ai_ask_as({be}, {_emit_expr(ctx, args[0])}, \"{_esc_c(_shape_name(ctx, ctx.mod_name, tname))}\", \"{_esc_c(ctx.mod_name)}\", \"{_esc_c(dfs)}\")"
                             end
                         end
                         if vstrs.len > 0
@@ -6697,15 +6752,16 @@ end
 
 // The fields of the record `ty` (this module's or a used one's `mod.Name`); none when the name is not a `data` type.
 rule _data_fields(ctx EmitCtx, ty Text) [ast.FieldDecl]
+    bty = ast.gen_data_base(ty)
     each dd from ctx.prog.datas
-        if dd.name == ty
+        if dd.name == bty
             return dd.fields
         end
     end
-    di = ty.index_of(".").or(-1)
-    if di > 0 and ctx.mods.contains(ty[0..di])
-        each md from ctx.mods[ty[0..di]].datas
-            if md.name == ty[di + 1..ty.len]
+    di = bty.index_of(".").or(-1)
+    if di > 0 and ctx.mods.contains(bty[0..di])
+        each md from ctx.mods[bty[0..di]].datas
+            if md.name == bty[di + 1..bty.len]
                 return md.fields
             end
         end
@@ -9265,7 +9321,12 @@ rule _v_table(bundle ast.ModuleBundle) Text
         end
         each d from m.prog.datas
             decls += f"    {{'D', \"{mn}\", \"{d.name}\", \"{d.name}\", {at}, {d.fields.len}}},\n"
-            each f from d.fields
+            // a type parameter is written `$0`, `$1`: the type that uses the record says which type it is
+            fs = d.fields
+            if d.tparams.len > 0
+                fs = checker.instance_fields(m.name, m.prog, d, (0..d.tparams.len).map(i => f"${i}"))
+            end
+            each f from fs
                 fields += f"    {{\"{f.name}\", \"{_esc_c(f.ty)}\"}},\n"
             end
             at += d.fields.len

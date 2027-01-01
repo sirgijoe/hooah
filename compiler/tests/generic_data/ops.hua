@@ -1,0 +1,182 @@
+data Box<T>
+    val T
+end
+
+data Pair<A, B>
+    first A
+    second B
+end
+
+data Tree<T>
+    val T
+    kids [Tree<T>]
+end
+
+data Link<T>
+    val T
+    next Link<T>?
+end
+
+data P
+    x Int
+end
+
+choice Shape
+    Dot(at Box<Int>)
+    Line(ends Pair<P, P>)
+end
+
+// `when`, with the fields bound and matched, and nested
+rule sum(p Pair<Int, Int>) Int
+    when p
+        Pair(a, b) => a + b
+    end
+end
+>> sum(Pair(1, 2)) == 3
+
+rule kind(p Pair<Int?, Text>) Text
+    when p
+        Pair(Hold(n), t) => f"{n + 1}{t}"
+        Pair(Absent, t) => t
+    end
+end
+>> kind(Pair(Hold(1), "a")) == "2a"
+>> kind(Pair<Int?, Text>(Absent, "a")) == "a"
+
+rule deep(b Box<Box<P>>) Int
+    when b
+        Box(Box(p)) => p.x
+    end
+end
+>> deep(Box(Box(P(4)))) == 4
+
+rule shape(s Shape) Int
+    when s
+        Dot(b) => b.val
+        Line(Pair(a, b)) => a.x + b.x
+    end
+end
+>> shape(Dot(Box(3))) == 3
+>> shape(Line(Pair(P(1), P(2)))) == 3
+
+// equality and membership
+>> Box(1) == Box(1)
+>> Box(1) != Box(2)
+>> Box([1]) == Box([1])
+>> Pair(1, "a") == Pair(1, "a") and Pair(1, "a") != Pair(1, "b")
+>> Box(2) in [Box(1), Box(2)] and not (Box(3) in [Box(1)])
+>> [Box(1), Box(2)].index_of(Box(2)) == Hold(1)
+
+// sorting by a field, lists, maps
+>> [Box(3), Box(1)].sorted(b => b.val) == [Box(1), Box(3)]
+>> [Box("b"), Box("a")].sorted(b => b.val).map(b => b.val) == ["a", "b"]
+>> [Box(3), Box(1)].map(b => b.val).sum == 4
+>> [Box(3), Box(1)].keep(b => b.val > 2).len == 1
+
+rule in_maps() Int
+    m = {Text: Box<[Int]>}()
+    m["a"] = Box([1])
+    m["a"].val.add(5)
+    m2 = {"k": Pair(1, [Box(2)])}
+    m2["k"].second[0].val = 9
+    m2["k"].second.add(Box(1))
+    m["a"].val.sum + m2["k"].second[0].val + m2["k"].second.len
+end
+>> in_maps() == 17
+
+// a copy is a copy
+rule copies() Text
+    a = Box([1])
+    b = a
+    b.val.add(2)
+    c = Pair(1, Box(1))
+    d = c
+    d.second.val = 5
+    d.first += 1
+    f"{a.val} {b.val} {c.first} {c.second.val} {d.first} {d.second.val}"
+end
+>> copies() == "[1] [1, 2] 1 1 2 5"
+
+rule bump(b Box<Int>) Int
+    c = b
+    c.val += 1
+    c.val
+end
+rule by_value() Text
+    b = Box(1)
+    n = bump(b)
+    f"{b.val} {n}"
+end
+>> by_value() == "1 2"
+
+// printing
+>> f"{Box(1)}" == "Box(val: 1)"
+>> f"{Pair("a", [1])}".len > 0
+
+// one that holds itself
+rule count<T>(t Tree<T>) Int
+    n = 1
+    each k from t.kids
+        n += count(k)
+    end
+    n
+end
+>> count(Tree(1, [Tree(2, [Tree<Int>(3, [])]), Tree<Int>(4, [])])) == 4
+
+rule last<T>(l Link<T>) T
+    at = l
+    while true
+        when at.next
+            Hold(n) => at = n
+            Absent => return at.val
+        end
+    end
+    at.val
+end
+>> last(Link("a", Hold(Link<Text>("b", Absent)))) == "b"
+
+// arithmetic on the fields uses their real types
+>> Box(7).val div 2 == 3
+>> Box(7.0).val / 2.0 == 3.5
+>> Box(1.5).val + 1.0 == 2.5
+>> Pair(1, 2.0).second + 1.0 == 3.0
+>> Box<Float>(1).val / 2.0 == 0.5
+
+rule wants(b Box<Float>) Float
+    b.val / 2.0
+end
+>> wants(Box(1)) == 0.5
+
+rule from_want() Box<[Int]>
+    Box([])
+end
+>> from_want().val.len == 0
+
+rule opt(b Box<Int>?) Int
+    b.or(Box(8)).val
+end
+>> opt(Absent) == 8
+>> opt(Hold(Box(1))) == 1
+
+rule res(ok Bool) Box<Int> fails Box<Text>
+    if ok
+        return Pass(Box(1))
+    end
+    Fail(Box("no"))
+end
+rule res_text(ok Bool) Text
+    when res(ok)
+        Pass(b) => f"{b.val + 1}"
+        Fail(e) => e.val + "!"
+    end
+end
+>> res_text(true) == "2" and res_text(false) == "no!"
+
+rule use_it(f rule(Box<Int>) Int) Int
+    f(Box(2))
+end
+>> use_it(b => b.val * 3) == 6
+
+rule main(sys)
+    sys.print(f"{Box(1)} {Pair("a", [1])}")
+end

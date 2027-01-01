@@ -338,7 +338,7 @@
   - Helpers take capabilities (`fs.Files`, `io.Out`), never `sys`. Tests: `>> expr` or `>> (args) == expected` above `rule`. Tools (`hua help`): `outline`, `context`, `impact`, `slice`, `deps`, `search`, `status`, `new`, `diagnose`, `patch`, `rename`, `check`, `test`, `fm`.
 
 ## FM Containers & Sorting
-- Generic rules: `rule first<T>(xs [T]) T?`, `rule get_or<K, V>(m {K: V}, k K, d V) V`. Type arguments are inferred from call arguments (`first([1, 2])`, `first([Int]())`). Monomorphized to specialized native code per concrete type; works across `use` modules.
+- Generic rules and records: `rule first<T>(xs [T]) T?`, `data Pair<A, B>`. The arguments say the types (`first([1, 2])`, `Pair(1, "a")`) or you do (`first([Int]())`, `Box<[Int]>([])`); a written type names them all (`p Pair<Int, Text>`, `[Box<Int>]()`). Works across `use` modules.
 #### topic cell
 ## FM Core (Always Loaded)
 - **Syntax & Blocks:**

@@ -1,0 +1,38 @@
+// the other module of uses.hua
+data Box<T>
+    val T
+end
+
+data Pair<A, B>
+    first A
+    second B
+end
+
+data Item
+    name Text
+end
+
+data Shelf<T>
+    label Item
+    boxes [Box<T>]
+end
+
+rule wrap<T>(x T) Box<T>
+    Box(x)
+end
+
+rule open<T>(b Box<T>) T
+    b.val
+end
+
+rule ints() Box<Int>
+    Box(7)
+end
+
+rule shelf<T>(name Text, xs [T]) Shelf<T>
+    Shelf(Item(name), xs.map((x T) => Box(x)))
+end
+
+rule named(n Text) Box<Item>
+    Box(Item(n))
+end

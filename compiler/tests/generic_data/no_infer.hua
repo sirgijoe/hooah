@@ -1,0 +1,8 @@
+data Queue<T>
+    items [T]
+end
+
+rule main(sys)
+    q = Queue([])
+    sys.print(q.items.len)
+end

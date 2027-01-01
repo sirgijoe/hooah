@@ -352,7 +352,11 @@ rule outline_prog(prog ast.ProgramAst, with_tests Bool) [Text]
         each df from d.fields
             dfields.add(f"{df.name} {ast.show_types(df.ty)}")
         end
-        es.add(Entry(d.line, f"data {d.name}({dfields.join(", ")})"))
+        dtp = ""
+        if d.tparams.len > 0
+            dtp = f"<{d.tparams.join(", ")}>"
+        end
+        es.add(Entry(d.line, f"data {d.name}{dtp}({dfields.join(", ")})"))
     end
     each c from prog.choices
         vs = [Text]()
@@ -810,7 +814,11 @@ rule _ref_lines(bundle ast.ModuleBundle, tmod Text, idents [Text], ty_strs [Text
                 end
             end
             if hit
-                dlines = [f"data {pfx}{d.name}  // {_where(lm.name, lm.file, entry_label)}:{d.line}"]
+                dtp2 = ""
+                if d.tparams.len > 0
+                    dtp2 = f"<{d.tparams.join(", ")}>"
+                end
+                dlines = [f"data {pfx}{d.name}{dtp2}  // {_where(lm.name, lm.file, entry_label)}:{d.line}"]
                 each df from d.fields
                     dlines.add(f"    {df.name} {ast.show_types(df.ty)}")
                 end
@@ -2076,7 +2084,7 @@ rule fm_pick(src Text) FmPick
                 need.add("result")
             else if t.val == "rule" and nxt.kind == "("
                 need.add("rulevalues")
-            else if t.val == "rule" and i + 2 < all.len and all[i + 2].kind == "<"
+            else if t.val in ["rule", "data"] and i + 2 < all.len and all[i + 2].val == "<"
                 need.add("generics")
             else if t.val == "use"
                 need.add("use")
@@ -2980,7 +2988,7 @@ rule fm_for_topics(words Text, valid [Text]) [Text]
     syn = {"file": "fs", "files": "fs", "folder": "fs", "folders": "fs", "directory": "fs", "dict": "maps", "dictionary": "maps", "hashmap": "maps",
         "error": "result", "errors": "result", "fail": "result", "fails": "result", "optional": "result", "option": "result", "help": "commands", "random": "rand", "regexp": "regex", "sorted": "sorting",
         "string": "text", "strings": "text", "float": "round", "floats": "round", "decimal": "round", "record": "data", "records": "data",
-        "enum": "data", "match": "when", "command": "proc", "process": "proc", "subprocess": "proc", "stdin": "io", "input": "io", "clock": "time",
+        "enum": "data", "match": "when", "command": "proc", "process": "proc", "run": "proc", "subprocess": "proc", "stdin": "io", "input": "io", "clock": "time",
         "struct": "data", "web": "http", "request": "http", "socket": "net", "tcp": "net", "byte": "bytes", "base64": "bytes", "events": "event", "timer": "event", "pipe": "local", "microphone": "sound", "midi": "sound"}
     res = [Text]()
     w = ""
@@ -3065,6 +3073,7 @@ end
 >> fm_for_topics("Sort the rows, then parse JSON", ["sorting", "json", "use"]) == ["sorting", "json"]
 >> fm_for_topics("read a csv file; useful", ["fs", "csv", "use"]) == ["csv", "fs"]
 >> fm_for_topics("nothing", ["net"]) == [Text]()
+>> fm_for_topics("run a program and read its output", ["fs", "proc"]) == ["proc"]
 
 // 1.11: `outline` lines of private rules (`_name`) that nothing else in the file names (calls, rule values, f-string holes) end in ` [unused]`.
 rule mark_unused(src Text, prog ast.ProgramAst, lines [Text]) [Text]

@@ -2965,3 +2965,46 @@ pass	compiler/tests/l4/sys_font_fallback.hua
 reject	compiler/tests/messages/proc_run_removed.hua	use `.run_shell(cmd)`
 reject	compiler/tests/messages/unknown_eq_empty.hua	cannot compare values whose types are not known
 reject	compiler/tests/messages/unknown_index_empty.hua	cannot index a value whose type is not known
+# generic records: `data Box<T>` (also compiler/tests/generics/generic_data.hua)
+support	compiler/tests/generic_data/boxes.hua
+support	compiler/tests/generic_data/less_consts.hua
+pass	compiler/tests/generic_data/ops.hua
+pass	compiler/tests/generic_data/uses.hua
+pass	compiler/tests/generic_data/less_than.hua
+pass	compiler/tests/generic_data/json_csv.hua
+pass	compiler/tests/generic_data/places.hua
+reject	compiler/tests/generic_data/no_arity.hua	`Pair<A, B>` takes 2 type argument(s), found 1
+reject	compiler/tests/generic_data/no_bare.hua	`Box` needs its type arguments
+reject	compiler/tests/generic_data/no_plain.hua	data `P` has no type parameters
+reject	compiler/tests/generic_data/no_plain_ctor.hua	data `P` has no type parameters
+reject	compiler/tests/generic_data/no_infer.hua	cannot infer type parameter `T` of `data Queue`
+reject	compiler/tests/generic_data/no_unknown.hua	unknown type `U`
+reject	compiler/tests/generic_data/no_unknown_arg.hua	unknown type `Wrong`
+reject	compiler/tests/generic_data/no_twice.hua	lists type parameter `T` twice
+reject	compiler/tests/generic_data/no_shadow.hua	shadows an existing type
+reject	compiler/tests/generic_data/no_unused.hua	type parameter `T` of data `Box` is used by no field
+reject	compiler/tests/generic_data/no_grows.hua	ever larger types
+reject	compiler/tests/generic_data/no_mixed.hua	field `val` of `Box<Int>` is Int, found Text
+reject	compiler/tests/generic_data/no_cmp.hua	field `val` of `Box<Int>` is Int, found Text
+reject	compiler/tests/generic_data/no_list.hua	Box<Text>
+reject	compiler/tests/generic_data/no_field.hua	Int
+reject	compiler/tests/generic_data/no_targ.hua	Text
+reject	compiler/tests/generic_data/no_key.hua	a map key must be Text or Int, found Float in field `m` of `Cache<Float, Int>`
+reject	compiler/tests/generic_data/no_key_ctor.hua	a map key must be Text or Int, found [Int]
+reject	compiler/tests/generic_data/no_both.hua	cannot be both `Int` and `Text`
+reject	compiler/tests/generic_data/no_result.hua	not a result that may have failed
+reject	compiler/tests/generic_data/no_empty.hua	needs at least one type parameter
+reject	compiler/tests/generic_data/no_badparam.hua	expected a type parameter name
+reject	compiler/tests/generic_data/no_cap_eq.hua	holds a capability (`fs.Files`)
+reject	compiler/tests/generic_data/no_cap_cell.hua	a Cell holds plain data only
+reject	compiler/tests/generic_data/no_cap_json.hua	holds a capability
+reject	compiler/tests/generic_data/no_when_case.hua	Int
+reject	compiler/tests/generic_data/no_binder.hua	returns Int on this path, expected Text
+reject	compiler/tests/generic_data/no_nofield.hua	value
+reject	compiler/tests/generic_data/no_arith.hua	Text
+reject	compiler/tests/generic_data/no_choice.hua	`choice Opt` cannot have type parameters, only a rule or a `data` record can
+reject	compiler/tests/plugins/plugin_generic_cap/entry.hua	takes `[Box<fs.Files>]` in rule `peek` but plugin.json needs only []; add "fs" to needs
+support	compiler/tests/plugins/plugin_generic_cap/plugins/demo/FM-demo.md
+support	compiler/tests/plugins/plugin_generic_cap/plugins/demo/demo.hua
+support	compiler/tests/plugins/plugin_generic_cap/plugins/demo/plugin.json
+pass	compiler/tests/generics/generic_data.hua

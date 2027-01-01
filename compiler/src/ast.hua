@@ -15,6 +15,7 @@ data DataDecl
     fields [FieldDecl]
     line Int
     end_line Int
+    tparams [Text]
 end
 
 data ChoiceDecl
@@ -403,37 +404,94 @@ rule rule_ty_parts(t Text) RuleTy
     RuleTy(parts, ret, err, is_action)
 end
 
-// Every rule type and `Cell` type inside the text `msg` as the user writes it: `rule(Int) Bool`, `Cell<Int>`, and `(rule(Int) Bool)?` when it is an option.
+// A generic record type is kept as one word too: `Pair<Int, [Text]>` is `Pair(=Int|<Text>)`, and `m.Pair(=..)` for the `Pair` of module `m`.
+>> is_gen_data_ty("Box(=Int)") and is_gen_data_ty("m.Pair(=Int|<Text>)")
+>> not is_gen_data_ty("Cell(=Int)") and not is_gen_data_ty("rule(=Int)") and not is_gen_data_ty("Box") and not is_gen_data_ty("[Box(=Int)]") and not is_gen_data_ty("Box(=Int)?")
+rule is_gen_data_ty(t Text) Bool
+    if not t.ends_with(")")
+        return false
+    end
+    at = t.index_of("(=").or(0)
+    if at == 0 or t.starts_with("rule(=") or t.starts_with("Cell(=") or _close_paren(t, 0) != t.len - 1
+        return false
+    end
+    not t[0..at].chars.any(c => c in ["[", "{", "!", "?", "(", " "])
+end
+
+// `m.Pair` of `m.Pair(=Int|<Text>)`; any other type as it is.
+>> gen_data_base("m.Pair(=Int|<Text>)") == "m.Pair" and gen_data_base("[Int]") == "[Int]"
+rule gen_data_base(t Text) Text
+    if is_gen_data_ty(t)
+        return t[0..t.index_of("(=").or(0)]
+    end
+    t
+end
+
+>> gen_data_args("m.Pair(=Int|<Text>)") == ["Int", "[Text]"] and gen_data_args("Box(=Box(=<Int>))") == ["Box(=<Int>)"]
+>> gen_data_args("Int") == []
+rule gen_data_args(t Text) [Text]
+    if not is_gen_data_ty(t)
+        return []
+    end
+    rt = rule_ty_parts("rule" + t[t.index_of("(=").or(0)..t.len])
+    first = rt.ret
+    if rt.err != ""
+        first += "!" + rt.err
+    end
+    [first].concat(rt.params)
+end
+
+>> gen_data_ty("Pair", ["Int", "[Text]"]) == "Pair(=Int|<Text>)" and gen_data_ty("Box", ["Box(=Int)"]) == "Box(=Box(=Int))"
+rule gen_data_ty(base Text, args [Text]) Text
+    if args.is_empty
+        return base
+    end
+    base + rule_ty(args[1..args.len], args[0], "").after("rule")
+end
+
+// Every rule type, `Cell` type and generic record type inside the text `msg` as the user writes it: `rule(Int) Bool`, `Cell<Int>`, `m.Pair<Int, Text>`, and `(rule(Int) Bool)?` when it is an option.
 >> show_types("expects rule(=Bool|Int), found [rule(=Int^Text|<Int>)]") == "expects rule(Int) Bool, found [rule([Int]) Int fails Text]"
 >> show_types("rule(=Int)? and rule(=Nothing|rule(=Int~))") == "(rule() Int)? and rule(rule() Int?)"
 >> show_types("a stray rule(= stays") == "a stray rule(= stays"
 >> show_types("found rule(=*Nothing|Text)") == "found action(Text)"
 >> show_types("`Cell(=<Int>)?` and rule(=Int|Cell(=Text))") == "`Cell<[Int]>?` and rule(Cell<Text>) Int"
+>> show_types("`m.Pair(=Int|Box(=<Int>))?` has no (=x) and f(=x)") == "`m.Pair<Int, Box<[Int]>>?` has no (=x) and f(=x)"
 rule show_types(msg Text) Text
-    if not has_rule_ty(msg) and not msg.contains("Cell(=")
+    if not msg.contains("(=")
         return msg
     end
     out = ""
     rest = msg
     while true
-        at = rest.index_of("rule(=").or(-1)
-        cell_at = rest.index_of("Cell(=").or(-1)
-        is_cell = cell_at >= 0 and (at < 0 or cell_at < at)
-        if is_cell
-            at = cell_at
-        end
+        at = rest.index_of("(=").or(-1)
         if at < 0
             break
         end
-        out = out + rest[0..at]
-        rest = rest[at..rest.len]
-        to = _close_paren(rest, 0)
+        from_at = at
+        while from_at > 0 and (rest[from_at - 1].is_letters or rest[from_at - 1].is_digits or rest[from_at - 1] in ["_", "."])
+            from_at -= 1
+        end
+        head = rest[from_at..at]
+        cap = head.split(".").last.or("")
+        to = _close_paren(rest, at)
         if to < 0
             break
         end
-        rt = rule_ty_parts(rest[0..to + 1])
-        if is_cell
-            out = out + "Cell<" + show_types(rt.ret) + ">"
+        if head != "rule" and (cap == "" or cap[0] != cap[0].upper or not cap[0].is_letters)
+            out = out + rest[0..at + 2]
+            rest = rest[at + 2..rest.len]
+            continue
+        end
+        out = out + rest[0..from_at]
+        rt = rule_ty_parts("rule" + rest[at..to + 1])
+        rest = rest[from_at..rest.len]
+        to -= from_at
+        if head != "rule"
+            first = rt.ret
+            if rt.err != ""
+                first += " fails " + rt.err
+            end
+            out = out + head + "<" + show_types([first].concat(rt.params).join(", ")) + ">"
             rest = rest[to + 1..rest.len]
             continue
         end

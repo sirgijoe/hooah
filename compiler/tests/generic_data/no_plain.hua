@@ -1,0 +1,11 @@
+data P
+    x Int
+end
+
+rule f(p P<Int>) Int
+    p.x
+end
+
+rule main(sys)
+    sys.print("x")
+end

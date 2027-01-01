@@ -1,0 +1,8 @@
+data Two<T>
+    a T
+    b T
+end
+
+rule main(sys)
+    sys.print(Two(1, "a").a)
+end

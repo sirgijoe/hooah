@@ -101,6 +101,14 @@ rule _cap_named(caps {Text: Text}, modn Text, uses [Text], t Text) Text
             c = "rule"
         else if w == "hash.State"
             c = "state"
+        else if ast.is_gen_data_ty(w)
+            c = _cap_named(caps, modn, uses, ast.gen_data_base(w))
+            each ga from ast.gen_data_args(w)
+                ca = _cap_named(caps, modn, uses, ga)
+                if _cap_rank(ca) > _cap_rank(c)
+                    c = ca
+                end
+            end
         else if caps.contains(w)
             c = caps[w]
         else if caps.contains(modn + "." + w)
@@ -297,6 +305,9 @@ end
 
 // The type text `fty` of a field of a record of type `bt` (`mod.Rec`), as the code outside that module reads it.
 rule _field_ty_from(env Env, bt Text, fty Text) Text
+    if ast.is_gen_data_ty(bt)
+        return fty   // `_lookup_data_in_mods` did it: the type arguments are already names of this module
+    end
     dot = bt.index_of(".")
     when dot
         Hold(di) =>
@@ -689,6 +700,12 @@ rule _type_compat(got Text, want Text) Bool
     end
     if want == "Option?"
         return _is_opt(got)
+    end
+    // a generic record fits only one with the same type arguments; one not known yet (in a rule's first check) fits any
+    if ast.is_gen_data_ty(got) and ast.gen_data_base(got) == ast.gen_data_base(want)
+        ga = ast.gen_data_args(got)
+        wa = ast.gen_data_args(want)
+        return ga.len == wa.len and (0..ga.len).all(i => ga[i] == wa[i] or _has_unknown(f"[{ga[i]}]") or _has_unknown(f"[{wa[i]}]"))
     end
     // L3: a rule may be passed where an action is wanted (it holds nothing); an action never fits a rule
     if ast.is_action_ty(want)
@@ -1139,7 +1156,45 @@ rule _std_mod_fns(m Text) [Text]
     fns
 end
 
+// The type `fty`, written in the declaration of the generic record `dd`, for the record type `ty` (`Box(=Int)`): each type parameter replaced.
+rule _for_instance(dd ast.DataDecl, ty Text, fty Text) Text
+    args = ast.gen_data_args(ty)
+    if args.is_empty or args.len != dd.tparams.len
+        return fty
+    end
+    subs = {Text: Text}()
+    each i from 0..args.len
+        subs[dd.tparams[i]] = args[i]
+    end
+    _subst_ty(fty, subs)
+end
+
+// The fields of the generic record `dd` of module `modn` for the type arguments `args`, each type with its module (for `_shape_defs` of codegen).
+rule instance_fields(modn Text, mp ast.ProgramAst, dd ast.DataDecl, args [Text]) [ast.FieldDecl]
+    ty = ast.gen_data_ty(dd.name, args)
+    dd.fields.map(f => ast.FieldDecl(f.name, _for_instance(dd, ty, _qualify_ty(modn, mp, f.ty))))
+end
+
+// The type `t`, written in module `modn`, with its module before each name that this module declares.
+rule full_ty(modn Text, mp ast.ProgramAst, t Text) Text
+    _qualify_ty(modn, mp, t)
+end
+
+// The record type `ty`: of this module, `mod.Name`, or one that a used module declares. The fields of a generic one (`m.Box(=Int)`) have the types
+// they have in that instance, as they read from here.
 rule _lookup_data_in_mods(env Env, ty Text) ast.DataDecl?
+    if ast.is_gen_data_ty(ty)
+        base = ast.gen_data_base(ty)
+        when _lookup_data_in_mods(env, base)
+            Hold(dd) =>
+                if dd.tparams.len != ast.gen_data_args(ty).len
+                    return Absent
+                end
+                fields = dd.fields.map(f => ast.FieldDecl(f.name, _for_instance(dd, ty, _field_ty_from(env, base, f.ty))))
+                return Hold(ast.DataDecl(dd.name, fields, dd.line, dd.end_line, []))
+            Absent => return Absent
+        end
+    end
     if env.datas.contains(ty)
         return Hold(env.datas[ty])
     end
@@ -1232,6 +1287,9 @@ end
 >> not _has_unknown("{Text: [Int]?}")
 >> not _has_unknown("[m.MyOption?]")
 rule _has_unknown(t Text) Bool
+    if t.contains("(=") and t.words("[]{}:?!, ").any(w => ast.gen_data_args(w).any(a => a == "?" or _has_unknown(a)))
+        return true
+    end
     if not t.contains("?")
         return false
     end
@@ -1536,6 +1594,17 @@ rule _case_place_ty(env Env, mod Text, name Text, i Int) Text
     _stdlib_variant_field_ty(mod, name)
 end
 
+// The type `place` of a place of a pattern over a value of type `ty`: the type parameters of a generic record get their types.
+rule _in_head(env Env, ty Text, place Text) Text
+    if not ast.is_gen_data_ty(ty)
+        return place
+    end
+    when _lookup_data_in_mods(env, ast.gen_data_base(ty))
+        Hold(dd) => _for_instance(dd, ty, place)
+        Absent => place
+    end
+end
+
 // Every case of a value of type `ty`, in declaration order; empty for a type that is open (Int, Text, a list) or not known.
 rule _ty_cases(env Env, ty Text) [PatCase]
     out = [PatCase]()
@@ -1560,13 +1629,13 @@ rule _ty_cases(env Env, ty Text) [PatCase]
             names = [rec]
         end
     end
-    if mod == "" and names.len > 0 and not env.choices.contains(ty) and not env.datas.contains(ty)
+    if mod == "" and names.len > 0 and not env.choices.contains(ty) and not env.datas.contains(ast.gen_data_base(ty))
         mod = ty[0..ty.index_of(".").or(0)]
     end
     each nm from names
         tys = [Text]()
         each i from 0.._pattern_arity(env, ast.ArmNode(mod, nm, [Text](), [Int](), 0, "", [ast.PatNode]()))
-            tys.add(_case_place_ty(env, mod, nm, i))
+            tys.add(_in_head(env, ty, _case_place_ty(env, mod, nm, i)))
         end
         out.add(PatCase(mod, nm, tys))
     end
@@ -1729,7 +1798,7 @@ rule _arm_place_ty(prog ast.ProgramAst, env Env, head Int, head_ty Text, arm ast
     end
     arm_mod = _arm_mod(env, arm, head_ty)
     if arm_mod == "" or env.mods.contains(arm_mod) or arm_mod in ["json", "fs", "ai", "regex", "http", "net", "gzip", "event"]
-        return _case_place_ty(env, arm_mod, arm.pat_name, i)
+        return _in_head(env, head_ty, _case_place_ty(env, arm_mod, arm.pat_name, i))
     end
     "?"
 end
@@ -4051,9 +4120,10 @@ rule _ty_has_bytes(env Env, t Text, depth Int) Bool
         return false
     end
     each w from t.words("[]{}:?!, ")
-        if w == "Bytes"
+        if w == "Bytes" or ast.gen_data_args(w).any(a => _ty_has_bytes(env, a, depth + 1))
             return true
         end
+        w = ast.gen_data_base(w)
         if env.datas.contains(w)
             each fd from env.datas[w].fields
                 if _ty_has_bytes(env, fd.ty, depth + 1)
@@ -5258,7 +5328,7 @@ rule _arm_inline_hint(arm ast.ArmNode) Text
     ""
 end
 
-// Is this expression (or something inside it) an open literal (`[]`, `{}`, `Absent`) that can take a type from its slot?
+// Is this expression (or something inside it) an open literal (`[]`, `{}`, `Absent`) or a new generic record (`Box(..)`), which can take a type from its slot?
 rule _is_open_lit(prog ast.ProgramAst, id Int) Bool
     if id < 0 or id >= prog.exprs.len
         return false
@@ -5284,6 +5354,9 @@ rule _is_open_lit(prog ast.ProgramAst, id Int) Bool
             end
         ast.EIdent(nm) => return nm == "Absent"
         ast.ECall(c, args, _) =>
+            if prog.datas.any(d => d.tparams.len > 0 and _is_ident(prog, c, d.name))
+                return true
+            end
             if args.len == 1 and c >= 0 and c < prog.exprs.len
                 when prog.exprs[c].kind
                     ast.EIdent(cn) => return cn in ["Hold", "Pass", "Fail"] and _is_open_lit(prog, args[0])
@@ -5333,6 +5406,25 @@ rule _slot_ty(fields [ast.FieldDecl], name Text, ai Int) Text
     ""
 end
 
+// The type `slot` of a field as a constructor call of the record `dd` wants it. For a generic record the type arguments come from the call
+// (`Box<Int>(..)`) or from the place the record goes to; "" when neither says and the field depends on them.
+rule _ctor_slot(dd ast.DataDecl, name Text, slot Text, args [Int], names [Text], want Text) Text
+    targs = ast.gen_data_args(want)
+    if ast.gen_data_base(want) != name
+        targs = []
+    end
+    if names.len > args.len and names[args.len] != ""
+        targs = _split_top_type_args(names[args.len])
+    end
+    if targs.len == dd.tparams.len
+        return _for_instance(dd, ast.gen_data_ty(name, targs), slot)
+    end
+    if _has_tparam(slot, dd.tparams)
+        return ""
+    end
+    slot
+end
+
 // The type an argument of a call is expected to have, for an inline rule in it; "" when nothing says. For a list method the text starts
 // with `~item ` or `~fold `: the rule may not hold a capability. The receiver is checked already.
 rule _arg_want(prog ast.ProgramAst, env Env, callee Int, args [Int], names [Text], ai Int, want Text) Text
@@ -5349,7 +5441,7 @@ rule _arg_want(prog ast.ProgramAst, env Env, callee Int, args [Int], names [Text
                 return ""
             end
             if env.datas.contains(cn)
-                return _slot_ty(env.datas[cn].fields, aname, ai)
+                return _ctor_slot(env.datas[cn], cn, _slot_ty(env.datas[cn].fields, aname, ai), args, names, want)
             end
             if env.variant_to_choice.contains(cn)
                 each lv from env.choices[env.variant_to_choice[cn]].variants
@@ -5390,7 +5482,7 @@ rule _arg_want(prog ast.ProgramAst, env Env, callee Int, args [Int], names [Text
                 end
                 each md from mp.datas
                     if md.name == m
-                        raw = _slot_ty(md.fields, aname, ai)
+                        return _ctor_slot(md, f"{modn}.{m}", _qualify_ty(modn, mp, _slot_ty(md.fields, aname, ai)), args, names, want)
                     end
                 end
                 each mc from mp.choices
@@ -6193,7 +6285,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ast.EMap(_, _) => v_want = "~json"
                         _ => _ = 0
                     end
-                else if _has_inline(prog, vs[i]) or _is_open_lit(prog, vs[i])
+                else if _has_inline(prog, vs[i]) or _is_open_lit(prog, vs[i]) or _builds_generic(prog, env, vs[i])
                     v_want = _map_val_type(want)
                 end
                 prog = _check_expr(prog, env, vs[i], v_want)
@@ -6987,7 +7079,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 a_want = ""
                 if _has_inline(prog, a)
                     a_want = _arg_want(prog, env, callee, args, arg_names, ai0, want)
-                else if _is_open_lit(prog, a)
+                else if _is_open_lit(prog, a) or _builds_generic(prog, env, a)
                     aw0 = _arg_want(prog, env, callee, args, arg_names, ai0, want)
                     if aw0 != "" and not aw0.starts_with("~") and not _has_tparam(aw0, _callee_tparams(prog, env, callee))
                         a_want = aw0
@@ -7152,6 +7244,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if args.len > 0 and args.len != dd.fields.len
                             prog.errors.add(f"line {ln}: data `{cname}` has {dd.fields.len} fields, found {args.len}{_ctor_count_hint(cname, dd.fields, args.len, arg_names)}")
                         end
+                        dinst = _inst_data_ctor(prog, env, ln, cname, dd, args, arg_names, want)
+                        prog = dinst.prog
+                        if dinst.ty == "?"
+                            args = []   // said already
+                        end
+                        dd = dinst.dd
                         each ai from 0..args.len
                             if ai < arg_names.len and arg_names[ai] != ""
                                 anm = arg_names[ai]
@@ -7167,8 +7265,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             end
                         end
                         named_args = false
-                        each an from arg_names
-                            if an != ""
+                        each ai_na from 0..args.len
+                            if ai_na < arg_names.len and arg_names[ai_na] != ""
                                 named_args = true
                             end
                         end
@@ -7177,17 +7275,17 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 fc = _ty_class(dd.fields[ai].ty)
                                 ac = _ty_class(prog.exprs[args[ai]].ty)
                                 if fc != "" and ac != "" and fc != ac
-                                    prog.errors.add(f"line {ln}: field `{dd.fields[ai].name}` of `{cname}` is {dd.fields[ai].ty}, found {prog.exprs[args[ai]].ty}")
+                                    prog.errors.add(f"line {ln}: field `{dd.fields[ai].name}` of `{dinst.ty}` is {dd.fields[ai].ty}, found {prog.exprs[args[ai]].ty}")
                                 end
                             end
                         end
                         if args.len > 0 and args.len == dd.fields.len
-                            prog = _check_ctor_types(prog, ln, cname, dd.fields, args, arg_names, (not named_args))
+                            prog = _check_ctor_types(prog, ln, dinst.ty, dd.fields, args, arg_names, (not named_args))
                             if not named_args
-                                prog = _check_ctor_swap(prog, ln, cname, dd.fields, args)
+                                prog = _check_ctor_swap(prog, ln, dinst.ty, dd.fields, args)
                             end
                         end
-                        ty = cname
+                        ty = dinst.ty
                     else if env.variant_to_choice.contains(cname)
                         ty = env.variant_to_choice[cname]
                         named_ok = true
@@ -7475,18 +7573,21 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                         end
                                     end
                                     q_named = false
-                                    each qan from arg_names
-                                        if qan != ""
+                                    each qai from 0..args.len
+                                        if qai < arg_names.len and arg_names[qai] != ""
                                             q_named = true
                                         end
                                     end
-                                    if args.len > 0 and args.len == md.fields.len
-                                        prog = _check_ctor_types(prog, ln, f"{mname_mod}.{mname}", _qual_fields(mname_mod, mp, md.fields), args, arg_names, false)
+                                    qd = ast.DataDecl(md.name, _qual_fields(mname_mod, mp, md.fields), md.line, md.end_line, md.tparams)
+                                    qdinst = _inst_data_ctor(prog, env, ln, f"{mname_mod}.{mname}", qd, args, arg_names, want)
+                                    prog = qdinst.prog
+                                    if args.len > 0 and args.len == qdinst.dd.fields.len
+                                        prog = _check_ctor_types(prog, ln, qdinst.ty, qdinst.dd.fields, args, arg_names, false)
                                         if not q_named
-                                            prog = _check_ctor_swap(prog, ln, f"{mname_mod}.{mname}", md.fields, args)
+                                            prog = _check_ctor_swap(prog, ln, qdinst.ty, qdinst.dd.fields, args)
                                         end
                                     end
-                                    ty = f"{mname_mod}.{mname}"
+                                    ty = qdinst.ty
                                     matched = true
                                 end
                             end
@@ -8268,6 +8369,23 @@ rule _open_ty(t Text) Bool
     t == "Option?" or t.contains("[?]") or t.contains("[Option?]") or t.contains("{?: ?}") or t.contains("{?}")
 end
 
+// Does the expression make a generic record (`Box(..)`, `m.Box(..)`)? The place it goes to may say its type arguments.
+rule _builds_generic(prog ast.ProgramAst, env Env, id Int) Bool
+    when prog.exprs[id].kind
+        ast.ECall(callee, _, _) =>
+            when prog.exprs[callee].kind
+                ast.EIdent(nm) => return env.datas.contains(nm) and env.datas[nm].tparams.len > 0
+                ast.EField(b, nm) =>
+                    when prog.exprs[b].kind
+                        ast.EIdent(m) => return env.mods.contains(m) and env.mods[m].datas.any(d => d.name == nm and d.tparams.len > 0)
+                        _ => return false
+                    end
+                _ => return false
+            end
+        _ => return false
+    end
+end
+
 // Is the expression an item of a list or map that is still open (`m["a"]` after `m = {}`)?
 rule _open_item(prog ast.ProgramAst, id Int) Bool
     when prog.exprs[id].kind
@@ -8729,7 +8847,8 @@ rule _stdlib_variant_field_ty(pmod Text, name Text) Text
 end
 
 // Is `ty` a record type (of this module, or `mod.Name` of another one)? Its name is the one pattern a `when` over it may use.
-rule _data_head_name(env Env, ty Text) Text
+rule _data_head_name(env Env, full Text) Text
+    ty = ast.gen_data_base(full)
     if env.datas.contains(ty)
         return ty
     end
@@ -9306,7 +9425,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
         when st.kind
             ast.SAssign(target, op, val) =>
                 v_want = ""
-                if _has_inline(prog, val) or _is_open_lit(prog, val)
+                if _has_inline(prog, val) or _is_open_lit(prog, val) or _builds_generic(prog, env, val)
                     v_want = _target_ty(prog, env, target)
                 end
                 prog = _check_expr(prog, env, val, v_want)
@@ -9507,7 +9626,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 prog = _check_order_assign(prog, env, st.line, target, op, val)
             ast.SExpr(ex) =>
                 x_want = ""
-                if (_has_inline(prog, ex) and ast.has_rule_ty(ret_ty)) or (is_last and ret_ty != "" and ret_ty != "Nothing" and _is_open_lit(prog, ex))
+                if (_has_inline(prog, ex) and ast.has_rule_ty(ret_ty)) or (is_last and ret_ty != "" and ret_ty != "Nothing" and (_is_open_lit(prog, ex) or _builds_generic(prog, env, ex)))
                     x_want = ret_ty   // the last value of a rule that returns a rule or typed collection/option
                 end
                 prog = _check_expr(prog, env, ex, x_want)
@@ -9768,6 +9887,14 @@ rule _subst_ty(ty Text, subs {Text: Text}) Text
         end
         return res_t
     end
+    if ast.is_gen_data_ty(t)
+        gargs = ast.gen_data_args(t)
+        ngargs = [Text]()
+        each ga from gargs
+            ngargs.add(_subst_ty(ga, subs))
+        end
+        return ast.gen_data_ty(ast.gen_data_base(t), ngargs)
+    end
     t
 end
 
@@ -9838,6 +9965,16 @@ rule _unify_ty(pat Text, actual Text, tparams [Text], ur UnifyRes, ln Int, rname
             ur = _unify_ty(prt.ret, art.ret, tparams, ur, ln, rname)
             if prt.err != "" and art.err != ""
                 ur = _unify_ty(prt.err, art.err, tparams, ur, ln, rname)
+            end
+        end
+        return ur
+    end
+    if ast.is_gen_data_ty(p) and ast.is_gen_data_ty(a) and ast.gen_data_base(p) == ast.gen_data_base(a)
+        pga = ast.gen_data_args(p)
+        aga = ast.gen_data_args(a)
+        if pga.len == aga.len
+            each gi from 0..pga.len
+                ur = _unify_ty(pga[gi], aga[gi], tparams, ur, ln, rname)
             end
         end
         return ur
@@ -10389,6 +10526,88 @@ rule _mono_instantiate(src ast.ProgramAst, dst ast.ProgramAst, rd ast.RuleDecl, 
     dst
 end
 
+data DataInstRes
+    prog ast.ProgramAst
+    dd ast.DataDecl
+    ty Text
+end
+
+rule _inst_data_ctor(prog ast.ProgramAst, env Env, ln Int, dname Text, dd ast.DataDecl, args [Int], arg_names [Text], want Text) DataInstRes
+    if dd.tparams.len == 0
+        if arg_names.len > args.len and arg_names[args.len] != ""
+            prog.errors.add(f"line {ln}: data `{dname}` has no type parameters")
+        end
+        return DataInstRes(prog, dd, dname)
+    end
+    ur = UnifyRes({Text: Text}(), [Text]())
+    if arg_names.len > args.len and arg_names[args.len] != ""
+        targs = _split_top_type_args(arg_names[args.len])
+        if targs.len != dd.tparams.len
+            prog.errors.add(f"line {ln}: `{dname}<{dd.tparams.join(", ")}>` takes {dd.tparams.len} type argument(s), found {targs.len}")
+            return DataInstRes(prog, dd, "?")
+        end
+        each ti from 0..dd.tparams.len
+            uw = _unknown_type_name(env, targs[ti])
+            if uw != ""
+                prog.errors.add(f"line {ln}: {_unknown_type_msg(env, uw, f"in type argument of `{dname}`")}")
+                return DataInstRes(prog, dd, "?")
+            end
+            ur.subs[dd.tparams[ti]] = targs[ti]
+        end
+    else
+        if ast.is_gen_data_ty(want) and ast.gen_data_base(want) == dname
+            wargs = ast.gen_data_args(want)
+            if wargs.len == dd.tparams.len
+                each wi from 0..dd.tparams.len
+                    if _known_ty(wargs[wi])
+                        ur.subs[dd.tparams[wi]] = wargs[wi]
+                    end
+                end
+            end
+        end
+        // with the types said by the place it goes to, the arguments are only checked against them (an Int may go into a Float field)
+        said = ur.subs.len == dd.tparams.len
+        each ai from 0..args.len
+            anm = ""
+            if ai < arg_names.len
+                anm = arg_names[ai]
+            end
+            fty = _slot_ty(dd.fields, anm, ai)
+            if fty != "" and not said
+                aty = prog.exprs[args[ai]].ty
+                ur = _unify_ty(fty, aty, dd.tparams, ur, ln, dname)
+            end
+        end
+        each ue from ur.errs
+            prog.errors.add(ue)
+        end
+    end
+    resolved = [Text]()
+    ok = ur.errs.len == 0
+    each tp from dd.tparams
+        if not ur.subs.contains(tp) or not (_known_ty(ur.subs[tp]) or ur.subs[tp] == "Nothing")
+            if env.cur_rule.starts_with("__genpre__")
+                resolved.add("?")
+            else
+                prog.errors.add(f"line {ln}: cannot infer type parameter `{tp}` of `data {dname}`; write the types: `{dname}<{dd.tparams.map(_ => "Int").join(", ")}>(..)` (or the ones you mean)")
+                ok = false
+            end
+        else
+            resolved.add(ur.subs[tp])
+        end
+    end
+    if not ok
+        return DataInstRes(prog, dd, "?")
+    end
+    nfields = [ast.FieldDecl]()
+    each fd from dd.fields
+        nfields.add(ast.FieldDecl(fd.name, _subst_ty(fd.ty, ur.subs)))
+    end
+    ity = ast.gen_data_ty(dname, resolved)
+    prog = _instance_errs(prog, env, ln, ity, "")
+    DataInstRes(prog, ast.DataDecl(dd.name, nfields, dd.line, dd.end_line, [Text]()), ity)
+end
+
 rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, args [Int], arg_names [Text], rd ast.RuleDecl, src ast.ProgramAst, src_mod Text, ln Int) MonoCallRes
     dname = rd.name
     if src_mod != ""
@@ -10430,6 +10649,22 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
         end
     end
     each tp from rd.tparams
+        if not ur.subs.contains(tp) and env.cur_rule.starts_with("__genpre__")
+            // the first check of a generic rule does not know its own type parameters, so neither what it calls with them (itself, for one)
+            each tq from rd.tparams
+                if not ur.subs.contains(tq)
+                    ur.subs[tq] = "?"
+                end
+            end
+            gty = rd.ret_ty
+            if rd.err_ty != ""
+                gty += "!" + rd.err_ty
+            end
+            if src_mod != ""
+                gty = _qualify_ty(src_mod, src, gty)
+            end
+            return MonoCallRes(prog, _subst_ty(gty, ur.subs))
+        end
         if not ur.subs.contains(tp)
             prog.errors.add(f"line {ln}: cannot infer type parameter `{tp}` of `{dname}`; pass a typed value (e.g. `[Int]()`)")
             return MonoCallRes(prog, "?")
@@ -10761,7 +10996,51 @@ rule _type_errs(prog ast.ProgramAst, env Env, ln Int, t Text, where Text) ast.Pr
             each part from rt.params.concat([rt.ret, rt.err])
                 prog = _type_errs(prog, env, ln, part, where)
             end
+        else
+            each part from ast.gen_data_args(w)
+                prog = _type_errs(prog, env, ln, part, where)
+            end
+            if ast.is_gen_data_ty(w)
+                prog = _instance_errs(prog, env, ln, w, where)
+            end
         end
+    end
+    prog
+end
+
+// What the type arguments of the generic record type `t` make of its fields, at any depth: a map key or a set item that is not Text or Int, or
+// a record that holds itself with ever larger arguments (`data Nest<T>` with a field `Nest<[T]>?`), which has no end.
+rule _instance_errs(prog ast.ProgramAst, env Env, ln Int, t Text, where Text) ast.ProgramAst
+    pending = [t]
+    at = 0
+    while at < pending.len
+        if at > 200
+            prog.errors.add(f"line {ln}: `{t}`{where} holds records of ever larger types, without an end; a record that holds itself does so with its own type parameters")
+            return prog
+        end
+        when _lookup_data_in_mods(env, pending[at])
+            Hold(dd) =>
+                each fd from dd.fields
+                    bad = _bad_key_in(fd.ty)
+                    if bad != ""
+                        k = bad[0..bad.len - 1]
+                        fwhere = f" in field `{fd.name}` of `{pending[at]}`{where}"
+                        why = _bad_item_msg(k, fwhere)
+                        if bad.ends_with(":")
+                            why = _bad_key_msg(env, k, fwhere)
+                        end
+                        prog.errors.add(f"line {ln}: {why}")
+                        return prog
+                    end
+                    each w from fd.ty.words("[]{}:?!, ")
+                        if ast.is_gen_data_ty(w) and not (w in pending)
+                            pending.add(w)
+                        end
+                    end
+                end
+            Absent => _ = 0
+        end
+        at += 1
     end
     prog
 end
@@ -10820,7 +11099,13 @@ rule _not_plain(prog ast.ProgramAst, env Env, modn Text, t Text, seen {Text}) Te
         if w in CELL_PLAIN or ast.has_rule_ty(w)
             continue
         end
-        bad = _named_not_plain(prog, env, modn, w, seen)
+        each ga from ast.gen_data_args(w)
+            bad_a = _not_plain(prog, env, modn, ga, seen)
+            if bad_a != ""
+                return bad_a
+            end
+        end
+        bad = _named_not_plain(prog, env, modn, ast.gen_data_base(w), seen)
         if bad != ""
             return bad
         end
@@ -11339,6 +11624,26 @@ rule _unknown_type_name(env Env, t Text) Text
             end
             continue
         end
+        gargs = ast.gen_data_args(w)
+        when _lookup_data_in_mods(env, ast.gen_data_base(w))
+            Hold(gdd) =>
+                if gdd.tparams.len != gargs.len
+                    return w
+                end
+            Absent =>
+                if gargs.len > 0
+                    return w
+                end
+        end
+        if gargs.len > 0
+            each ga from gargs
+                ug = _unknown_type_name(env, ga)
+                if ug != ""
+                    return ug
+                end
+            end
+            continue
+        end
         if ast.is_rule_ty(w)
             rt = ast.rule_ty_parts(w)
             each inner from rt.params.concat([rt.ret, rt.err])
@@ -11495,6 +11800,22 @@ rule _unknown_type_msg(env Env, w Text, where Text) Text
     if w == "Cell"
         return f"`Cell` needs the type it holds {where}: write `Cell<Int>`"
     end
+    when _lookup_data_in_mods(env, ast.gen_data_base(w))
+        Hold(gd) =>
+            n = ast.gen_data_args(w).len
+            if gd.tparams.is_empty
+                return f"data `{ast.gen_data_base(w)}` has no type parameters, so write it without `<..>` {where}"
+            end
+            shown = f"`{ast.gen_data_base(w)}<{gd.tparams.join(", ")}>`"
+            if n == 0
+                return f"`{w}` needs its type arguments {where}: {shown} with a type for each of them"
+            end
+            return f"{shown} takes {gd.tparams.len} type argument(s), found {n} {where}"
+        Absent => _ = 0
+    end
+    if ast.is_gen_data_ty(w)
+        w = ast.gen_data_base(w)
+    end
     if w.starts_with("Cell<")
         return f"`{w}` {where}: a Cell is a shared place, not data, so it cannot be read from text; read the plain value and make the Cell from it: `Cell(v)`"
     end
@@ -11647,13 +11968,28 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
 
     // every type name in a field, a variant payload, a parameter or a return type must exist
     each ud from prog.datas
+        dd_subs = {Text: Text}()
+        seen_dtp = [Text]()
+        each dtp from ud.tparams
+            if dtp in ["Int", "Float", "Bool", "Text", "Bytes", "Nothing", "Buffer", "System", "Cell", "Option", "Result"] or env.datas.contains(dtp) or env.choices.contains(dtp) or env.variant_to_choice.contains(dtp)
+                prog.errors.add(f"line {ud.line}: type parameter `{dtp}` of data `{ud.name}` shadows an existing type; choose another name like `T`")
+            else if dtp in seen_dtp
+                prog.errors.add(f"line {ud.line}: data `{ud.name}` lists type parameter `{dtp}` twice")
+            end
+            seen_dtp.add(dtp)
+            if not ud.fields.any(f => _has_tparam(f.ty, [dtp]))
+                prog.errors.add(f"line {ud.line}: type parameter `{dtp}` of data `{ud.name}` is used by no field; remove it")
+            end
+            dd_subs[dtp] = "Int"
+        end
         each uf from ud.fields
-            uw = _unknown_type_name(env, uf.ty)
+            ufty = _subst_ty(uf.ty, dd_subs)
+            uw = _unknown_type_name(env, ufty)
             if uw != ""
                 uwhere = f"in field `{uf.name}` of `{ud.name}`"
                 prog.errors.add(f"line {ud.line}: {_unknown_type_msg(env, uw, uwhere)}")
             end
-            prog = _type_errs(prog, env, ud.line, uf.ty, f" (field `{uf.name}` of `{ud.name}`)")
+            prog = _type_errs(prog, env, ud.line, ufty, f" (field `{uf.name}` of `{ud.name}`)")
         end
     end
     each uc from prog.choices
@@ -11801,7 +12137,7 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
                 grenv = env
                 grenv.cur_rule = "__genpre__" + r.name
                 each gtp2 from r.tparams
-                    grenv.datas[gtp2] = ast.DataDecl(gtp2, [ast.FieldDecl](), r.line, r.line)
+                    grenv.datas[gtp2] = ast.DataDecl(gtp2, [ast.FieldDecl](), r.line, r.line, [Text]())
                 end
                 grenv.cur_ret = _subst_ty(r.ret_ty, gsubs)
                 grenv.cur_err = _subst_ty(r.err_ty, gsubs)
@@ -12231,6 +12567,7 @@ rule _copy_noun(prog ast.ProgramAst, mods {Text: ast.ProgramAst}, ty Text) Text
     if nn != "" and nn != "text"
         return nn
     end
+    ty = ast.gen_data_base(ty)
     if prog.datas.any(d => d.name == ty)
         return "record"
     end

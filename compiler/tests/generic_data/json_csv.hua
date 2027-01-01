@@ -1,0 +1,55 @@
+use json
+use csv
+use boxes
+
+data P
+    x Int
+end
+
+data Page<T>
+    items [T]
+    next Text?
+    by {Text: T}
+end
+
+data Wrap
+    page Page<P>
+    b boxes.Box<P>
+end
+
+rule page(t Text) Text
+    when json.parse<Page<P>>(t)
+        Pass(p) => f"{p.items.map(i => i.x)} {p.next} {p.by.len}"
+        Fail(e) => e.message
+    end
+end
+>> page("{\"items\": [{\"x\": 1}, {\"x\": 2}], \"by\": {}}") == "[1, 2] Absent 0"
+>> page("{\"items\": [{\"y\": 1}], \"by\": {}}").contains("x")
+
+rule wrap(t Text) Text
+    when json.parse<Wrap>(t)
+        Pass(w) => f"{w.page.items.len} {w.b.val.x}"
+        Fail(e) => e.message
+    end
+end
+>> wrap("{\"page\": {\"items\": [], \"by\": {}}, \"b\": {\"val\": {\"x\": 4}}}") == "0 4"
+
+rule shelf(t Text) Text
+    when json.parse<boxes.Shelf<P>>(t)
+        Pass(s) => f"{s.label.name} {s.boxes[0].val.x}"
+        Fail(e) => e.message
+    end
+end
+>> shelf("{\"label\": {\"name\": \"n\"}, \"boxes\": [{\"val\": {\"x\": 4}}]}") == "n 4"
+>> json.parse<[boxes.Pair<Int, [Text]>]>("[{\"first\": 1, \"second\": [\"a\"]}]").is_pass
+>> json.emit(boxes.Pair(1, [P(2)])) == "{\"first\":1,\"second\":[{\"x\":2}]}"
+
+data Row<T>
+    name Text
+    n T
+end
+>> csv.recs<Row<Int>>("name,n\na,1\n").is_pass
+
+rule main(sys)
+    sys.print(page("x"))
+end

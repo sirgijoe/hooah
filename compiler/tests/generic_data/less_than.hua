@@ -1,0 +1,46 @@
+// `<` after a capitalized name is less-than unless the name is a generic record
+use less_consts
+
+LIMIT = 5
+A = 1
+B = 9
+
+data Box<T>
+    val T
+end
+
+rule two(a Bool, b Bool) Int
+    if a
+        return 10
+    end
+    if b
+        return 1
+    end
+    0
+end
+
+>> two(LIMIT < A, B > (2)) == 1
+>> two(LIMIT < 6, B > (20)) == 10
+>> two(A < LIMIT, B > (2)) == 10
+>> two(less_consts.LIMIT < A, B > (2)) == 1
+>> two(less_consts.LIMIT < less_consts.LOW, B > (20)) == 0
+>> [LIMIT < A, B > (2)] == [false, true]
+>> [A < B, B > LIMIT] == [true, true]
+>> Box<Int>(2).val == 2
+>> Box<[Int]>([2]).val[0] < 3 and A < B
+>> Box(1).val < B
+
+rule loc(n Int) Int
+    N = n
+    two(N < A, B > (2))
+end
+>> loc(3) == 1
+
+rule par(N Int, Cap Int) Int
+    two(N < A, Cap > (2))
+end
+>> par(3, 4) == 1
+
+rule main(sys)
+    sys.print(two(LIMIT < A, B > (2)))
+end

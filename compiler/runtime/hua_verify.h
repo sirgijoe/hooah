@@ -33,7 +33,7 @@ typedef struct { char kind; const char* mod; const char* name; const char* varia
 #else
 
 enum { VK_UNKNOWN, VK_ANY, VK_INT, VK_FLOAT, VK_NUM, VK_BOOL, VK_TEXT, VK_BYTES, VK_NOTHING, VK_LIST, VK_SET, VK_MAP, VK_OPT, VK_RES,
-       VK_RESANY, VK_JSON, VK_RULE, VK_CELL, VK_BUFFER, VK_NAMED, VK_CAP, VK_STD, VK_NONAME };
+       VK_RESANY, VK_JSON, VK_RULE, VK_CELL, VK_BUFFER, VK_PARAM, VK_NAMED, VK_CAP, VK_STD, VK_NONAME };
 typedef struct HuaVTy HuaVTy;
 struct HuaVTy {
     int k;
@@ -41,9 +41,12 @@ struct HuaVTy {
     HuaVTy* b;
     const char* mod;    /* the module whose names the type uses (VK_NAMED: the module that declares it) */
     char* name;
-    int cap;
+    int cap;            /* VK_PARAM: which type argument; VK_NAMED: how many there are */
+    HuaVTy** args;      /* the type arguments of a generic record, `Box(=Int)` */
 };
-typedef struct { bool slot; int64_t items; int64_t budget; bool cut; bool unknown; char want[120]; char found[160]; char path[120]; } HuaVRun;
+/* what the type parameters of the record being tested are, and where those types were written: `kids [Tree<T>]` */
+typedef struct HuaVEnv { const HuaVTy* of; const struct HuaVEnv* up; } HuaVEnv;
+typedef struct { const HuaVEnv* env; bool slot; int64_t items; int64_t budget; bool cut; bool unknown; char want[120]; char found[160]; char path[120]; } HuaVRun;
 
 static HuaVTy* hv_new(int k, const char* mod) {
     HuaVTy* t = (HuaVTy*)calloc(1, sizeof *t);
@@ -92,6 +95,30 @@ static HuaVTy* hv_name(char* nm, const char* mod) {
     return t;
 }
 static HuaVTy* hv_type(const char** p, const char* mod);
+/* the arguments of `Box(=Int|<Text>)`, from the `(` on: inside one the marks ? ! [ ] { } and `: ` are written ~ ^ < > / \ ; (not in a deeper bracket) */
+static const char* hv_args(HuaVTy* t, const char* s, const char* mod) {
+    size_t n = strlen(s), k = 0;
+    char* one = (char*)malloc(2 * n + 1);
+    int depth = 1;
+    if (!one) { fprintf(stderr, "hua_verify: out of memory\n"); exit(1); }
+    for (s += 2; *s && depth > 0; s++) {
+        if (*s == '(') depth++; else if (*s == ')') depth--;
+        if (depth == 0 || (depth == 1 && *s == '|')) {
+            const char* p = one;
+            one[k] = 0; k = 0;
+            HuaVTy** more = (HuaVTy**)realloc(t->args, (size_t)(t->cap + 1) * sizeof *more);
+            if (!more) { fprintf(stderr, "hua_verify: out of memory\n"); exit(1); }
+            t->args = more;
+            t->args[t->cap++] = hv_type(&p, mod);
+            continue;
+        }
+        const char* at = depth == 1 ? strchr("~^<>/\\", *s) : NULL;
+        if (depth == 1 && *s == ';') { one[k++] = ':'; one[k++] = ' '; }
+        else one[k++] = at ? "?![]{}"[at - "~^<>/\\"] : *s;
+    }
+    free(one);
+    return s;
+}
 static HuaVTy* hv_part(const char** p, const char* mod) {
     const char* s = *p;
     HuaVTy* t;
@@ -112,6 +139,9 @@ static HuaVTy* hv_part(const char** p, const char* mod) {
         int depth = 0;
         t = hv_new(*s == 'C' ? VK_CELL : VK_RULE, mod);
         for (; *s; s++) { if (*s == '(') depth++; else if (*s == ')' && --depth == 0) { s++; break; } }
+    } else if (*s == '$') {
+        t = hv_new(VK_PARAM, mod); s++;
+        while (*s >= '0' && *s <= '9') t->cap = t->cap * 10 + (*s++ - '0');
     } else if (*s == '?') {
         t = hv_new(VK_UNKNOWN, mod); s++;
     } else {
@@ -128,6 +158,7 @@ static HuaVTy* hv_part(const char** p, const char* mod) {
             if (strcmp(nm, "Option") == 0 && *s == '?') { t = hv_new(VK_OPT, mod); t->a = hv_new(VK_UNKNOWN, mod); s++; }
             for (int i = 0; !t && basic[i].n; i++) if (strcmp(nm, basic[i].n) == 0) t = hv_new(basic[i].k, mod);
             if (!t) t = hv_name(nm, mod);
+            if (s[0] == '(' && s[1] == '=') s = hv_args(t, s, mod);
         }
     }
     while (*s == '?') { HuaVTy* o = hv_new(VK_OPT, mod); o->a = t; t = o; s++; }
@@ -309,6 +340,14 @@ static bool hv_test(HuaVRun* r, const HuaVTy* t, HuaVal v) {
             size_t m = (size_t)(strchr(t->name, '.') ? strchr(t->name, '.') - t->name + 1 : 0);
             return (m > 0 && strcmp(t->name + m, "Error") == 0 && strncmp(n, t->name, m) == 0) || hv_bad(r, t, v);
         }
+        case VK_PARAM: {
+            const HuaVEnv* e = r->env;
+            if (!e || t->cap >= e->of->cap) { r->unknown = true; hv_show_val(v, r->found, sizeof r->found, 0); return true; }
+            r->env = e->up;
+            bool ok = hv_test(r, e->of->args[t->cap], v);
+            r->env = e;
+            return ok;
+        }
         case VK_NONAME: r->unknown = true; hv_show_val(v, r->found, sizeof r->found, 0); return true;
         case VK_NAMED: break;
     }
@@ -318,15 +357,19 @@ static bool hv_test(HuaVRun* r, const HuaVTy* t, HuaVal v) {
         if (v.tag != HUA_DATA || !v.as.d) return hv_bad(r, t, v);
         if (strcmp(v.as.d->name, d->variant) != 0) { if (d->kind == 'D') return hv_bad(r, t, v); continue; }
         if (v.as.d->count != d->n) return hv_bad(r, t, v);
+        const HuaVEnv in = {t, r->env};
+        r->env = &in;
         for (int i = 0; i < d->n; i++) {
             const HuaVField* f = &hua_v_fields[d->first + i];
             if (!hv_test(r, hv_get(f->ty, d->mod), v.as.d->fields[i])) {
                 char tail[120];
                 snprintf(tail, sizeof tail, "%s", r->path);
                 snprintf(r->path, sizeof r->path, ".%s%s", f->name, tail);
+                r->env = in.up;
                 return false;
             }
         }
+        r->env = in.up;
         return true;
     }
     return hv_bad(r, t, v);
@@ -388,6 +431,7 @@ static HuaVal hua_v(HuaVal v, const char* ty, const char* mod, const char* file,
     }
     if ((t->k == VK_INT && v.tag == HUA_INT) || (t->k == VK_TEXT && v.tag == HUA_TEXT) || (t->k == VK_BOOL && v.tag == HUA_BOOL)) return all;
     HuaVRun r;
+    r.env = NULL;
     r.slot = place != 0;
     r.items = items >= 0 ? items : (place ? 64 : 8);
     r.budget = items == 0 ? 0 : (place ? 4096 : 64);

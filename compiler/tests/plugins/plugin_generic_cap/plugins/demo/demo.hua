@@ -1,0 +1,16 @@
+// demo: a plugin that takes a capability inside a generic record.
+use fs
+
+data Box<T>
+    val T
+end
+
+>> twice_len("ab") == 4
+rule twice_len(w Text) Int
+    w.len * 2
+end
+
+// the capability hides in the type argument: the plugin still has to ask for it
+rule peek(b [Box<fs.Files>]) Bool
+    b[0].val.exists("x")
+end

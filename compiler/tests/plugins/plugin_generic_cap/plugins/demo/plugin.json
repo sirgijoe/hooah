@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "demo",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "demo"
+  ],
+  "fm": "FM-demo.md",
+  "fake": "",
+  "files": {
+    "demo.hua": "sha256:b10ae2e7d52fdcd4d21bfcba192ce56c7d90f9abbdbb188e0a93f461c2777242",
+    "FM-demo.md": "sha256:833e26b33a4639f6f2fc00644f6f1decd008b30346af91b63576679ec24f7d7f"
+  }
+}

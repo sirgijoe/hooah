@@ -1,0 +1,12 @@
+data Pair<A, B>
+    a A
+    b B
+end
+
+rule f(p Pair<Int>) Int
+    1
+end
+
+rule main(sys)
+    sys.print("x")
+end

@@ -1,0 +1,9 @@
+data Cache<K, V>
+    m {K: V}
+    k K
+end
+
+rule main(sys)
+    c = Cache<[Int], Int>({}, [1])
+    sys.print(c.m.len)
+end

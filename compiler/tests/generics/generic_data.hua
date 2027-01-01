@@ -1,0 +1,55 @@
+data Box<T>
+    val T
+end
+
+data Pair<A, B>
+    first A
+    second B
+end
+
+data Queue<T>
+    items [T]
+    head Int
+end
+
+rule unbox<T>(b Box<T>) T
+    b.val
+end
+
+rule swap<A, B>(p Pair<A, B>) Pair<B, A>
+    Pair(first: p.second, second: p.first)
+end
+
+rule q_push<T>(q Queue<T>, x T) Queue<T>
+    out = q
+    out.items.add(x)
+    out
+end
+
+rule q_peek<T>(q Queue<T>) T?
+    if q.head >= q.items.len
+        return Absent
+    end
+    Hold(q.items[q.head])
+end
+
+>> Box(42).val == 42
+>> Box("hi").val == "hi"
+>> Box<Int>(7).val == 7
+>> Box(val: 9).val == 9
+>> unbox(Box(123)) == 123
+>> unbox(Box("ok")) == "ok"
+>> swap(Pair(1, "a")).first == "a"
+>> swap(Pair(1, "a")).second == 1
+>> Box(Box(5)).val.val == 5
+>> q_peek(q_push(Queue([Int](), 0), 99)) == Hold(99)
+>> q_peek(Queue<Int>([Int](), 0)) == Absent
+
+rule main(sys)
+    bs = [Box<Int>]()
+    bs.add(Box(10))
+    bs.add(Box(20))
+    p = swap(Pair(1, "two"))
+    q = q_push(Queue([Text](), 0), "hello")
+    sys.print(f"{bs[0].val + bs[1].val} {p.first} {p.second} {q_peek(q).or("")}")
+end

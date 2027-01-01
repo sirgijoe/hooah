@@ -1,0 +1,5 @@
+use demo
+
+rule main(sys)
+    sys.print(demo.twice_len("ok"))
+end

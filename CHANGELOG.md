@@ -13,6 +13,7 @@ All notable changes to Hooah are documented in this file.
 - A value whose type the compiler does not know is a compile error where an operator, an index, a slice, a field, a method, a loop or `when` uses it. An empty `[]`, `{}` or `Absent` takes its type from the place it goes to.
 - `proc.Runner.run(cmd)` is now `run_shell(cmd)`; the error for `.run` names `.run_shell` and `.run_args`.
 - `u.clip_get()` now returns `Text?` (`Hold("")` when the clipboard is empty, `Absent` when it cannot be read: another program keeps it, or it holds no text).
+- Generic records: `data Box<T>`, `data Pair<A, B>`, `data Tree<T>` with `kids [Tree<T>]`. The arguments give the types (`Box(42)`) or you write them (`Box<[Int]>([])`).
 - No fixed limit on open sockets, running and adopted programs, HTTP streams, background jobs, windows, nested clip areas and the length of a drawn line of text.
 - `ui` text takes characters the bundled Inter font lacks from the fonts of the system; only what no font has is drawn as a box.
 - `match`, and an `elif` after a finished `if`, report one error: the whole block is skipped, not only its first line.

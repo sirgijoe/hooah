@@ -1,0 +1,9 @@
+data Nest<T>
+    val T
+    more Nest<[T]>?
+end
+
+rule main(sys)
+    n = Nest<Int>(1, Absent)
+    sys.print(n.val)
+end
