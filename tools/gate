@@ -6,6 +6,11 @@ J=${2:-4}; LOG=build/gate.log; mkdir -p build; : > "$LOG"; FAIL=0
 step() { printf '%-28s' "$1"; shift; t=$(date +%s); if "$@" >>"$LOG" 2>&1; then r=ok; else r=FAILED; FAIL=1; fi; echo "$r $(($(date +%s) - t))s"; }
 step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
+# The manifest runs beside the checks below, which write nothing it reads; its log and line are added after them.
+# Not beside the suites: the suite list check writes build/suites, and a suite marked `alone` needs the machine.
+M=build/gate.manifest
+( LOG=$M.log; : >"$LOG"; FAIL=0; step "run_manifest" sh tools/run_manifest.sh -j "$J"; exit $FAIL ) >"$M.line" 2>&1 &
+MPID=$!
 # every script a GitHub workflow runs must be run here too (ci-windows.yml's by tools/prepush.ps1)
 step "covers what GitHub runs"  sh -c 'r=0; pat="(compiler/tests|tools)/[A-Za-z0-9_/]+[.](sh|ps1|hua)"; for s in $(grep -oE "$pat" .github/workflows/ci.yml | sort -u); do cat tools/gate tools/prepush.ps1 | grep -qF "$s" || { echo "NOT CHECKED here, ci.yml runs $s"; r=1; }; done; for s in $(grep -oE "$pat" .github/workflows/ci-windows.yml | sort -u); do tr "\\\\" "/" <tools/prepush.ps1 | grep -qF "$s" || { echo "NOT CHECKED here, ci-windows.yml runs $s"; r=1; }; done; exit $r'
 step "launcher checks"         sh tools/test_hua_sh.sh
@@ -17,7 +22,8 @@ step "compiler strict check"   sh hua.sh check --strict compiler/src/main.hua
 step "compiler sources formatted" sh -c 'for f in compiler/src/*.hua; do sh hua.sh fmt "$f" --check || exit 1; done'
 step "strict check, every .hua file" sh hua.sh run tools/check_repo_hua.hua
 step "unicode data byte-identical" sh -c 'sh hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_gate.bin 17.0.0 && cmp -s plugins/unicode/data/unidata.bin build/unidata_gate.bin && rm -f build/unidata_gate.bin'
-step "run_manifest"            sh tools/run_manifest.sh -j "$J"
+wait $MPID || FAIL=1
+cat "$M.log" >>"$LOG"; cat "$M.line"
 # every suite in tools/suites.txt, the same list and script CI runs; prints a line each and logs their output
 P=$J; [ "$P" -gt 8 ] && P=8
 sh tools/run_suites.sh -q --allow-skip --log "$LOG" -j "$P" || FAIL=1
