@@ -149,3 +149,16 @@ rule sets(a {Int}, b {Int}) Bool
     a == {} and b != {} and not ({} == b)
 end
 >> sets({Int}(), {1})
+// the value of a `Pass` written out keeps its type through `.or_err` and `?`
+rule pass_err(n Int) Int fails Text
+    v = Pass(n).or_err("e")?
+    Pass(v)
+end
+rule pass_add(n Int) Int fails Text
+    v = Pass(n).or_err("e")?
+    w = Pass(v)?
+    Pass(w + 1)
+end
+
+>> pass_err(1) == Pass(1)
+>> pass_add(1) == Pass(2)

@@ -8173,6 +8173,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             if args.len == 1 and _known_ty(prog.exprs[args[0]].ty)
                                 ty = _res_of(ty, prog.exprs[args[0]].ty)
                             end
+                        else if bt == "Pass" and mname == "or_err" and args.len == 1 and _known_ty(_half_ty(prog, base_id)) and _known_ty(prog.exprs[args[0]].ty)
+                            ty = _res_of(_half_ty(prog, base_id), prog.exprs[args[0]].ty)   // `Pass(1).or_err("e")`
                         else if not _is_opt(bt) and bt != "?" and bt != ""
                             ty = bt
                         end
