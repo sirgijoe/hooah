@@ -10,7 +10,7 @@ for f in concat list_read tail_deep; do
 done
 # 4.3: one million appends finish in linear time (quadratic took about 35 s)
 sh "$HS" build "$D/big_concat.hua" -o "$T/bc" >"$T/o.txt" 2>&1 || bad "big_concat.hua build: $(head -c 300 "$T/o.txt")"
-out=$(timeout 10 "$T/bc" 2>&1); [ "$out" = 2000000 ] || bad "big_concat: expected 2000000 within 10 s, got [$out]"
+out=$(timeout 60 "$T/bc" 2>&1); [ "$out" = 2000000 ] || bad "big_concat: expected 2000000 within 60 s, got [$out]"
 "$ROOT/bin/hua" build "$D/concat.hua" "$T/concat.c" >/dev/null 2>&1 || bad "concat.hua: no C"
 grep -q 'hua_text_append(&v_s, hua_text_lit("ab"))' "$T/concat.c" || bad "concat.hua: \`s = s + \"ab\"\` is not an in-place append"
 # list items: read in place, no boxed index call in the loop

@@ -22,7 +22,7 @@ N=""; for i in 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80; do
   [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue
   Xvfb ":$i" -screen 0 1024x768x24 -nolisten tcp >"$T/xvfb.log" 2>&1 &
   XPID=$!
-  n=0; while [ $n -lt 50 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 "$XPID" 2>/dev/null; do sleep 0.1; n=$((n+1)); done
+  n=0; while [ $n -lt 300 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 "$XPID" 2>/dev/null; do sleep 0.1; n=$((n+1)); done
   if [ -e "/tmp/.X11-unix/X$i" ] && kill -0 "$XPID" 2>/dev/null; then N=$i; break; fi
   kill "$XPID" 2>/dev/null; XPID=""
 done
@@ -44,7 +44,7 @@ else fail "pixels does not build: $(cat "$T/cc.out" "$T/build.out")"; fi
 DISPLAY=":$N" timeout 120 "$T/app" >"$T/out.txt" 2>"$T/err.txt" &
 APID=$!
 DISPLAY=":$N" timeout 100 "$T/xinject" "$T/expect.txt" >"$T/inject.txt" 2>&1; irc=$?
-n=0; while kill -0 "$APID" 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+n=0; while kill -0 "$APID" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
 kill -0 "$APID" 2>/dev/null && { kill "$APID" 2>/dev/null; fail "the program did not end after its window was closed"; }
 wait "$APID" 2>/dev/null; arc=$?
 [ "$arc" = 0 ] || [ "$arc" = 143 ] || fail "the program ended with status $arc: $(cat "$T/err.txt")"

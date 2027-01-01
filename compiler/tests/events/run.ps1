@@ -27,12 +27,12 @@ $out = @(Get-Content "$T\gone.out"); $rc = $g.ExitCode; Oks 1 "a million timers 
 # idle: no processor time at all
 $p = Start-Process -FilePath $Live -ArgumentList "idle", "live.exe", ($Secs * 1000 + 3000) -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"
 $null = $p.Handle
-for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
+for ($i = 0; $i -lt 300 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
 Start-Sleep -Milliseconds 300
 $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds
 Start-Sleep -Seconds $Secs
 $p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds
-[void]$p.WaitForExit(20000)
+[void]$p.WaitForExit(60000)
 $out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode
 Oks 4 "idle"
 Ok ($b - $a -lt 1) "idle for $Secs s took $($b - $a) ms of processor time"
@@ -73,12 +73,12 @@ Write-Host ("     " + ($out -join "; "))
 foreach ($try in 1..3) {
     $p = Start-Process -FilePath $LiveUi -ArgumentList "idle", "x", "x", ($Secs * 1000 + 3000) -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"
     $null = $p.Handle
-    for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
+    for ($i = 0; $i -lt 300 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
     Start-Sleep -Milliseconds 300
     $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds
     Start-Sleep -Seconds $Secs
     $p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds
-    [void]$p.WaitForExit(20000)
+    [void]$p.WaitForExit(60000)
     $out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode
     $clean = $rc -eq 0 -and @($out | Where-Object { $_ -match '^ok ' }).Count -eq 1 -and $b - $a -lt 1
     if ($clean) { break }

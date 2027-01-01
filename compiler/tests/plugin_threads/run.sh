@@ -22,7 +22,7 @@ all() {
 # stop <how> <part> <signal> <status> <all it prints>: a stop signal the program does not ask about
 stop() {
   "$T/$1" "$2" >"$T/o" 2>&1 & P=$!
-  i=0; while ! grep -q '^open' "$T/o" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+  i=0; while ! grep -q '^open' "$T/o" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   sleep 0.2; kill -$3 $P; wait $P 2>/dev/null; rc=$?; n=$((n+1))
   [ $rc -eq "$4" ] && [ "$(tr '\n' '|' <"$T/o")" = "$5" ] || bad "$1 $2, SIG$3: status $rc, printed $(head -c 1500 "$T/o" | tr '\n' '|')"
 }

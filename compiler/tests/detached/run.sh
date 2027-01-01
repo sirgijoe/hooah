@@ -20,7 +20,7 @@ for typed in 1 0; do
   n=$((n+1)); echo "$token" | LC_ALL=C grep -Eqx '[A-Za-z0-9:-]{1,80}' || bad "the token [$token]"
   "$X" hold "$token" end >"$T/o" 2>&1; has "$T/o" 'holding running' "adopt from another program"
   "$X" hold "$token" >/dev/null 2>&1 & holder=$!
-  sleep 1; kill -9 $holder; wait $holder 2>/dev/null
+  sleep 3; kill -9 $holder; wait $holder 2>/dev/null
   yes "$(alive "$id")" yes "it runs on when a program that had adopted it is killed"
   "$X" take "$token" >"$T/o" 2>&1
   has "$T/o" 'running [] true proc: an adopted program has no pipes' "an adopted id"
@@ -28,10 +28,10 @@ for typed in 1 0; do
   has "$T/o" 'after kill: killed, killed, wait true, adopt absent' "kill"
 
   # what it started ends with it
-  token=$("$X" tree "$X" "$T/deep"); sleep 1
+  token=$("$X" tree "$X" "$T/deep"); sleep 3
   n=$((n+1)); [ "$(count "$T/deep")" -ge 2 ] || bad "the tree does not run"
   "$X" take "$token" >"$T/o" 2>&1; has "$T/o" 'after kill: killed, killed, wait true, adopt absent' "kill of a tree"
-  sleep 1; yes "$(count "$T/deep")" 0 "what an adopted program started, after its kill"
+  sleep 3; yes "$(count "$T/deep")" 0 "what an adopted program started, after its kill"
 
   "$X" watch "$X" >"$T/o" 2>&1
   has "$T/o" 'wait: true, in time true, ended, ended' "wait"
@@ -56,7 +56,7 @@ for typed in 1 0; do
       tag="$T/$typed-$how-$by"
       python3 "$D/parent.py" "$by" "$X" parent "$how" "$X" "$tag" >"$T/o" 2>&1
       has "$T/o" 'its output ended in time' "$how, $by"
-      sleep 1.8
+      sleep 5
       yes "$(count "$tag-deep")" 0 "$how, $by: children left"
       yes "$(count "parent $how $X $tag")" 0 "$how, $by: the watcher"
       yes "$(count "late 30000 $tag-detached")" 1 "$how, $by: the detached program"

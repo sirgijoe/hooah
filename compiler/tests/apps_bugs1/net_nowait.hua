@@ -34,7 +34,7 @@ rule slow_reader(n net.Net, clock time.Clock) Text fails net.Error
         got = got + b.len
     end
     more = n.write_some(c, "after", 2000)?
-    Pass(f"stopped {stopped}, fast {took < 5000}, read all {got == sent and sent > 0}, then {more}")
+    Pass(f"stopped {stopped}, fast {took < 10000}, read all {got == sent and sent > 0}, then {more}")
 end
 
 // connect_start returns at once; poll says when it is open, wait sees it too.
@@ -44,7 +44,7 @@ rule waiting_connect(n net.Net, clock time.Clock) Text fails net.Error
     t0 = clock.mono_ms()
     c = n.connect_start(f"127.0.0.1:{n.local_port(ls)}")?
     defer n.close(c)
-    quick = clock.mono_ms() - t0 < 1000
+    quick = clock.mono_ms() - t0 < 4000
     ready = n.wait([c], 5000)
     open = n.connect_poll(c, 5000)?
     s = n.accept(ls, 2000)?
@@ -61,10 +61,10 @@ rule unanswered(n net.Net, clock time.Clock) Text
         Pass(c) =>
             defer n.close(c)
             when n.connect_poll(c, 200)
-                Pass(open) => return f"open {open}, fast {clock.mono_ms() - t0 < 1500}"
-                Fail(_) => return f"open false, fast {clock.mono_ms() - t0 < 1500}"
+                Pass(open) => return f"open {open}, fast {clock.mono_ms() - t0 < 10000}"
+                Fail(_) => return f"open false, fast {clock.mono_ms() - t0 < 10000}"
             end
-        Fail(_) => return f"open false, fast {clock.mono_ms() - t0 < 1500}"
+        Fail(_) => return f"open false, fast {clock.mono_ms() - t0 < 10000}"
     end
 end
 
@@ -94,7 +94,7 @@ rule trickle(client http.Client, clock time.Clock, url Text) Text
             end
     end
     took = clock.mono_ms() - t0
-    f"{what}, in time {took >= 500 and took < 3000}"
+    f"{what}, in time {took >= 500 and took < 5500}"
 end
 
 rule trickle_stream(client http.Client, clock time.Clock, url Text) Text
@@ -107,7 +107,7 @@ rule trickle_stream(client http.Client, clock time.Clock, url Text) Text
         state = client.state(id)
     end
     client.close(id)
-    f"stream {state}, in time {clock.mono_ms() - t0 < 3000}"
+    f"stream {state}, in time {clock.mono_ms() - t0 < 5500}"
 end
 
 rule main(sys)

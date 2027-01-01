@@ -22,7 +22,7 @@ timeout 90 "$T/live" idle live $((SECS * 1000)) >"$T/o" 2>&1; oks "$T/o" 4 "idle
 w=$(sed '1,/^idle from here/d' "$T/o" | grep -c '^ev: wake'); n=$((n+1)); [ "$w" -eq 1 ] || bad "idle for $SECS s: the wait came back $w times, not once"
 for sig in INT TERM; do
   "$T/live" stop live >"$T/o" 2>&1 & P=$!
-  i=0; while ! grep -q '^ready' "$T/o" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+  i=0; while ! grep -q '^ready' "$T/o" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   sleep 0.2; kill -$sig $P; wait $P; oks "$T/o" 1 "SIG$sig"; n=$((n+1)); grep -Fq "(SIG$sig)" "$T/o" || bad "SIG$sig: $(cat "$T/o")"
 done
 HUA_CC="$T/cc" sh "$HS" test $D/loop_fake.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '15 passed, 0 failed' "$T/o" && ! grep -q Sanitizer "$T/o" || bad "loop_fake.hua under the sanitizers: $(tail -5 "$T/o" | tr '\n' '|')"
@@ -65,7 +65,7 @@ window() {
   for i in 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59; do
     [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue
     Xvfb ":$i" -screen 0 640x480x24 -nolisten tcp -noreset >"$T/xvfb.log" 2>&1 & XPID=$!
-    k=0; while [ $k -lt 50 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 $XPID 2>/dev/null; do sleep 0.1; k=$((k+1)); done
+    k=0; while [ $k -lt 300 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 $XPID 2>/dev/null; do sleep 0.1; k=$((k+1)); done
     [ -e "/tmp/.X11-unix/X$i" ] && kill -0 $XPID 2>/dev/null && { N=$i; break; }
     kill $XPID 2>/dev/null; XPID=""
   done

@@ -18,7 +18,7 @@ Run $Real "mixed x"; Ok (($out -join "`n").Contains("fault[R814]") -and ($out -j
 
 # who may open the pipe: its owner and nobody else; and a second program cannot take the name
 $p = Start-Process -FilePath $Real -ArgumentList "hold", $Name -PassThru -NoNewWindow -RedirectStandardOutput "$T\hold.out" -RedirectStandardError "$T\hold.err"; $null = $p.Handle
-for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\hold.out" -ErrorAction SilentlyContinue) -contains "ready"); $i++) { Start-Sleep -Milliseconds 100 }
+for ($i = 0; $i -lt 300 -and -not ((Get-Content "$T\hold.out" -ErrorAction SilentlyContinue) -contains "ready"); $i++) { Start-Sleep -Milliseconds 100 }
 Run $Real "hold $Name"; Ok ($rc -ne 0 -and "$out" -match "the name is already in use") "a second program on the same name"
 $c = New-Object System.IO.Pipes.NamedPipeClientStream(".", $short, [System.IO.Pipes.PipeDirection]::InOut)
 try {
@@ -27,14 +27,14 @@ try {
     $rules = @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])); $out = @($acl.GetSecurityDescriptorSddlForm("All"))
     Ok ($rules.Count -eq 1 -and $rules[0].IdentityReference -eq $me -and $acl.GetOwner([System.Security.Principal.SecurityIdentifier]) -eq $me) "the pipe is for its owner only"
 } catch { $out = @("$_"); Ok $false "connecting to the pipe" } finally { $c.Dispose() }
-[void]$p.WaitForExit(20000); Ok ($p.HasExited -and $p.ExitCode -eq 0) "hold ends after its client"
+[void]$p.WaitForExit(60000); Ok ($p.HasExited -and $p.ExitCode -eq 0) "hold ends after its client"
 
 # waiting costs no processor time
 $p = Start-Process -FilePath $Real -ArgumentList "idle", $Name, "4000" -PassThru -NoNewWindow -RedirectStandardOutput "$T\idle.out" -RedirectStandardError "$T\idle.err"; $null = $p.Handle
-for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
+for ($i = 0; $i -lt 300 -and -not ((Get-Content "$T\idle.err" -ErrorAction SilentlyContinue) -contains "idle from here"); $i++) { Start-Sleep -Milliseconds 100 }
 Start-Sleep -Milliseconds 300
 $p.Refresh(); $a = $p.TotalProcessorTime.TotalMilliseconds; Start-Sleep -Seconds 2; $p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds
-[void]$p.WaitForExit(20000); $out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode; Oks 1 "idle"
+[void]$p.WaitForExit(60000); $out = @(Get-Content "$T\idle.out"); $rc = $p.ExitCode; Oks 1 "idle"
 Ok ($b - $a -lt 1) "idle for 2 s took $($b - $a) ms of processor time"
 if ($fail -eq 0) { Write-Host "PASS local_socks (Windows) ($n checks)" }
 exit $fail

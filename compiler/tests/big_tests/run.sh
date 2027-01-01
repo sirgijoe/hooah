@@ -20,7 +20,7 @@ done
 ok; bin/hua test "$T/many.hua" "$T/split.c" --split >/dev/null 2>&1; r=$(most "$T"/split.c*)
 [ "$r" = "1 500" ] || bad "one C file per module: setjmp calls in one C function, and in all: $r, want 1 500"
 
-ok; if timeout 60 ${CC:-cc} -w -O2 -I compiler/runtime -c -o "$T/many.o" "$T/typed.c" >"$T/o" 2>&1; then :; else bad "500 examples do not compile at -O2 in 60 s: $(head -c 300 "$T/o")"; fi
+ok; if timeout 180 ${CC:-cc} -w -O2 -I compiler/runtime -c -o "$T/many.o" "$T/typed.c" >"$T/o" 2>&1; then :; else bad "500 examples do not compile at -O2 in 180 s: $(head -c 300 "$T/o")"; fi
 
 # failures and faults are reported as before, in order, one C file or one per module
 for s in 1 0; do

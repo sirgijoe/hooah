@@ -34,13 +34,13 @@ try {
     $null = $show.Handle
     & $PixC "$Tmp\picture.txt"
     $prc = $LASTEXITCODE
-    if (-not $show.WaitForExit(20000)) { $show.Kill(); Write-Host "FAIL ui_real: pixels.hua did not end"; exit 1 }
+    if (-not $show.WaitForExit(60000)) { $show.Kill(); Write-Host "FAIL ui_real: pixels.hua did not end"; exit 1 }
     if ($prc -ne 0) { exit $prc }
     $show2 = Start-Process -FilePath $PixExe -ArgumentList "second" -PassThru -NoNewWindow
     $null = $show2.Handle
     & $PixC "$Tmp\picture.txt"
     $prc = $LASTEXITCODE
-    if (-not $show2.WaitForExit(20000)) { $show2.Kill(); Write-Host "FAIL ui_real: pixels.hua second did not end"; exit 1 }
+    if (-not $show2.WaitForExit(60000)) { $show2.Kill(); Write-Host "FAIL ui_real: pixels.hua second did not end"; exit 1 }
     if ($prc -ne 0) { exit $prc }
     if (-not ((Get-Content "$Tmp\show.txt") -match "^sizes 2")) { Write-Host "FAIL ui_real: pixels.hua: $(Get-Content "$Tmp\show.txt")"; exit 1 }
 
@@ -50,7 +50,7 @@ try {
         $rc = $LASTEXITCODE
     } finally {
         if (-not $proc.HasExited) {
-            $null = $proc.WaitForExit(3000)
+            $null = $proc.WaitForExit(60000)
             if (-not $proc.HasExited) { $proc.Kill() }
         }
     }

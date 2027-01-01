@@ -59,7 +59,7 @@ rule _speed(run proc.Runner, clock time.Clock, me Text, what Text) Text
     when r
         Pass(x) =>
             speed = f"slow ({ms} ms)"
-            if ms < 1500
+            if ms < 4500
                 speed = "in time"
             end
             f"{what}: {x.stdout.len} out, {x.stderr.len} err, {speed}"

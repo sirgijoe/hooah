@@ -112,13 +112,13 @@ rule wake(out io.Out, u ui.Ui, ev event.Loop, n net.Net, r proc.Runner, clock ti
     beat = ev.timer(50)
     beats = 0
     t1 = clock.mono_ms()
-    while beats < 20 and clock.mono_ms() - t1 < 5000
+    while beats < 100 and clock.mono_ms() - t1 < 15000
         if ev.next(-1) == event.Timer(beat)
             beats += 1
         end
     end
     took = clock.mono_ms() - t1
-    say(out, beats == 20 and took >= 950 and took < 1300, f"20 beats of a 50 ms timer ({took} ms)")
+    say(out, beats == 100 and took >= 4950 and took < 6500, f"100 beats of a 50 ms timer ({took} ms)")
     Pass(Nothing)
 end
 

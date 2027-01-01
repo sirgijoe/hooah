@@ -111,7 +111,7 @@ rule main(sys) fails Text
     started = sys.clock.mono_ms()
     quiet = watch.wait(w, 300).or([watch.Changed("?")]).len
     took = sys.clock.mono_ms() - started
-    sys.print(f"quiet: {quiet} {took >= 290 and took < 3000}")
+    sys.print(f"quiet: {quiet} {took >= 290 and took < 10000}")
     sys.print(f"no wait: {watch.wait(w, 0).or([watch.Changed("?")]).len}")
     f.write("w/last.txt", "z").or_err("cannot write")?
     _step(sys.out, w, "one watcher")

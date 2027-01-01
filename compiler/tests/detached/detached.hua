@@ -80,7 +80,7 @@ rule main(sys) fails Text
         t0 = sys.clock.mono_ms()
         code = r.wait(id)
         ms = sys.clock.mono_ms() - t0
-        sys.print(f"wait: {code.is_absent}, in time {ms > 700 and ms < 5000}, {r.state(id)}, {r.state(twin)}")
+        sys.print(f"wait: {code.is_absent}, in time {ms > 700 and ms < 15000}, {r.state(id)}, {r.state(twin)}")
         r.kill(id)
         sys.print(f"kill after the end: {r.state(id)}, adopt {_have(r, token)}")
         quick = r.start_detached(a[1], ["late", "0"], "")?

@@ -16,7 +16,7 @@ N=""
 for i in 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39; do
   [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue
   Xvfb ":$i" -screen 0 640x480x24 -nolisten tcp -noreset >"$T/xvfb.log" 2>&1 & XPID=$!
-  k=0; while [ $k -lt 50 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 $XPID 2>/dev/null; do sleep 0.1; k=$((k+1)); done
+  k=0; while [ $k -lt 300 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 $XPID 2>/dev/null; do sleep 0.1; k=$((k+1)); done
   [ -e "/tmp/.X11-unix/X$i" ] && kill -0 $XPID 2>/dev/null && { N=$i; break; }
   kill $XPID 2>/dev/null; XPID=""
 done

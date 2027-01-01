@@ -31,7 +31,7 @@ if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
 }
 [IO.File]::WriteAllText("$T\cl.cmd", "@${pre}cl /nologo /c /O2 /std:c11 /I compiler\runtime `"$T\many.c`" /Fo`"$T\many.obj`" >`"$T\cl.log`" 2>&1`r`n")
 $p = Start-Process -FilePath "$T\cl.cmd" -WorkingDirectory $Root -WindowStyle Hidden -PassThru; $null = $p.Handle
-if (-not $p.WaitForExit(60000)) { & taskkill /T /F /PID $p.Id *> $null; Write-Bad "500 examples do not compile with cl /O2 in 60 s" }
+if (-not $p.WaitForExit(180000)) { & taskkill /T /F /PID $p.Id *> $null; Write-Bad "500 examples do not compile with cl /O2 in 180 s" }
 elseif ($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath "$T\many.obj")) { Write-Bad "cl /O2 (exit $($p.ExitCode)): $(Get-Content -LiteralPath "$T\cl.log" -TotalCount 3)" }
 
 # failures and faults are reported as before, in order, one C file or one per module

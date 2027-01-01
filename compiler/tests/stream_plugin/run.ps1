@@ -21,7 +21,7 @@ try {
     foreach ($sk in "serve net", "serve tls", "serve local", "httpd net", "httpd tls", "httpd local") {
         $how, $k = $sk -split " "
         $srv = Start-Process -FilePath $Page -ArgumentList $how, $k, "\\.\pipe\hua-page-$PID" -PassThru -NoNewWindow -RedirectStandardOutput "$T\srv.out" -RedirectStandardError "$T\srv.err"; $null = $srv.Handle
-        for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\srv.out" -ErrorAction SilentlyContinue) -match '^at '); $i++) { Start-Sleep -Milliseconds 100 }
+        for ($i = 0; $i -lt 300 -and -not ((Get-Content "$T\srv.out" -ErrorAction SilentlyContinue) -match '^at '); $i++) { Start-Sleep -Milliseconds 100 }
         $at = @(Get-Content "$T\srv.out")[0].Substring(3); $pages = 3
         Run $Page "get $k $at small"; Ok ("$out" -eq $small) "$k, a small page"
         Run $Page "get $k $at big"; Ok ("$out" -eq $big) "$k, 3 MB"
@@ -30,14 +30,14 @@ try {
         if ($how -eq "httpd") {
             Run $Page "put $k $at"; Ok ("$out" -eq $big) "$sk, 3 MB posted"
             $late = Start-Process -FilePath $Page -ArgumentList "late", $k, $at -PassThru -NoNewWindow -RedirectStandardOutput "$T\late.out" -RedirectStandardError "$T\late.err"; $null = $late.Handle
-            for ($i = 0; $i -lt 100 -and -not ((Get-Content "$T\srv.out") -contains "holding"); $i++) { Start-Sleep -Milliseconds 50 }
+            for ($i = 0; $i -lt 600 -and -not ((Get-Content "$T\srv.out") -contains "holding"); $i++) { Start-Sleep -Milliseconds 50 }
             Start-Sleep -Milliseconds 200; $srv.Refresh(); $a = $srv.TotalProcessorTime.TotalMilliseconds; Start-Sleep -Milliseconds 1300; $srv.Refresh(); $b = $srv.TotalProcessorTime.TotalMilliseconds
-            [void]$late.WaitForExit(20000); $out = @(Get-Content "$T\late.out") + @(Get-Content "$T\late.err"); $rc = $late.ExitCode; Oks 1 "$sk, an answer after 2 s"
+            [void]$late.WaitForExit(60000); $out = @(Get-Content "$T\late.out") + @(Get-Content "$T\late.err"); $rc = $late.ExitCode; Oks 1 "$sk, an answer after 2 s"
             Ok ($b - $a -lt 50) "$sk, holding a job for 1.3 s took $($b - $a) ms of processor time"
             $pages += 3
             if ($k -ne "local") { Run $Page "stall $k $at"; Oks 2 "$sk, a client that does not read"; $pages += 2 }
         }
-        Run $Page "get $k $at quit"; [void]$srv.WaitForExit(20000)
+        Run $Page "get $k $at quit"; [void]$srv.WaitForExit(60000)
         $out = @(Get-Content "$T\srv.out") + @(Get-Content "$T\srv.err"); if ($how -eq "httpd") { Ok (@($out -match "^ok an unanswered job").Count -eq 1) "$sk, waiting with a job in hand" }; Ok ($srv.HasExited -and $srv.ExitCode -eq 0 -and $out -contains "served $pages") "the server, $sk"
     }
 } finally { $env:HUA_PLUGIN_ROOT = $old; if ($srv -and -not $srv.HasExited) { $srv.Kill() } }

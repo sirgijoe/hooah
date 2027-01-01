@@ -56,7 +56,7 @@ if build tree; then
   nest close       nclose   nest &
   nest nowait      nexit    nest &
   nest kill        nskill   nest_start &
-  wait; sleep 5
+  wait; sleep 10
   for c in quiet holds wait noclose closed nowait; do n=$((n+1)); [ -f $c.m ] || bad "tree $c: the grandchild should have lived: $(cat $c.out)"; done
   for c in timeout kill closerun exitrun nkill ntimeout nclose nexit nskill; do n=$((n+1)); [ ! -f $c.m ] || bad "tree $c: the grandchild should have been ended: $(cat $c.out)"; done
   for c in quiet holds wait noclose closed nowait timeout kill closerun exitrun nkill ntimeout nclose nexit nskill; do n=$((n+1)); [ "$(cat $c.rc)" = 0 ] || bad "tree $c: exit $(cat $c.rc): $(cat $c.out)"; done

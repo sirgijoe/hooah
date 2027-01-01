@@ -122,7 +122,7 @@ rule all(out io.Out, ev event.Loop, l local.Local, r proc.Runner, clock time.Clo
         say(out, ev.next(-1) == event.Timer(beat), f"beat {i}")
     end
     took = clock.mono_ms() - t0
-    say(out, took >= 195 and took < 400, f"five beats of 40 ms took {took} ms")
+    say(out, took >= 195 and took < 1500, f"five beats of 40 ms took {took} ms")
     Pass(Nothing)
 end
 

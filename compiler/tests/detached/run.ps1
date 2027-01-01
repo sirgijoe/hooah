@@ -37,7 +37,7 @@ foreach ($typed in "1", "0") {
 
     # what it started ends with it
     $token = "$(& $X tree $X "$T\deep.txt")".Trim()
-    Start-Sleep -Milliseconds 1000
+    Start-Sleep -Milliseconds 3000
     Test-True ((Find-Ours).Count -eq 2) "the tree is not two programs: $((Find-Ours).Count)"
     $lines = @(& $X take $token | ForEach-Object { "$_" })
     Test-Line 'after kill: killed, killed, wait true, adopt absent' "kill of a tree"

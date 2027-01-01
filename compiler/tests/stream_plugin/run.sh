@@ -21,7 +21,7 @@ sed -n 's/^CA_CERT = "\(.*\)"$/\1/p' plugins/stream/tests/certs.hua | { base64 -
 for sk in serve/net serve/tls serve/local httpd/net httpd/tls httpd/local; do
   srv=${sk%/*}; k=${sk#*/}
   "$P" $srv $k "$T/web" >"$T/srv" 2>&1 & PID=$!
-  i=0; while ! grep -q '^at ' "$T/srv" && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; at=$(sed -n 's/^at //p' "$T/srv")
+  i=0; while ! grep -q '^at ' "$T/srv" && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; at=$(sed -n 's/^at //p' "$T/srv")
   timeout 60 "$P" get $k "$at" small >"$T/o" 2>&1; same "$k, a small page" "$SMALL"
   timeout 100 "$P" get $k "$at" big >"$T/o" 2>&1; same "$k, 3 MB" "$BIG"
   pages=3

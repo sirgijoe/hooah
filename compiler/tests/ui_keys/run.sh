@@ -21,7 +21,7 @@ N=""; for i in 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99; do
   # -noreset: else the keyboard goes back to us when setxkbmap, the only client, ends
   Xvfb ":$i" -screen 0 1024x768x24 -nolisten tcp -noreset >"$T/xvfb.log" 2>&1 &
   XPID=$!
-  n=0; while [ $n -lt 50 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 "$XPID" 2>/dev/null; do sleep 0.1; n=$((n+1)); done
+  n=0; while [ $n -lt 300 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 "$XPID" 2>/dev/null; do sleep 0.1; n=$((n+1)); done
   if [ -e "/tmp/.X11-unix/X$i" ] && kill -0 "$XPID" 2>/dev/null; then N=$i; break; fi
   kill "$XPID" 2>/dev/null; XPID=""
 done

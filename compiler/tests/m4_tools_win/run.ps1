@@ -112,7 +112,7 @@ function Test-LspBad([string]$Header) {
     $p.StandardInput.Write($Header)
     $p.StandardInput.Close()
     $out = $p.StandardOutput.ReadToEnd()
-    $p.WaitForExit(5000) | Out-Null
+    $p.WaitForExit(60000) | Out-Null
     return $out
 }
 $lspNeg = Test-LspBad "Content-Length: -5`r`n`r`n"

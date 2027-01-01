@@ -19,7 +19,7 @@ command -v openssl >/dev/null 2>&1 || { echo "note tls_plugin: openssl is not in
 PY=$(command -v python3 || true)
 BASE=$((20000 + $$ % 20000)); NP=0
 nextport() { NP=$((NP + 1)); PORT=$((BASE + NP)); }
-waitport() { i=0; while [ $i -lt 60 ]; do
+waitport() { i=0; while [ $i -lt 300 ]; do
     if command -v nc >/dev/null 2>&1; then nc -z 127.0.0.1 "$1" >/dev/null 2>&1 && return 0
     elif [ -n "$PY" ]; then "$PY" -I -c "import socket,sys;socket.create_connection(('127.0.0.1',int(sys.argv[1])),1)" "$1" >/dev/null 2>&1 && return 0
     else sleep 2; return 0; fi

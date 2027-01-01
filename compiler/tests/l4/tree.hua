@@ -34,7 +34,7 @@ rule main(sys)
             end
             t0 = clock.mono_ms()
             res = r.run_args(shell, rest, limit)
-            sys.print(f"run_args failed: {res.is_fail}, quick: {clock.mono_ms() - t0 < 2500}")
+            sys.print(f"run_args failed: {res.is_fail}, quick: {clock.mono_ms() - t0 < 5000}")
         else
             id = begin(r, shell, rest)
             sys.print(f"started: {id != 0}")

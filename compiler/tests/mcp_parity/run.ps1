@@ -229,7 +229,7 @@ end
         Fail-Suite "read-only AstCache consistency mismatch across mixed tool order"
     }
     $proc.StandardInput.Close()
-    $proc.WaitForExit(5000) | Out-Null
+    $proc.WaitForExit(60000) | Out-Null
     # Fresh server restart recovers cleanly with empty cache
     $restartIn = Join-Path $T "restart.jsonl"
     [System.IO.File]::WriteAllText($restartIn, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hua_outline","arguments":{"file":"app.hua"}}}' + "`n", (New-Object System.Text.UTF8Encoding($false)))

@@ -67,7 +67,7 @@ mkdir "$T/te.d" "$T/te.out" "$T/te.tmp"; "$T/te" "$T/te.d" steps >"$T/o" 2>&1
 rights() { if [ "$(uname)" = Darwin ]; then stat -f %Lp "$1"; else stat -c %a "$1"; fi; }
 echo keep >"$T/te.out/keep"; mkfifo "$T/te.in"
 (umask 0; cd "$T" && TMPDIR="$T/te.tmp" "$T/te" "$T/te.d" hold <"$T/te.in" >"$T/o2" 2>&1) & pid=$!
-exec 9>"$T/te.in"; i=0; while [ "$(wc -l <"$T/o2" 2>/dev/null || echo 0)" -lt 4 ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
+exec 9>"$T/te.in"; i=0; while [ "$(wc -l <"$T/o2" 2>/dev/null || echo 0)" -lt 4 ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
 ok; while IFS= read -r p; do want=600; [ -d "$p" ] && want=700; [ "$(rights "$p")" = $want ] || bad "temps: $p has the rights $(rights "$p"), want $want"; done <"$T/o2"
 g=$(sed -n 2p "$T/o2"); case $g in "$T/te.tmp/hua-test-"*) ln -s "$T/te.out" "$g/link" ;; *) bad "temps: not in TMPDIR: $(flat "$T/o2")" ;; esac
 echo >&9; exec 9>&-; wait $pid || bad "temps hold: $(flat "$T/o2")"

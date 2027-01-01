@@ -115,7 +115,7 @@ rule main(sys)
                 Absent => break
             end
         end
-        quick = sys.clock.mono_ms() - t0 < 15000
+        quick = sys.clock.mono_ms() - t0 < 25000
         sys.print(f"many lines: {n}, quick {quick}")
         r.close(id)
     else

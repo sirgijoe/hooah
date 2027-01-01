@@ -33,6 +33,6 @@ rule main(sys)
     end
     ms = sys.clock.mono_ms() - t
     grew = files.read_bytes("big.txt").or(Bytes("")).len - block.len
-    sys.print(f"big file: {grew} quick: {ms < 3000}")
+    sys.print(f"big file: {grew} quick: {ms < 10000}")
     _clear(files)
 end

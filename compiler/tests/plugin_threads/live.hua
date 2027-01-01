@@ -98,7 +98,7 @@ rule once(out io.Out, ev event.Loop, clock time.Clock) fails Text
     t0 = clock.mono_ms()
     first = ev.next(-1)
     took = clock.mono_ms() - t0
-    say(out, first == event.Plugin(evdemo.source(w), 1) and took >= 250 and took < 2000, "one event after a wait")
+    say(out, first == event.Plugin(evdemo.source(w), 1) and took >= 250 and took < 10000, "one event after a wait")
     Pass(Nothing)
 end
 

@@ -13,7 +13,7 @@ $out = (& "$b\pipe_live.exe" "$b\pipe_live_child.exe" | Out-String).Trim()
 Write-Check "pipe_live" ($out -eq "live") $out
 $out = (& "$b\detached.exe" "$b\detached.exe" "$b\det.txt" | Out-String).Trim()
 $early = Test-Path -LiteralPath "$b\det.txt"
-Start-Sleep -Seconds 4
+for ($i = 0; $i -lt 300 -and -not ((Test-Path -LiteralPath "$b\det.txt") -and (Get-Content -LiteralPath "$b\det.txt" -Raw)); $i++) { Start-Sleep -Milliseconds 100 }
 $got = ""; if (Test-Path -LiteralPath "$b\det.txt") { $got = (Get-Content -LiteralPath "$b\det.txt" -Raw).Trim() }
 Write-Check "detached" (($out -eq "started") -and (-not $early) -and ($got -eq "alive")) "$out early=$early $got"
 $out = (& .\hua.cmd run "$d\many_readers.hua" 2>&1 | Select-Object -Last 1 | Out-String).Trim()

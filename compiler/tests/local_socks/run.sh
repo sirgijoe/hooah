@@ -15,7 +15,7 @@ part service 3; part all 16; part names 11; part bulk 6; part many 2; part left 
 "$T/real" mixed x >"$T/o" 2>&1; n=$((n+1)); grep -Fq "fault[R814]" "$T/o" && grep -Fq "cannot watch a fake local socket" "$T/o" || bad "a fake in the real loop: $(cat "$T/o")"
 # the file: its owner's only, whatever the umask, and it goes with the listener
 mode() { if [ "$(uname)" = Darwin ]; then stat -f %Lp "$1"; else stat -c %a "$1"; fi; }
-hold() { rm -f "$T/h"; ( umask 000; exec "$T/real" hold "$1" >"$T/h" 2>&1 ) & P=$!; i=0; while ! grep -q '^ready' "$T/h" 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; }
+hold() { rm -f "$T/h"; ( umask 000; exec "$T/real" hold "$1" >"$T/h" 2>&1 ) & P=$!; i=0; while ! grep -q '^ready' "$T/h" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done; }
 hold "$T/own"; n=$((n+1)); [ "$(mode "$T/own")" = 600 ] || bad "the rights of the socket file are $(mode "$T/own"), not 600"
 mv "$T/own" "$T/moved"; echo mine >"$T/own"   # another file has taken the name: closing the listener must leave it
 "$T/real" poke "$T/moved" >/dev/null 2>&1; wait $P; n=$((n+1)); [ "$(cat "$T/own" 2>/dev/null)" = mine ] || bad "closing a listener removed a file that is not its socket"

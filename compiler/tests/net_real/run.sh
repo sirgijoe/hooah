@@ -32,13 +32,13 @@ if [ "$SOCKETS" = yes ]; then
   for sig in TERM INT; do
     rm -f "$T/port"
     "$T/driver" serve "$T/port" >"$T/serve.out" 2>&1 & SRV=$!
-    i=0; while [ ! -s "$T/port" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    i=0; while [ ! -s "$T/port" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
     P=$(cat "$T/port" 2>/dev/null)
     if [ -z "$P" ]; then no "server $sig" "did not start"; kill $SRV 2>/dev/null; continue; fi
     out=$("$T/driver" client "$P"); [ "$out" = "echo=hello" ] && ok "client talks to the server ($sig run)" || no "client" "$out"
     out=$("$T/driver" client "$P"); [ "$out" = "echo=hello" ] && ok "a second client" || no "second client" "$out"
     kill -$sig $SRV
-    i=0; while kill -0 $SRV 2>/dev/null && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    i=0; while kill -0 $SRV 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
     if kill -0 $SRV 2>/dev/null; then no "SIG$sig" "the server did not stop"; kill -9 $SRV 2>/dev/null; else
       wait $SRV; rc=$?
       want="stopped reason=SIG$sig served=2"
@@ -48,10 +48,10 @@ if [ "$SOCKETS" = yes ]; then
   done
   # a program that never looks at the flag: the first SIGTERM is only noted, the second ends it at once (default action restored)
   rm -f "$T/up"; "$T/driver" stuck "$T/up" >/dev/null 2>&1 & SRV=$!
-  i=0; while [ ! -s "$T/up" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+  i=0; while [ ! -s "$T/up" ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   kill -TERM $SRV; sleep 0.5
   if kill -0 $SRV 2>/dev/null; then ok "the first SIGTERM does not end a program that handles signals"; else no "first SIGTERM" "the program ended"; fi
-  kill -TERM $SRV 2>/dev/null; i=0; while kill -0 $SRV 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+  kill -TERM $SRV 2>/dev/null; i=0; while kill -0 $SRV 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   if kill -0 $SRV 2>/dev/null; then no "second SIGTERM" "the program is still running"; kill -9 $SRV 2>/dev/null; else ok "the second SIGTERM ends it"; fi
   wait $SRV 2>/dev/null; SRV=""
 fi

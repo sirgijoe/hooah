@@ -71,7 +71,7 @@ $killed = Tree "run" "killed" $true    # the program itself is ended while its c
 Start-Sleep -Milliseconds 1500
 Stop-Process -Id $killed.Id -Force
 foreach ($p in $ps) { $null = $p.WaitForExit(60000) }
-Start-Sleep -Seconds 5
+Start-Sleep -Seconds 10
 $script:rc = 0
 foreach ($k in $live.Keys) { $script:out = @(Get-Content "$td\$k.out"); Ok (Test-Path "$td\$k.m") "tree ${k}: the grandchild should have lived" }
 foreach ($k in @($die.Keys) + @($nest.Keys) + "killed") { $script:out = @(Get-Content "$td\$k.out"); Ok (-not (Test-Path "$td\$k.m")) "tree ${k}: the grandchild should have been ended" }
@@ -84,7 +84,7 @@ Build "out_file"
 foreach ($how in "sleep", "busy") {
     $p = Start-Process -FilePath "$T\out_file.exe" -ArgumentList $how -RedirectStandardOutput "$T\$how.out" -PassThru -WindowStyle Hidden
     Start-Sleep -Seconds 2
-    Stop-Process -Id $p.Id -Force; $null = $p.WaitForExit(10000)
+    Stop-Process -Id $p.Id -Force; $null = $p.WaitForExit(60000)
     $script:rc = 0; $script:out = @(Get-Content "$T\$how.out")
     Ok (($out -join "|") -ceq "first line|second line") "a killed program's file ($how)"
 }
