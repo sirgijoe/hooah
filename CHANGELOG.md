@@ -7,6 +7,7 @@ All notable changes to Hooah are documented in this file.
 ### Language and runtime
 - `regex.replace` takes capture group references: `$1` to `$9`, `$0` for the whole match and `$$` for a `$`.
 - A regex class range may end in `\n`, `\r` or `\t`.
+- `files.move` to another file system moves the file on Linux and macOS (it is copied, then the old one removed). A folder or a link is refused with a message that says so.
 - Compile errors say what to write for block words used as names, `mod`, tuples, a rule inside `data`, a hidden module and foreign Option names.
 
 ### CLI, plugins and tests

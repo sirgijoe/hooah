@@ -79,6 +79,22 @@ for how in end exit fault; do
   [ "$(grep -c "$T/te" "$T/o")" -ge 4 ] || bad "temps $how printed $(flat "$T/o")"
   [ -z "$(ls -A "$T/te.tmp")" ] && [ "$(ls -A "$T/te.d" | tr '\n' ' ')" = "kept.png mine.txt " ] || bad "temps $how left $(ls -A "$T/te.tmp" "$T/te.d" | tr '\n' ' ')"
 done
+# a move to another file system (Linux: /dev/shm is one) copies the file and removes the old one; a folder is refused and says why
+if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(stat -c %d /dev/shm 2>/dev/null)" != "$(stat -c %d "$T" 2>/dev/null)" ]; then
+  X=$(mktemp -d /dev/shm/batch2.XXXXXX); trap 'rm -rf "$T" "$X"' EXIT
+  printf 'rule main(sys) fails fs.Error\n    sys.files.move(sys.args[0], sys.args[1])?\n    Pass(Nothing)\nend\n' >"$T/mv.hua"
+  ok; sh "$HS" build "$T/mv.hua" -o "$T/mv" >"$T/o" 2>&1 || bad "build mv.hua: $(flat "$T/o")"
+  ok; head -c 200000 /dev/urandom >"$T/m1"; cp "$T/m1" "$T/m1.was"; chmod 750 "$T/m1"; touch -t 200001010000 "$T/m1"; touch -r "$T/m1" "$T/stamp"
+  "$T/mv" "$T/m1" "$X/m1" >"$T/o" 2>&1 || bad "move a file to another file system: $(flat "$T/o")"
+  cmp -s "$T/m1.was" "$X/m1" && [ ! -e "$T/m1" ] || bad "move across: the content or the old file"
+  [ "$(stat -c %a "$X/m1" 2>/dev/null)" = 750 ] && [ -z "$(find "$X/m1" -newer "$T/stamp")" ] || bad "move across: mode or time lost"
+  ok; echo new >"$T/m2"; echo old >"$X/m2"; "$T/mv" "$T/m2" "$X/m2" >"$T/o" 2>&1 && bad "move across replaced a file"
+  grep -q 'already exists' "$T/o" && [ "$(cat "$X/m2")" = old ] && [ -f "$T/m2" ] || bad "move across onto a file: $(flat "$T/o")"
+  ok; mkdir "$T/md"; echo a >"$T/md/a"; "$T/mv" "$T/md" "$X/md" >"$T/o" 2>&1 && bad "a folder was moved to another file system"
+  grep -q 'another file system' "$T/o" && [ -f "$T/md/a" ] && [ ! -e "$X/md" ] || bad "move a folder across: $(flat "$T/o")"
+  ok; ln -s m1.was "$T/ml"; "$T/mv" "$T/ml" "$X/ml" >"$T/o" 2>&1 && bad "a link was moved to another file system"
+  grep -q 'another file system' "$T/o" && [ -L "$T/ml" ] && [ ! -e "$X/ml" ] || bad "move a link across: $(flat "$T/o")"
+fi
 if [ "${HUA_BIG:-0}" = 1 ]; then
   ok; sh "$HS" build $D/big_file.hua -o "$T/big" >"$T/o" 2>&1 || bad "build big_file.hua: $(flat "$T/o")"
   peak "$T/big" "$T/big.bin"

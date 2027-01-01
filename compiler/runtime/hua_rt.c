@@ -5760,6 +5760,45 @@ static int hua_rename_noreplace(const char* s, const char* d) {
     }
     return rename(s, d);
 }
+
+/* `s` and `d` are on different file systems, so rename cannot do it: copy a plain file into a new `d` (never over one),
+   keeping its permissions and times, then remove `s`. A folder or a link is left where it is. On failure `s` is untouched
+   and no `d` of ours stays behind. */
+static int hua_move_across(const char* s, const char* d) {
+    struct stat st;
+    if (lstat(s, &st) != 0) return -1;
+    if (!S_ISREG(st.st_mode)) { errno = EXDEV; return -1; }
+    int in = open(s, O_RDONLY | O_NOFOLLOW);
+    if (in < 0) return -1;
+    int out = open(d, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (out < 0) { int e = errno; close(in); errno = e; return -1; }
+    char* buf = (char*)xmalloc(65536);
+    int err = 0;
+    while (!err) {
+        ssize_t n = read(in, buf, 65536);
+        if (n == 0) break;
+        if (n < 0) { if (errno != EINTR) err = errno; continue; }
+        for (ssize_t at = 0; at < n && !err;) {
+            ssize_t w = write(out, buf + at, (size_t)(n - at));
+            if (w >= 0) at += w;
+            else if (errno != EINTR) err = errno;
+        }
+    }
+    xfree(buf);
+    close(in);
+    if (!err && fchmod(out, st.st_mode & 07777) != 0) err = errno;
+#ifdef __APPLE__
+    struct timespec times[2] = { st.st_atimespec, st.st_mtimespec };
+#else
+    struct timespec times[2] = { st.st_atim, st.st_mtim };
+#endif
+    if (!err && futimens(out, times) != 0) err = errno;
+    if (!err && fsync(out) != 0) err = errno;
+    if (close(out) != 0 && !err) err = errno;
+    if (!err && unlink(s) != 0) err = errno;
+    if (err) { (void)unlink(d); errno = err; return -1; }
+    return 0;
+}
 #endif
 
 /* True when `d` names something that exists, also when it is written with a trailing slash behind a file
@@ -5793,8 +5832,10 @@ static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
 #else
     {   /* never replace a destination that appeared after the check above */
         int rc = hua_rename_noreplace(s, d);
+        if (rc != 0 && errno == EXDEV) rc = hua_move_across(s, d);
         if (rc != 0) {
             if (errno == EEXIST || errno == ENOTEMPTY) return fs_failed(orig, "the destination already exists");
+            if (errno == EXDEV) return fs_failed(orig, "cannot move a folder or a link to another file system");
             return fs_failed(orig, "cannot move (is the destination folder there?)");
         }
     }
