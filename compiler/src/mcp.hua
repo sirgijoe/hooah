@@ -42,15 +42,18 @@ rule new_cache() McpCache
     McpCache({Text: ToolRes}(), 0, 0, false, false)
 end
 
-// The arguments `hua_context` runs with: after the first reply of a session that carried the FM core,
-// later ones leave it out unless the call says `core: true`. Project mode never carries it.
+// The arguments `hua_context` and `hua_fm` with `topics` run with: after the first reply of a session that
+// carried the FM core, later ones leave it out unless the call says `core: true`. `hua_context` in project
+// mode never carries it; `hua_fm` without `topics` is left as it is.
 data CoreArgs
     args {Text: json.Value}
     includes Bool
 end
 
 rule _core_args(tname Text, args {Text: json.Value}, sent Bool) CoreArgs
-    if tname != "hua_context" or _bool_arg(args, "project", false) or _bool_arg(args, "no_core", false)
+    ctx = tname == "hua_context" and not _bool_arg(args, "project", false)
+    topic = tname == "hua_fm" and _str_arg(args, "topics") != ""
+    if not (ctx or topic) or _bool_arg(args, "no_core", false)
         return CoreArgs(args, false)
     end
     if sent and not _bool_arg(args, "core", false)
@@ -66,6 +69,13 @@ end
 >> _core_args("hua_context", {"core": json.Bool(true)}, true).includes
 >> not _core_args("hua_outline", {Text: json.Value}(), false).includes
 >> _bool_arg(_core_args("hua_context", {Text: json.Value}(), true).args, "no_core", false)
+>> _core_args("hua_fm", {"topics": json.Text("fs")}, false).includes
+>> not _core_args("hua_fm", {"topics": json.Text("fs")}, true).includes
+>> _core_args("hua_fm", {"topics": json.Text("fs"), "core": json.Bool(true)}, true).includes
+>> not _core_args("hua_fm", {Text: json.Value}(), false).includes
+>> "--with-core" in _fm_topic_cli(false)
+>> "--with-core" not in _fm_topic_cli(true)
+>> "--with-core" in _fm_topic_cli_core()
 
 data McpCfg
     work_root Text
@@ -427,11 +437,12 @@ rule _tools_list() [json.Value]
         "name": _prop_str("Symbol or mod.symbol (deprecated alias: symbol)")
         }, ["entry"])))
     out.add(_tool_def("hua_fm", "Fetch concise Hooah Field Manual: brief core (--brief), topic list with sizes (`list: true`), cold-start topics (e.g. 'fs,json,http'), task words (`for`), or per-file brief chunks.", _schema({
-        "brief": _prop_bool("Core brief. With `topics` the output always starts with the core brief, so `brief: false` together with `topics` is an error", true),
+        "brief": _prop_bool("Core brief. With `topics` the core brief comes first (once a session, see `core`), and `brief: false` together with `topics` is an error", true),
         "list": _prop_bool("List every valid topic name with its byte size (`hua fm --list`)", false),
         "topics": _prop_str("Comma-separated topic names (e.g. 'fs,json,flags'); not together with `file`"),
         "for": _prop_str("Task description words (`fm --for \"words\"`) to select relevant topics; not together with `topics` or `file`"),
-        "file": _prop_str("Optional .hua file inside workspace root to detect needed chunks from")
+        "file": _prop_str("Optional .hua file inside workspace root to detect needed chunks from"),
+        "core": _prop_bool("With `topics`: send the core brief again; by default only the first reply of a session has it", false)
         }, [])))
     out.add(_tool_def("hua_patch", "Atomically replace/add a rule, data, choice, const, or use import—or apply an atomic multi-item/multi-file batch (`edits`)—preserving attached >> tests, checking bundle membership, and running tests + boundary fuzzing + differential diff before committing.", _schema({
         "file": _prop_str("Path to .hua file inside workspace root (optional when every item in `edits` specifies `file`)"),
@@ -818,7 +829,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
             return CliSpec("done", [Text](), notes, ToolRes("hua_fm: pass at most one of `file`, `topics`, or `for`", true))
         end
         if topics != "" and not _bool_arg(args, "brief", true)
-            return CliSpec("done", [Text](), notes, ToolRes("hua_fm: `brief: false` conflicts with `topics` (topic output always starts with the core brief); drop one of them", true))
+            return CliSpec("done", [Text](), notes, ToolRes("hua_fm: `brief: false` conflicts with `topics` (topics come with the core brief); drop one of them", true))
         end
         // `--beside`: the project's own plugins/ is the workspace's, not one in the folder the server happens to run in
         cli = ["fm", "--beside", cfg.raw_root]
@@ -837,7 +848,9 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         else if topics != ""
             cli.add("--topic")
             cli.add(topics)
-            cli.add("--with-core")
+            if not _bool_arg(args, "no_core", false)
+                cli.add("--with-core")
+            end
         else
             cli.add("--brief")
         end
@@ -1273,6 +1286,16 @@ end
 
 rule call_tool_subproc(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args {Text: json.Value}, seq Int) ToolRes
     _call_tool(files, runner, cfg, name, args, seq)
+end
+
+rule _fm_topic_cli(sent Bool) [Text]
+    a = {"topics": json.Text("fs")}
+    _prepare_read_cli(fs.fake({Text: Text}()), _test_cfg("/w"), "hua_fm", _core_args("hua_fm", a, sent).args).cli
+end
+
+rule _fm_topic_cli_core() [Text]
+    a = {"topics": json.Text("fs"), "core": json.Bool(true)}
+    _prepare_read_cli(fs.fake({Text: Text}()), _test_cfg("/w"), "hua_fm", _core_args("hua_fm", a, true).args).cli
 end
 
 >> _no_bom(f"{Bytes([239, 187, 191]).or(Bytes("")).as_text.or("")}x") == "x"

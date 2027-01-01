@@ -516,6 +516,10 @@ if command -v python3 >/dev/null 2>&1; then
   grep -Eq '"isError":[ ]*true' "$PF/m6.out" && grep -Fq 'brief' "$PF/m6.out" || { echo "FAIL A4 hua_fm brief:false + topics must error: $(cat "$PF/m6.out")"; sent; bad=1; }
   n=$((n+1)); mcp "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"hua_fm\",\"arguments\":{\"brief\":true,\"topics\":\"fs\"}}}" >"$PF/m7.out"
   grep -Fq 'Syntax & Blocks' "$PF/m7.out" && grep -Fq '`fs`:' "$PF/m7.out" && ! grep -Eq '"isError":[ ]*true' "$PF/m7.out" || { echo "FAIL A4 hua_fm brief+topics must apply both: $(head -c 400 "$PF/m7.out")"; sent; bad=1; }
+  # one session: only the first `topics` reply has the core; `core: true` sends it again
+  fmq() { printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"hua_fm","arguments":%s}}\n' "$1" "$2"; }
+  n=$((n+1)); { fmq 1 '{"topics":"fs"}'; fmq 2 '{"topics":"json"}'; fmq 3 '{"topics":"fs","core":true}'; fmq 4 '{"topics":"fs"}'; } | tee "$REQ" | "$H" mcp --root "$T" >"$PF/m7s.out" 2>&1
+  [ "$(grep -c 'Syntax & Blocks' "$PF/m7s.out")" = 2 ] && ! sed -n '2p;4p' "$PF/m7s.out" | grep -Fq 'Syntax & Blocks' && sed -n 3p "$PF/m7s.out" | grep -Fq 'Syntax & Blocks' && sed -n 4p "$PF/m7s.out" | grep -Fq '`fs`:' || { echo "FAIL MCP hua_fm topics must send the core once per session: $(cut -c1-200 "$PF/m7s.out")"; sent; bad=1; }
   n=$((n+1)); mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}' >"$PF/m8.out"
   grep -Eq '"protocolVersion":[ ]*"2025-03-26"' "$PF/m8.out" || { echo "FAIL A4 protocol echo: $(cat "$PF/m8.out")"; sent; bad=1; }
   n=$((n+1)); mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}' >"$PF/m9.out"
