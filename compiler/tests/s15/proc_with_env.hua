@@ -9,7 +9,7 @@ rule _env_of(r proc.Runner) {Text: Text}
 end
 
 rule _run_text(r proc.Runner, cmd Text) Text
-    res = r.run(cmd)
+    res = r.run_shell(cmd)
     when res
         Pass(x) => x.stdout
         Fail(e) => f"failed: {e}"
@@ -60,7 +60,7 @@ rule main(sys)
         Fail(e) => sys.print(f"failed: {e}")
     end
     chained = r.with_env({"HUA_S15_LATER": "later", "HUA_S15_OVER": "chained"})
-    c = chained.run("echo $HUA_S15_PARENT/$HUA_S15_OVER/$HUA_S15_NEW/$HUA_S15_LATER")
+    c = chained.run_shell("echo $HUA_S15_PARENT/$HUA_S15_OVER/$HUA_S15_NEW/$HUA_S15_LATER")
     when c
         Pass(x) => sys.print(x.stdout.trim)
         Fail(e) => sys.print(f"failed: {e}")

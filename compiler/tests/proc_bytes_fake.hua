@@ -8,14 +8,14 @@ rule _bin() Bytes
 end
 
 rule _run_len(r proc.Runner, cmd Text) Int
-    when r.run(cmd)
+    when r.run_shell(cmd)
         Pass(x) => x.stdout_bytes.len
         Fail(_) => -1
     end
 end
 
 rule _run_out(r proc.Runner, cmd Text) Text
-    when r.run(cmd)
+    when r.run_shell(cmd)
         Pass(x) => x.stdout
         Fail(_) => "fail"
     end

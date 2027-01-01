@@ -1,6 +1,6 @@
 // proc_stream_api.hua: streaming processes without blocking the window loop (P3-23). Fakes here; the real thing is
 // checked by proc_stream_probe.hua.
-//   r.start(program, [args], cwd) -> Int   id of a running program, 0 = could not start (or all 16 slots used). No shell:
+//   r.start(program, [args], cwd) -> Int   id of a running program, 0 = could not start. No shell:
 //                                          program and arguments are separate. cwd "" = the current folder. stdout and
 //                                          stderr come merged, stdin is empty.
 //   r.poll(id) -> Text                     the new COMPLETE lines since the last poll ("" = nothing new); a last line with
@@ -39,8 +39,8 @@ end
 
 >> _ids()
 
-// 16 programs at most
-rule _limit() Text
+// no fixed number of programs at once (it used to be 16)
+rule _many() Text
     r = proc.fake({"a": "x\n"})
     ids = [Int]()
     each i from 0..17
@@ -57,10 +57,10 @@ rule _limit() Text
     end
     again = r.start("a", [], "")
     r.close(again)
-    f"{zeros} {again > 0}"
+    f"{zeros} {ids.unique.len} {again > 0}"
 end
 
->> _limit() == "1 true"
+>> _many() == "0 17 true"
 
 rule _bad_ids() Text
     r = proc.fake({})

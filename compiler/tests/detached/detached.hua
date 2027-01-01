@@ -51,7 +51,7 @@ rule main(sys) fails Text
         if a[1].ends_with(".exe")
             line = f"\"{line}\""
         end
-        _ = r.run(line)
+        _ = r.run_shell(line)
     else if what == "give"
         sys.print(r.start_detached(a[1], ["late", a[2]], "")?)
     else if what == "tree"

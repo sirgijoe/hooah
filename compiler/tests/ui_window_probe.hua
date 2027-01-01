@@ -57,7 +57,7 @@ rule main(sys)
             ok = u.clip_set("probe clip")
             sys.print(f"clip_set: {ok}")
         else if ev == "key:v"
-            got = u.clip_get()
+            got = u.clip_get().or("absent")
             sys.print(f"clip_get: [{got}]")
         else if ev == "key:g"
             sys.print(_show(u.geometry()))

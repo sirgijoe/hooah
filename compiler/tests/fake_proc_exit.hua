@@ -1,6 +1,6 @@
 // proc.fake(routes, codes): the exit code a fake command ends with (0 when it is not in codes), for run, run_args and start/wait.
 rule run_code(r proc.Runner, cmd Text) Int
-    res = r.run(cmd)
+    res = r.run_shell(cmd)
     when res
         Pass(x) => x.code
         Fail(_) => -1
@@ -8,7 +8,7 @@ rule run_code(r proc.Runner, cmd Text) Int
 end
 
 rule run_ok(r proc.Runner, cmd Text) Bool
-    res = r.run(cmd)
+    res = r.run_shell(cmd)
     when res
         Pass(x) => x.ok
         Fail(_) => false

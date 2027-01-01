@@ -24,11 +24,11 @@ rule main(sys)
     files = sys.files
     run = sys.proc
     base = "build/scoped_denied"
-    _ = run.run(f"rm -rf {base}")
+    _ = run.run_shell(f"rm -rf {base}")
     _ = files.make_dir(base + "/in")
     _ = files.write(base + "/secret.txt", "S")
     _ = files.write(base + "/in/ok.txt", "K")
-    _ = run.run(f"ln -s ../secret.txt {base}/in/link.txt")
+    _ = run.run_shell(f"ln -s ../secret.txt {base}/in/link.txt")
     ro = files.read_only(base + "/in")
     bad = [Text]()
     checks = [["ok.txt", "read K"], ["../secret.txt", "denied"], ["/etc/hostname", "denied"], ["a/../../secret.txt", "denied"], ["link.txt", "denied"]]
@@ -58,7 +58,7 @@ rule main(sys)
     _ = files.make_dir(base + "/in2")
     _ = files.write(base + "/in2/ok.txt", "N")
     _ = files.write(base + "/in/sub/c.txt", "C")
-    _ = run.run(f"ln -s ok.txt {base}/in/self.txt; ln -s .. {base}/in/up; ln -s in {base}/alias; ln -s sub/deep {base}/in/jump; mkdir {base}/in/sub/deep")
+    _ = run.run_shell(f"ln -s ok.txt {base}/in/self.txt; ln -s .. {base}/in/up; ln -s in {base}/alias; ln -s sub/deep {base}/in/jump; mkdir {base}/in/sub/deep")
     here = files.realpath(base).or("")
     abs_checks = [["/in/ok.txt", "read K"], ["/in/sub/c.txt", "read C"], ["//in/./ok.txt", "read K"], ["/in/../in/ok.txt", "read K"],
         ["/alias/ok.txt", "read K"], ["/in/self.txt", "read K"], ["/in/none.txt", "notfound"], ["/in/nodir/none.txt", "notfound"], ["/in/jump/../c.txt", "read C"],

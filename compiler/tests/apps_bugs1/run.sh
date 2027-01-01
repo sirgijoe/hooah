@@ -91,7 +91,7 @@ if build keep_mode; then
   cd "$ROOT" || exit 1
 fi
 
-# ---- a child's zero bytes and lines over 8 MB, and programs that ended do not count toward the 16
+# ---- a child's zero bytes and lines over 8 MB, and any number of programs, ended or running
 if build child_out; then
   timeout 60 "$T/child_out" "$T/child_out" nul >"$T/o" 2>&1
   has "$T/o" "poll: 11 true" "zero bytes from a child"
@@ -103,8 +103,7 @@ if build child_out; then
   has "$T/o" "many lines: 300000, quick true" "20 MB of lines (some were lost, and each line read moved all that was held)"
   timeout 60 "$T/child_out" "$T/child_out" slots >"$T/o" 2>&1
   has "$T/o" "ended: 0 refused, 40 still say done" "40 programs that ended"
-  has "$T/o" "running: 0 failed:16 programs are already running" "the 17th running program"
-  has "$T/o" "after one is closed: true" "the 17th running program"
+  has "$T/o" "running: 24 of 24" "more than 16 running programs"
   has "$T/o" "missing: 0 failed:could not start the program" "a program that is not there"
 fi
 

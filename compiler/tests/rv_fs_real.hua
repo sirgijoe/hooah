@@ -25,7 +25,7 @@ rule main(sys)
     run = sys.proc
     jr = sys.jobs
     base = "build/rv_fs_real"
-    _ = run.run(f"rm -rf {base}")
+    _ = run.run_shell(f"rm -rf {base}")
     _ = files.make_dir(base)
     bad = [Text]()
 
@@ -76,7 +76,7 @@ rule main(sys)
     end
     _ = files.make_dir(base + "/outside")
     _ = files.make_dir(base + "/out")
-    _ = run.run(f"ln -s ../outside {base}/out/build")
+    _ = run.run_shell(f"ln -s ../outside {base}/out/build")
     ur = files.unzip(zip_name, base + "/out")
     if ur.is_pass
         bad.add("unzip went through a link")
@@ -104,7 +104,7 @@ rule main(sys)
         bad.add("a plain move did not work")
     end
 
-    _ = run.run(f"rm -rf {base}")
+    _ = run.run_shell(f"rm -rf {base}")
     if bad.is_empty
         sys.print("rv_fs_real ok")
     else

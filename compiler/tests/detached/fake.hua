@@ -88,7 +88,7 @@ end
 
 >> _pipes(proc.fake({"adopt:svc": "text"})) == "[] true proc: an adopted program has no pipes, running"
 
-// 64 at once, apart from the 16 of start; closing one frees its place
+// 64 at once, and a started one beside them; closing one does not disturb the others
 rule _many(r proc.Runner) Text
     ids = [Int]()
     each _ from 0..64

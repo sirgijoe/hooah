@@ -32,6 +32,8 @@ harness() {  # harness <name> <param> <open> <make> <last example's rule body> <
   has "$T/o" "201 examples: 1 passed, 200 failed" "faulting examples ($1)"
 }
 loop() { printf '    good = 0\n    each i from 0..%s\n        id = %s\n        if id > 0\n            good += 1\n        end\n    end\n    good' "$1" "$2"; }
+# the place of an id in its table: it goes on from where the faulting examples left it when they leave handles open
+top() { printf '    top = 0\n    each i from 0..%s\n        id = %s\n        top = id %% 1048576\n    end\n    top' "$1" "$2"; }
 harness reader fs.Files 'h.open("f").or(0)' 'fs.fake({"f": "x"})' '    top = 0
     each i from 0..30
         id = h.open("f").or(0)
@@ -44,21 +46,14 @@ harness writer fs.Files 'h.open_write("f").or(0)' 'fs.fake({})' '    top = 0
         top = id % 1048576
     end
     top' 30
-harness socket net.Net 'h.listen("127.0.0.1:0").or(0)' 'net.fake()' "$(loop 30 'h.listen("127.0.0.1:0").or(0)')" 30
-harness program proc.Runner 'h.start("x", [], "")' 'proc.fake({"x": "y"})' "$(loop 16 'h.start("x", [], "")')" 16
-harness job jobs.Runner 'h.copy("a", "b")' 'jobs.fake({"a": ["x"]})' "$(loop 24 'h.copy("a", "b")')" 24
+harness socket net.Net 'h.listen("127.0.0.1:0").or(0)' 'net.fake()' "$(top 30 'h.listen("127.0.0.1:0").or(0)')" 30
+harness program proc.Runner 'h.start("x", [], "")' 'proc.fake({"x": "y"})' "$(top 30 'h.start("x", [], "")')" 30
+harness job jobs.Runner 'h.copy("a", "b")' 'jobs.fake({"a": ["x"]})' "$(top 30 'h.copy("a", "b")')" 30
 harness window ui.Ui 'h.win_open("w", 10, 10)' 'ui.fake([0, 0, 800, 600])' "$(loop 8 'h.win_open("w", 10, 10)')" 8
-harness stream http.Client 'h.stream("GET", "http://x/a", "", {})' 'http.fake({"http://x/a": "b"})' '    good = 0
-    each i from 0..8
-        id = h.stream("GET", "http://x/a", "", {})
-        if not h.state(id).starts_with("failed")
-            good += 1
-        end
-    end
-    good' 8
+harness stream http.Client 'h.stream("GET", "http://x/a", "", {})' 'http.fake({"http://x/a": "b"})' "$(top 30 'h.stream("GET", "http://x/a", "", {})')" 30
 
-# the same for fuzz cases: 20 faulting cases, 16 programs at most, so a leak shows up as the endless loop (R815)
-{ for k in a b; do printf 'rule many_%s(i Int) Int\n    r = proc.fake({"x": "y"})\n    id = r.start("x", [], "")\n    if id == 0\n        while true\n            _ = i + 1\n        end\n    end\n    xs = [1]\n    xs[i] + 0 * id\nend\n\n>> many_%s(0) == 1\n' $k $k; done; printf 'rule done() Bool\n    true\nend\n'; } >"$T/fuzz.hua"
+# the same for fuzz cases: 20 faulting cases, fewer than 17 places in use at a time, so a leak shows up as the endless loop (R815)
+{ for k in a b; do printf 'rule many_%s(i Int) Int\n    r = proc.fake({"x": "y"})\n    id = r.start("x", [], "")\n    if id %% 1048576 > 16\n        while true\n            _ = i + 1\n        end\n    end\n    xs = [1]\n    xs[i] + 0 * id\nend\n\n>> many_%s(0) == 1\n' $k $k; done; printf 'rule done() Bool\n    true\nend\n'; } >"$T/fuzz.hua"
 sh "$HS" test --fuzz "$T/fuzz.hua" >"$T/o" 2>&1
 has "$T/o" "fault[R803]" "faulting fuzz cases"; hasnt "$T/o" "R815" "faulting fuzz cases"
 

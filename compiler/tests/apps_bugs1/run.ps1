@@ -32,7 +32,7 @@ foreach ($kind in @("junction", "symlink")) {
     if (@(Get-ChildItem -LiteralPath "$w\out" -Force).Count -ne 0) { Write-Output "FAIL apps_bugs1 (Windows): a file was made outside through the $kind"; $fail = 1 }
 }
 
-# a child's zero bytes and lines over 8 MB, and programs that ended do not count toward the 16
+# a child's zero bytes and lines over 8 MB, and any number of programs, ended or running
 Build "child_out"
 RunIn $T ".\child_out.exe .\child_out.exe nul"
 Test-Line "poll: 11 true" "zero bytes from a child"
@@ -44,8 +44,7 @@ Test-Line "read_line: 4500004 characters, whole true, last end" "a line of 9 MB"
 Test-Line "many lines: 300000, quick true" "20 MB of lines"
 RunIn $T ".\child_out.exe .\child_out.exe slots"
 Test-Line "ended: 0 refused, 40 still say done" "40 programs that ended"
-Test-Line "running: 0 failed:16 programs are already running" "the 17th running program"
-Test-Line "after one is closed: true" "the 17th running program"
+Test-Line "running: 24 of 24" "more than 16 running programs"
 Test-Line "missing: 0 failed:could not start the program" "a program that is not there"
 
 # a zero byte does not cut sys.read_line

@@ -11,7 +11,7 @@ end
 
 rule _cwd(runner proc.Runner) Text
     out = "unknown"
-    res = runner.run("cd")
+    res = runner.run_shell("cd")
     when res
         Pass(r) => out = r.stdout.trim
         Fail(e) => out = f"unknown ({e})"

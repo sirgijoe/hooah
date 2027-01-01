@@ -2,7 +2,7 @@
 //   u = ui.fake(screens)         turn on the fake window: [x, y, w, h, x, y, w, h, ...] = the work area of each screen,
 //                            the main screen first ([] = no screens known). Clipboard, geometry and events become fake.
 //   ui.fake_event(txt)       queue an event that u.step hands out next (a real window queues "drop:<path>" itself)
-//   u.clip_get() -> Text    the clipboard text, "" when there is none (also on Linux and macOS)
+//   u.clip_get() -> Text?   the clipboard text: Hold("") when it is empty, Absent when it cannot be read as text
 //   u.clip_set(txt) -> Bool same as u.copy
 //   u.geometry() -> [Int]   [x, y, w, h, maximized 0 or 1] in screen pixels; [] when no window is open
 //   u.place(x, y, w, h, maximized Bool) -> Bool   moves and sizes the window, clamped by ui.fit first
@@ -13,15 +13,15 @@ use ui
 
 rule _clip() Text
     u = ui.fake([0, 0, 1920, 1040])
-    first = u.clip_get()
+    first = u.clip_get().or("absent")
     ok = u.clip_set("café line one\nline two")
-    got = u.clip_get()
+    got = u.clip_get().or("absent")
     ok2 = u.clip_set("")
-    empty = u.clip_get()
+    empty = u.clip_get().or("absent")
     f"[{first}]|{ok}|{got}|{ok2}|[{empty}]"
 end
 
->> _clip() == "[]|true|café line one\nline two|true|[]"
+>> _clip() == "[absent]|true|café line one\nline two|true|[]"
 
 rule _drops() Text
     u = ui.fake([0, 0, 1920, 1040])

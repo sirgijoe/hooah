@@ -1,0 +1,7 @@
+rule bad() Bool
+    [] == []
+end
+
+rule main(sys)
+    sys.print(f"{bad()}")
+end

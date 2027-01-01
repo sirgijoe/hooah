@@ -46,7 +46,7 @@ for typed in 1 0; do
   n=$((n+1)); grep '^\[' "$T/o" && bad "a text that is no token was adopted"
 
   HUA_TYPED=$typed sh "$HS" run "$D/too_many.hua" >"$T/o" 2>&1
-  has "$T/o" 'fault[R809]: proc: more than 64 adopted programs' "the 65th"
+  has "$T/o" 'no fault' "66 adopted programs at once"
 
   # our program is killed: what start, start_rw and run_args started ends within 2 s, with its group; the detached one and what a
   # program that had ended by itself left behind go on; nothing of ours keeps the output of the killed one open

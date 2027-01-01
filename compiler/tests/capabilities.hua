@@ -33,7 +33,7 @@ end
 >> test_proc_fake() == "0:ok:true"
 rule test_proc_fake() Text
     runner = proc.fake({"echo hi": "ok"})
-    res = runner.run("echo hi")
+    res = runner.run_shell("echo hi")
     when res
         Pass(r) => f"{r.code}:{r.stdout}:{r.ok}"
         Fail(e) => f"err:{e}"
@@ -50,7 +50,7 @@ rule main(sys)
         sys.warn("PATH missing")
     end
     runner = sys.proc
-    pr = runner.run("cmd /c echo HUA_PROC_OK")
+    pr = runner.run_shell("cmd /c echo HUA_PROC_OK")
     when pr
         Pass(r) =>
             if not r.ok or not regex.matches("HUA_PROC_OK", r.stdout).or(false)

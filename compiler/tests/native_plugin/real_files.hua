@@ -31,8 +31,8 @@ rule _within(files fs.Files, run proc.Runner) Text
     _ = files.write(top + "/out/a.txt", "secret")
     here = files.realpath(top).or("")
     if here.contains("\\")
-        _ = run.run(f"mklink /J \"{here}\\in\\l_out\" \"{here}\\out\" >nul")
-        _ = run.run(f"mklink /J \"{here}\\in\\l_in\" \"{here}\\in\\sub\" >nul")
+        _ = run.run_shell(f"mklink /J \"{here}\\in\\l_out\" \"{here}\\out\" >nul")
+        _ = run.run_shell(f"mklink /J \"{here}\\in\\l_in\" \"{here}\\in\\sub\" >nul")
     else
         _ = run.run_args("ln", ["-s", here + "/out", top + "/in/l_out"], 0)
         _ = run.run_args("ln", ["-s", here + "/in/sub", top + "/in/l_in"], 0)

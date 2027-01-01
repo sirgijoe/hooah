@@ -33,17 +33,19 @@ function Harness($name, $ty, $open, $make, $body, $want) {
     Ok ($all.Contains("201 examples: 1 passed, 200 failed")) "faulting examples ($name)"
 }
 function Loop($k, $open) { "    good = 0`n    each i from 0..$k`n        id = $open`n        if id > 0`n            good += 1`n        end`n    end`n    good" }
+# the place of an id in its table: it goes on from where the faulting examples left it when they leave handles open
+function Top($k, $open) { "    top = 0`n    each i from 0..$k`n        id = $open`n        top = id % 1048576`n    end`n    top" }
 Harness "reader" "fs.Files" 'h.open("f").or(0)' 'fs.fake({"f": "x"})' "    top = 0`n    each i from 0..30`n        id = h.open(`"f`").or(0)`n        top = id % 1048576`n    end`n    top" 30
 Harness "writer" "fs.Files" 'h.open_write("f").or(0)' 'fs.fake({})' "    top = 0`n    each i from 0..30`n        id = h.open_write(`"f`").or(0)`n        top = id % 1048576`n    end`n    top" 30
-Harness "socket" "net.Net" 'h.listen("127.0.0.1:0").or(0)' 'net.fake()' (Loop 30 'h.listen("127.0.0.1:0").or(0)') 30
-Harness "program" "proc.Runner" 'h.start("x", [], "")' 'proc.fake({"x": "y"})' (Loop 16 'h.start("x", [], "")') 16
-Harness "job" "jobs.Runner" 'h.copy("a", "b")' 'jobs.fake({"a": ["x"]})' (Loop 24 'h.copy("a", "b")') 24
+Harness "socket" "net.Net" 'h.listen("127.0.0.1:0").or(0)' 'net.fake()' (Top 30 'h.listen("127.0.0.1:0").or(0)') 30
+Harness "program" "proc.Runner" 'h.start("x", [], "")' 'proc.fake({"x": "y"})' (Top 30 'h.start("x", [], "")') 30
+Harness "job" "jobs.Runner" 'h.copy("a", "b")' 'jobs.fake({"a": ["x"]})' (Top 30 'h.copy("a", "b")') 30
 Harness "window" "ui.Ui" 'h.win_open("w", 10, 10)' 'ui.fake([0, 0, 800, 600])' (Loop 8 'h.win_open("w", 10, 10)') 8
-Harness "stream" "http.Client" 'h.stream("GET", "http://x/a", "", {})' 'http.fake({"http://x/a": "b"})' "    good = 0`n    each i from 0..8`n        id = h.stream(`"GET`", `"http://x/a`", `"`", {})`n        if not h.state(id).starts_with(`"failed`")`n            good += 1`n        end`n    end`n    good" 8
+Harness "stream" "http.Client" 'h.stream("GET", "http://x/a", "", {})' 'http.fake({"http://x/a": "b"})' (Top 30 'h.stream("GET", "http://x/a", "", {})') 30
 
-# the same for fuzz cases: 20 faulting cases, 16 programs at most, so a leak shows up as the endless loop (R815)
+# the same for fuzz cases: 20 faulting cases, fewer than 17 places in use at a time, so a leak shows up as the endless loop (R815)
 $fz = ""
-foreach ($k in @("a", "b")) { $fz += "rule many_$k(i Int) Int`n    r = proc.fake({`"x`": `"y`"})`n    id = r.start(`"x`", [], `"`")`n    if id == 0`n        while true`n            _ = i + 1`n        end`n    end`n    xs = [1]`n    xs[i] + 0 * id`nend`n`n>> many_$k(0) == 1`n" }
+foreach ($k in @("a", "b")) { $fz += "rule many_$k(i Int) Int`n    r = proc.fake({`"x`": `"y`"})`n    id = r.start(`"x`", [], `"`")`n    if id % 1048576 > 16`n        while true`n            _ = i + 1`n        end`n    end`n    xs = [1]`n    xs[i] + 0 * id`nend`n`n>> many_$k(0) == 1`n" }
 Put "$T\fuzz.hua" ($fz + "rule done() Bool`n    true`nend`n")
 Hua "test --fuzz `"$T\fuzz.hua`""
 Ok ($all.Contains("fault[R803]") -and -not $all.Contains("R815")) "faulting fuzz cases"

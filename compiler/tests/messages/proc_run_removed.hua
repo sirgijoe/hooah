@@ -1,0 +1,6 @@
+use proc
+
+rule main(sys) fails Text
+    _ = sys.proc.run("echo hi")?
+    Pass(Nothing)
+end

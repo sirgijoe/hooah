@@ -10,6 +10,11 @@ All notable changes to Hooah are documented in this file.
 - Fewer copies: `r = f(x, r.n)` and `s = f(x)` with a later `r = s` change `x` in place when the old `r` still holds it; so do `r = f(r.items, r.n)` and `f(g(x))`.
 - The recursion limit (R815) is worked out from the source: a rule of more than 24 expressions counts for one call per 8 of them (128 at most), so a program stops at the same call with every C compiler. Large rules stop earlier than before; up to 24 expressions the limit stays 400,000 calls. The stack is looked at on every call of a large rule.
 - Faster: `contains`, `starts_with`, `ends_with`, `index_of`, `max` and `min` are no longer read into temporaries to keep the order, where they can neither fault nor have an effect.
+- A value whose type the compiler does not know is a compile error where an operator, an index, a slice, a field, a method, a loop or `when` uses it. An empty `[]`, `{}` or `Absent` takes its type from the place it goes to.
+- `proc.Runner.run(cmd)` is now `run_shell(cmd)`; the error for `.run` names `.run_shell` and `.run_args`.
+- `u.clip_get()` now returns `Text?` (`Absent` when the clipboard is empty, non-text, or unavailable; `Hold(text)` on success).
+- No fixed limit on open sockets, running and adopted programs, HTTP streams, background jobs, nested clip areas and the length of a drawn line of text.
+- `ui` text takes characters the bundled Inter font lacks from the fonts of the system; only what no font has is drawn as a box.
 - `match`, and an `elif` after a finished `if`, report one error: the whole block is skipped, not only its first line.
 - `regex.replace` takes capture group references: `$1` to `$9`, `$0` for the whole match and `$$` for a `$`.
 - A regex class range may end in `\n`, `\r` or `\t`.

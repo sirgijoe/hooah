@@ -9025,8 +9025,182 @@ static stbtt_fontinfo* ft_get(bool bold) {
     return &g_ft[k];
 }
 
-/* A character the font has no glyph for (CJK, emoji) is drawn as an outlined box, so that text never silently loses
-   characters. These two stand in for its glyph number. */
+/* System fallback fonts loaded lazily when the built-in Inter font lacks a glyph (CJK, symbols, other scripts).
+   Each loaded face gets a font id >= 2 (0 = Inter regular, 1 = Inter bold). */
+typedef struct { unsigned char* data; bool owns; stbtt_fontinfo info; } FtSysFont;
+static FtSysFont* g_ft_sys = NULL;
+static int g_ft_sys_n = 0, g_ft_sys_cap = 0;
+static bool g_ft_sys_loaded = false;
+
+typedef struct { int cp; int fid; int gid; bool used; } FtFbEntry;
+#define FT_FB_CACHE 2048
+static FtFbEntry g_ft_fb[FT_FB_CACHE];
+static int g_ft_fb_n = 0;
+
+static void ft_cache_clear(void);
+
+static void ft_sys_cleanup(void) {
+    ft_cache_clear();
+    for (int i = 0; i < g_ft_sys_n; i++) {
+        if (g_ft_sys[i].owns) free(g_ft_sys[i].data);
+    }
+    free(g_ft_sys);
+    g_ft_sys = NULL; g_ft_sys_n = 0; g_ft_sys_cap = 0;
+    memset(g_ft_fb, 0, sizeof(g_ft_fb));
+    g_ft_fb_n = 0;
+}
+
+static bool ft_sys_add_file(const char* path) {
+    FILE* fp = fopen(path, "rb");
+    if (!fp) return false;
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return false; }
+    long sz = ftell(fp);
+    if (sz <= 0 || sz > 64L * 1024L * 1024L || fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return false; }
+    unsigned char* data = (unsigned char*)malloc((size_t)sz);
+    if (!data) { fclose(fp); return false; }
+    if (fread(data, 1, (size_t)sz, fp) != (size_t)sz) { free(data); fclose(fp); return false; }
+    fclose(fp);
+    int nf = stbtt_GetNumberOfFonts(data);
+    if (nf < 1) nf = 1;
+    if (nf > 4) nf = 4;
+    bool added = false;
+    for (int fi = 0; fi < nf; fi++) {
+        int off = stbtt_GetFontOffsetForIndex(data, fi);
+        stbtt_fontinfo info;
+        if (off < 0 || !stbtt_InitFont(&info, data, off)) continue;
+        if (g_ft_sys_n >= g_ft_sys_cap) {
+            int nc = g_ft_sys_cap ? g_ft_sys_cap * 2 : 16;
+            FtSysFont* more = (FtSysFont*)realloc(g_ft_sys, (size_t)nc * sizeof(FtSysFont));
+            if (!more) break;
+            g_ft_sys = more; g_ft_sys_cap = nc;
+        }
+        g_ft_sys[g_ft_sys_n].data = data;
+        g_ft_sys[g_ft_sys_n].owns = !added;
+        g_ft_sys[g_ft_sys_n].info = info;
+        g_ft_sys_n++;
+        added = true;
+    }
+    if (!added) free(data);
+    return added;
+}
+
+#ifndef _WIN32
+static void ft_sys_scan_dir(const char* dir, int depth, int max_fonts) {
+    if (depth > 4 || g_ft_sys_n >= max_fonts) return;
+    DIR* d = opendir(dir);
+    if (!d) return;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL && g_ft_sys_n < max_fonts) {
+        if (e->d_name[0] == '.') continue;
+        char p[1024];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            ft_sys_scan_dir(p, depth + 1, max_fonts);
+        } else if (S_ISREG(st.st_mode)) {
+            size_t len = strlen(e->d_name);
+            if (len > 4 && (strcmp(e->d_name + len - 4, ".ttf") == 0 || strcmp(e->d_name + len - 4, ".ttc") == 0
+                || strcmp(e->d_name + len - 4, ".TTF") == 0 || strcmp(e->d_name + len - 4, ".TTC") == 0)) {
+                ft_sys_add_file(p);
+            }
+        }
+    }
+    closedir(d);
+}
+#endif
+
+static void ft_sys_init(void) {
+    if (g_ft_sys_loaded) return;
+    g_ft_sys_loaded = true;
+    atexit(ft_sys_cleanup);
+#ifdef _WIN32
+    char root[512];
+    DWORD rn = GetEnvironmentVariableA("SystemRoot", root, (DWORD)sizeof root);
+    if (rn == 0 || rn >= sizeof root) snprintf(root, sizeof root, "C:\\Windows");
+    static const char* const win_fonts[] = {
+        "msyh.ttc", "YuGothR.ttc", "malgun.ttf", "simsun.ttc", "msgothic.ttc", "meiryo.ttc",
+        "seguisym.ttf", "seguiemj.ttf", "segoeui.ttf", "Nirmala.ttf", "leelawui.ttf",
+        "ebrima.ttf", "gadugi.ttf", "arial.ttf", "tahoma.ttf", "sylfaen.ttf"
+    };
+    for (size_t i = 0; i < sizeof(win_fonts) / sizeof(win_fonts[0]); i++) {
+        char p[768];
+        snprintf(p, sizeof p, "%s\\Fonts\\%s", root, win_fonts[i]);
+        ft_sys_add_file(p);
+    }
+#elif defined(__APPLE__)
+    static const char* const mac_fonts[] = {
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/System/Library/Fonts/Apple Symbols.ttf",
+        "/System/Library/Fonts/GeezaPro.ttc",
+        "/System/Library/Fonts/Kohinoor.ttc",
+        "/System/Library/Fonts/Thonburi.ttc",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/System/Library/Fonts/Supplemental/Arial.ttf"
+    };
+    for (size_t i = 0; i < sizeof(mac_fonts) / sizeof(mac_fonts[0]); i++) ft_sys_add_file(mac_fonts[i]);
+    if (g_ft_sys_n < 3) ft_sys_scan_dir("/System/Library/Fonts", 0, 16);
+#else
+    static const char* const linux_fonts[] = {
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
+        "/usr/share/fonts/truetype/unifont/unifont.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/arphic/uming.ttc"
+    };
+    for (size_t i = 0; i < sizeof(linux_fonts) / sizeof(linux_fonts[0]); i++) ft_sys_add_file(linux_fonts[i]);
+    if (g_ft_sys_n < 3) ft_sys_scan_dir("/usr/share/fonts", 0, 16);
+#endif
+}
+
+static stbtt_fontinfo* ft_font_by_id(int fid) {
+    if (fid < 2) return ft_get(fid == 1);
+    if (fid - 2 < g_ft_sys_n) return &g_ft_sys[fid - 2].info;
+    return NULL;
+}
+
+static int ft_find_fallback(int cp, int* fid_out) {
+    if (g_ft_fb_n * 4 >= FT_FB_CACHE * 3) { memset(g_ft_fb, 0, sizeof(g_ft_fb)); g_ft_fb_n = 0; }
+    unsigned h = (unsigned)cp * 2654435761u;
+    for (unsigned i = 0; i < FT_FB_CACHE; i++) {
+        FtFbEntry* e = &g_ft_fb[(h + i) % FT_FB_CACHE];
+        if (!e->used) {
+            ft_sys_init();
+            int found_fid = -1, found_gid = 0;
+            for (int fi = 0; fi < g_ft_sys_n; fi++) {
+                int g = stbtt_FindGlyphIndex(&g_ft_sys[fi].info, cp);
+                if (g > 0 && !stbtt_IsGlyphEmpty(&g_ft_sys[fi].info, g)) {
+                    found_fid = fi + 2;
+                    found_gid = g;
+                    break;
+                }
+            }
+            e->used = true; e->cp = cp; e->fid = found_fid; e->gid = found_gid;
+            g_ft_fb_n++;
+            *fid_out = found_fid;
+            return found_gid;
+        }
+        if (e->cp == cp) { *fid_out = e->fid; return e->gid; }
+    }
+    *fid_out = -1;
+    return 0;
+}
+
+/* A character neither the built-in font nor any system font has a glyph for is drawn as an outlined box, so that text
+   never silently loses characters. These two stand in for its glyph number. */
 #define FT_BOX_NARROW (-1)
 #define FT_BOX_WIDE (-2)
 static bool ft_invisible(int cp) {   /* joiners, direction marks, variation selectors, emoji skin tones and tags */
@@ -9061,21 +9235,27 @@ static void ft_cache_clear(void) {
     g_ftc_n = 0;
 }
 
-static FtGlyph* ft_glyph(bool bold, int px, int glyph, float scale) {
+static FtGlyph* ft_glyph(int fid, int px, int glyph) {
     if (g_ftc_n * 4 >= FT_CACHE * 3) ft_cache_clear();
-    unsigned h = ((unsigned)glyph * 2654435761u) ^ ((unsigned)px * 40503u) ^ (bold ? 0x9e3779b1u : 0);
+    unsigned h = ((unsigned)glyph * 2654435761u) ^ ((unsigned)px * 40503u) ^ ((unsigned)fid * 0x9e3779b1u);
     for (unsigned i = 0; i < FT_CACHE; i++) {
         FtGlyph* g = &g_ftc[(h + i) % FT_CACHE];
         if (!g->used) {
-            stbtt_fontinfo* f = ft_get(bold);
-            g->used = true; g->font = bold ? 1 : 0; g->px = px; g->glyph = glyph;
-            g->bmp = glyph < 0 ? ft_box_bitmap(glyph, px, &g->w, &g->h, &g->xoff, &g->yoff)
-                               : stbtt_GetGlyphBitmap(f, scale, scale, glyph, &g->w, &g->h, &g->xoff, &g->yoff);
+            stbtt_fontinfo* f = ft_font_by_id(fid);
+            g->used = true; g->font = fid; g->px = px; g->glyph = glyph;
+            if (glyph < 0) {
+                g->bmp = ft_box_bitmap(glyph, px, &g->w, &g->h, &g->xoff, &g->yoff);
+            } else if (f) {
+                float scale = stbtt_ScaleForMappingEmToPixels(f, (float)px);
+                g->bmp = stbtt_GetGlyphBitmap(f, scale, scale, glyph, &g->w, &g->h, &g->xoff, &g->yoff);
+            } else {
+                g->bmp = NULL;
+            }
             if (!g->bmp) { g->w = 0; g->h = 0; }
             g_ftc_n++;
             return g;
         }
-        if (g->font == (bold ? 1 : 0) && g->px == px && g->glyph == glyph) return g;
+        if (g->font == fid && g->px == px && g->glyph == glyph) return g;
     }
     return NULL;
 }
@@ -9095,46 +9275,75 @@ static int ft_next(const char** pp) {
     return cp;
 }
 
-/* Lay out a run: pen positions (rounded, pixels) of each glyph into gx[] (cap entries), returns the glyph count, and the
-   total width in *w. Tabs and newlines count as a space. */
-#define FT_MAXG 4096
-static int g_ft_end[FT_MAXG];   /* pixel position after each laid-out glyph (the single UI thread owns it) */
-static int ft_layout(const char* s, bool bold, int px, int* gid, int* gx, int* w) {
+/* Dynamically sized layout result (no fixed glyph cap). */
+typedef struct { int* gid; int* fid; int* gx; int* end; int n; int w; } FtRun;
+
+static void ft_run_free(FtRun* r) {
+    xfree(r->gid); xfree(r->fid); xfree(r->gx); xfree(r->end);
+    r->gid = r->fid = r->gx = r->end = NULL;
+    r->n = r->w = 0;
+}
+
+static int ft_layout_run(const char* s, bool bold, int px, FtRun* out) {
+    memset(out, 0, sizeof(*out));
+    int base_fid = bold ? 1 : 0;
     stbtt_fontinfo* f = ft_get(bold);
-    *w = 0;
-    if (!f) return 0;
-    float scale = stbtt_ScaleForMappingEmToPixels(f, (float)px);
+    if (!f || !*s) return 0;
+    int cap = 64;
+    out->gid = (int*)xmalloc(sizeof(int) * (size_t)cap);
+    out->fid = (int*)xmalloc(sizeof(int) * (size_t)cap);
+    out->gx = (int*)xmalloc(sizeof(int) * (size_t)cap);
+    out->end = (int*)xmalloc(sizeof(int) * (size_t)cap);
+    float base_scale = stbtt_ScaleForMappingEmToPixels(f, (float)px);
     float pen = 0;
-    int n = 0, prev = 0;
-    while (*s && n < FT_MAXG) {
+    int n = 0, prev = 0, prev_fid = base_fid;
+    while (*s) {
+        if (n >= cap) {
+            cap *= 2;
+            out->gid = (int*)xrealloc(out->gid, sizeof(int) * (size_t)cap);
+            out->fid = (int*)xrealloc(out->fid, sizeof(int) * (size_t)cap);
+            out->gx = (int*)xrealloc(out->gx, sizeof(int) * (size_t)cap);
+            out->end = (int*)xrealloc(out->end, sizeof(int) * (size_t)cap);
+        }
         int cp = ft_next(&s);
         if (cp == '\t' || cp == '\n' || cp == '\r') cp = ' ';
         /* an invisible character keeps its place (callers count one glyph per character) and takes no room */
         bool unseen = ft_invisible(cp);
+        int cfid = base_fid;
         int g = unseen ? 0 : stbtt_FindGlyphIndex(f, cp);
-        /* from U+2E80 up, what this font lacks is mostly full width (CJK, Hangul, emoji) */
-        if (!g && !unseen && cp > ' ') g = cp >= 0x2E80 ? FT_BOX_WIDE : FT_BOX_NARROW;
-        if (prev > 0 && g > 0) pen += scale * (float)stbtt_GetGlyphKernAdvance(f, prev, g);
-        gid[n] = g;
-        gx[n] = (int)floorf(pen + 0.5f);
-        if (g < 0) pen += (float)ft_box_advance(g, px);
-        else if (!unseen) {
-            int adv = 0, lsb = 0;
-            stbtt_GetGlyphHMetrics(f, g, &adv, &lsb);
-            pen += scale * (float)adv;
+        if (!g && !unseen && cp > ' ') {
+            int ffid = -1;
+            int fg = ft_find_fallback(cp, &ffid);
+            if (fg > 0 && ffid >= 2) { g = fg; cfid = ffid; }
+            else g = cp >= 0x2E80 ? FT_BOX_WIDE : FT_BOX_NARROW;
         }
-        g_ft_end[n] = (int)floorf(pen + 0.5f);
-        if (!unseen) prev = g;
+        stbtt_fontinfo* cf = (cfid == base_fid) ? f : ft_font_by_id(cfid);
+        float cscale = (cfid == base_fid) ? base_scale : (cf ? stbtt_ScaleForMappingEmToPixels(cf, (float)px) : base_scale);
+        if (prev > 0 && g > 0 && prev_fid == cfid && cf) pen += cscale * (float)stbtt_GetGlyphKernAdvance(cf, prev, g);
+        out->gid[n] = g;
+        out->fid[n] = cfid;
+        out->gx[n] = (int)floorf(pen + 0.5f);
+        if (g < 0) pen += (float)ft_box_advance(g, px);
+        else if (!unseen && cf) {
+            int adv = 0, lsb = 0;
+            stbtt_GetGlyphHMetrics(cf, g, &adv, &lsb);
+            pen += cscale * (float)adv;
+        }
+        out->end[n] = (int)floorf(pen + 0.5f);
+        if (!unseen) { prev = g; prev_fid = cfid; }
         n++;
     }
-    *w = (int)floorf(pen + 0.5f);
+    out->n = n;
+    out->w = (int)floorf(pen + 0.5f);
     return n;
 }
 
 HuaVal hua_ui_text_width(HuaVal txt, int64_t px, bool bold) {
     const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
-    int gid[FT_MAXG], gx[FT_MAXG], w;
-    ft_layout(s, bold, ft_clamp_px(px), gid, gx, &w);
+    FtRun r;
+    ft_layout_run(s, bold, ft_clamp_px(px), &r);
+    int w = r.w;
+    ft_run_free(&r);
     return hua_int(w);
 }
 
@@ -9159,30 +9368,33 @@ HuaVal hua_ui_font_metrics(int64_t px, bool bold) {
 /* how many characters (code points) of txt fit in max_w pixels */
 HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w) {
     const char* s = (txt.tag == HUA_TEXT && txt.as.t) ? txt.as.t : "";
-    int gid[FT_MAXG], gx[FT_MAXG], w;
+    FtRun r;
     int p = ft_clamp_px(px);
-    int n = ft_layout(s, bold, p, gid, gx, &w);
-    stbtt_fontinfo* f = ft_get(bold);
-    if (!f || n == 0) return hua_int(0);
+    int n = ft_layout_run(s, bold, p, &r);
     int fit = 0;
     for (int i = 0; i < n; i++) {
-        if (g_ft_end[i] > max_w) break;
+        if (r.end[i] > max_w) break;
         fit = i + 1;
     }
+    ft_run_free(&r);
     return hua_int(fit);
 }
 
 /* ui.clip: a stack of rectangles, each already cut to the one under it; every paint call draws only inside the top one. */
-#define PX_CLIPS 32
-static int64_t g_clip[PX_CLIPS][4];
-static int g_clip_n = 0, g_clip_over = 0;
+static int64_t (*g_clip)[4] = NULL;
+static int g_clip_n = 0, g_clip_cap = 0;
 
 static void px_clip_apply(void);
 static void px_clip_cut(int64_t* x0, int64_t* y0, int64_t* x1, int64_t* y1);
-static void px_clip_reset(void) { g_clip_n = 0; g_clip_over = 0; px_clip_apply(); }
+static void px_clip_reset(void) { g_clip_n = 0; px_clip_apply(); }
 
 void hua_ui_clip(int64_t x, int64_t y, int64_t w, int64_t h) {
-    if (g_clip_n >= PX_CLIPS) { g_clip_over++; return; }
+    if (g_clip_n >= g_clip_cap) {
+        int nc = g_clip_cap ? g_clip_cap * 2 : 32;
+        int64_t (*more)[4] = (int64_t (*)[4])realloc(g_clip, (size_t)nc * sizeof(*g_clip));
+        if (!more) return;
+        g_clip = more; g_clip_cap = nc;
+    }
     int64_t lim = 1000000;
     if (x < -lim) x = -lim;
     if (x > lim) x = lim;
@@ -9202,7 +9414,6 @@ void hua_ui_clip(int64_t x, int64_t y, int64_t w, int64_t h) {
 }
 
 void hua_ui_unclip(void) {
-    if (g_clip_over) { g_clip_over--; return; }
     if (g_clip_n) g_clip_n--;
     px_clip_apply();
 }
@@ -9347,29 +9558,27 @@ void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, 
     int p = ft_clamp_px(px);
     stbtt_fontinfo* f = ft_get(bold);
     if (!f || !*s) return;
-    int* gid = (int*)xmalloc(sizeof(int) * FT_MAXG);
-    int* gx = (int*)xmalloc(sizeof(int) * FT_MAXG);
-    int w = 0;
-    int n = ft_layout(s, bold, p, gid, gx, &w);
+    FtRun r;
+    int n = ft_layout_run(s, bold, p, &r);
+    int w = r.w;
     HuaVal m = hua_ui_font_metrics(p, bold);
     int asc = (int)m.as.l->items[0].as.i, lh = (int)m.as.l->items[2].as.i;
     int bh = lh > 0 ? lh : p;
     if (w > 8192) w = 8192;
-    if (w <= 0 || bh <= 0) { xfree(gid); xfree(gx); return; }
+    if (w <= 0 || bh <= 0) { ft_run_free(&r); return; }
     uint32_t* buf = (uint32_t*)xmalloc(sizeof(uint32_t) * (size_t)w * (size_t)bh);
     uint32_t bgc = (uint32_t)(bg & 0xFFFFFF), fgc = (uint32_t)(fg & 0xFFFFFF);
     for (size_t i = 0; i < (size_t)w * (size_t)bh; i++) buf[i] = bgc;
-    float scale = stbtt_ScaleForMappingEmToPixels(f, (float)p);
     int fr = (fgc >> 16) & 255, fgg = (fgc >> 8) & 255, fb = fgc & 255;
     int br = (bgc >> 16) & 255, bgg = (bgc >> 8) & 255, bb = bgc & 255;
     for (int i = 0; i < n; i++) {
-        FtGlyph* g = ft_glyph(bold, p, gid[i], scale);
+        FtGlyph* g = ft_glyph(r.fid[i], p, r.gid[i]);
         if (!g || !g->bmp) continue;
         for (int row = 0; row < g->h; row++) {
             int yy = asc + g->yoff + row;
             if (yy < 0 || yy >= bh) continue;
             for (int col = 0; col < g->w; col++) {
-                int xx = gx[i] + g->xoff + col;
+                int xx = r.gx[i] + g->xoff + col;
                 if (xx < 0 || xx >= w) continue;
                 int c = g->bmp[row * g->w + col];
                 if (!c) continue;
@@ -9400,7 +9609,7 @@ void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, 
     } else {
         px_blit(x, y, w, bh, buf);
     }
-    xfree(buf); xfree(gid); xfree(gx);
+    xfree(buf); ft_run_free(&r);
 }
 
 /* 0xRRGGBB of a pixel drawn by ui.draw_text on the fake window, -1 when nothing was drawn there (or outside) */
@@ -9513,8 +9722,8 @@ typedef struct {
     uint32_t* fbs[PX_MAXWIN + 1];
 #endif
     int wslot[PX_MAXWIN];
-    int tgt, wid_next, clip_n, clip_over;
-    int64_t clip[PX_CLIPS][4];
+    int tgt, wid_next, clip_n, clip_cap;
+    int64_t (*clip)[4];
 } PxFake;
 static PxFake* g_px_owner = NULL;
 static PxFake* g_px_newest = NULL;
@@ -9528,8 +9737,9 @@ static void px_park(PxFake* s) {
     memcpy(s->wslot, g_px_wslot, sizeof(g_px_wslot)); memset(g_px_wslot, 0, sizeof(g_px_wslot));
     s->tgt = g_px_tgt; g_px_tgt = 0;
     s->wid_next = g_px_wid_next; g_px_wid_next = 1;
-    s->clip_n = g_clip_n; s->clip_over = g_clip_over; g_clip_n = 0; g_clip_over = 0;
-    memcpy(s->clip, g_clip, sizeof(g_clip));
+    free(s->clip);
+    s->clip = g_clip; s->clip_n = g_clip_n; s->clip_cap = g_clip_cap;
+    g_clip = NULL; g_clip_n = 0; g_clip_cap = 0;
 }
 
 static void px_load(PxFake* s) {
@@ -9539,8 +9749,9 @@ static void px_load(PxFake* s) {
 #endif
     memcpy(g_px_wslot, s->wslot, sizeof(g_px_wslot));
     g_px_tgt = s->tgt; g_px_wid_next = s->wid_next;
-    g_clip_n = s->clip_n; g_clip_over = s->clip_over;
-    memcpy(g_clip, s->clip, sizeof(g_clip));
+    free(g_clip);
+    g_clip = s->clip; g_clip_n = s->clip_n; g_clip_cap = s->clip_cap;
+    s->clip = NULL; s->clip_n = 0; s->clip_cap = 0;
 }
 
 static void px_new_fake(HuaCap* cap) {
@@ -9567,6 +9778,7 @@ static void px_fake_gone(HuaCap* cap) {
     free(s->fb);
     for (int i = 0; i <= PX_MAXWIN; i++) free(s->fbs[i]);
 #endif
+    free(s->clip);
     free(s);
     cap->ptr = NULL;
 }
@@ -10570,10 +10782,10 @@ HuaVal hua_ui_copy(HuaVal txt) {
     return hua_bool(ok);
 }
 
-/* the clipboard's text, "" when there is none (or it is not text) */
+/* the clipboard's text: Hold(text) on success, Absent when empty/unavailable/non-text */
 HuaVal hua_ui_clip_get(void) {
-    if (g_px_fake) return hua_text(g_px_fclip ? g_px_fclip : "");
-    HuaVal out = hua_text("");
+    if (g_px_fake) return g_px_fclip ? hua_hold(hua_text(g_px_fclip)) : hua_absent();
+    HuaVal out = hua_absent();
     for (int tries = 0; tries < 5; tries++) {
         if (OpenClipboard(g_ui_hwnd)) {
             HANDLE h = GetClipboardData(CF_UNICODETEXT);
@@ -10581,10 +10793,10 @@ HuaVal hua_ui_clip_get(void) {
                 const wchar_t* w = (const wchar_t*)GlobalLock(h);
                 if (w) {
                     int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-                    if (n > 1) {
+                    if (n >= 1) {
                         char* u = (char*)xmalloc((size_t)n);
                         WideCharToMultiByte(CP_UTF8, 0, w, -1, u, n, NULL, NULL);
-                        out = hua_text(u);
+                        out = hua_hold(hua_text(u));
                         xfree(u);
                     }
                     GlobalUnlock(h);
@@ -11017,22 +11229,19 @@ static void sw_metrics(int px, bool bold, int* asc, int* lh) {
 static void sw_text_line(SwWin* s, int64_t x, int64_t y, int px, bool bold, uint32_t fg, const char* str) {
     stbtt_fontinfo* f = ft_get(bold);
     if (!f || !*str) return;
-    int* gid = (int*)xmalloc(sizeof(int) * FT_MAXG);
-    int* gx = (int*)xmalloc(sizeof(int) * FT_MAXG);
-    int w = 0;
-    int n = ft_layout(str, bold, px, gid, gx, &w);
+    FtRun r;
+    int n = ft_layout_run(str, bold, px, &r);
     int asc = 0, lhx = 0;
     sw_metrics(px, bold, &asc, &lhx);
-    float scale = stbtt_ScaleForMappingEmToPixels(f, (float)px);
     int fr = (fg >> 16) & 255, fgg = (fg >> 8) & 255, fb = fg & 255;
     for (int i = 0; i < n; i++) {
-        FtGlyph* g = ft_glyph(bold, px, gid[i], scale);
+        FtGlyph* g = ft_glyph(r.fid[i], px, r.gid[i]);
         if (!g || !g->bmp) continue;
         for (int row = 0; row < g->h; row++) {
             int64_t yy = y + asc + g->yoff + row;
             if (yy < 0 || yy >= s->h) continue;
             for (int col = 0; col < g->w; col++) {
-                int64_t xx = x + gx[i] + g->xoff + col;
+                int64_t xx = x + r.gx[i] + g->xoff + col;
                 if (xx < 0 || xx >= s->w || px_clipped(xx, yy)) continue;
                 int c = g->bmp[row * g->w + col];
                 if (!c) continue;
@@ -11041,15 +11250,16 @@ static void sw_text_line(SwWin* s, int64_t x, int64_t y, int px, bool bold, uint
             }
         }
     }
-    xfree(gid); xfree(gx);
+    ft_run_free(&r);
 }
 
 /* how many bytes of str fit in maxw pixels (at least one character, never more than the line) */
 static size_t sw_fit_bytes(const char* str, int px, bool bold, int maxw) {
-    int gid[FT_MAXG], gx[FT_MAXG], w;
-    int n = ft_layout(str, bold, px, gid, gx, &w);
+    FtRun r;
+    int n = ft_layout_run(str, bold, px, &r);
     int fit = 0;
-    for (int i = 0; i < n; i++) { if (g_ft_end[i] > maxw) break; fit = i + 1; }
+    for (int i = 0; i < n; i++) { if (r.end[i] > maxw) break; fit = i + 1; }
+    ft_run_free(&r);
     if (fit == 0 && n > 0) fit = 1;
     const char* p = str;
     for (int i = 0; i < fit; i++) ft_next(&p);
@@ -11057,8 +11267,10 @@ static size_t sw_fit_bytes(const char* str, int px, bool bold, int maxw) {
 }
 
 static int sw_text_w(const char* str, int px, bool bold) {
-    int gid[FT_MAXG], gx[FT_MAXG], w;
-    ft_layout(str, bold, px, gid, gx, &w);
+    FtRun r;
+    ft_layout_run(str, bold, px, &r);
+    int w = r.w;
+    ft_run_free(&r);
     return w;
 }
 #endif
@@ -11238,10 +11450,11 @@ HuaVal hua_ui_copy(HuaVal txt) {
 }
 
 HuaVal hua_ui_clip_get(void) {
-    if (g_px_fake) return hua_text(g_px_fclip ? g_px_fclip : "");
-    if (!be_start()) return hua_text("");
+    if (g_px_fake) return g_px_fclip ? hua_hold(hua_text(g_px_fclip)) : hua_absent();
+    if (!be_start()) return hua_absent();
     char* t = be_clip_get();
-    HuaVal out = hua_text(t ? t : "");
+    if (!t) return hua_absent();
+    HuaVal out = hua_hold(hua_text(t));
     free(t);
     return out;
 }
@@ -13238,15 +13451,15 @@ static int64_t proc_born(pid_t pid) {
    it has ended. In a session of its own and started by a process that is gone, so a Ctrl-C or a kill of our group does not reach it. We keep the
    read end too: writing to a watcher that somebody killed is then no signal for us. UNTESTED-MAC. */
 typedef struct { int64_t pid, born; } PwMsg;   /* pid below 0: that one has ended */
-#define PW_MAX 64                              /* more than can run at once (16 and one run_args) */
 static int g_pw_rd = -1, g_pw_wr = -1;
 
 static void pw_main(int rd, int top) {
     for (int sig = 1; sig < 32; sig++) signal(sig, SIG_IGN);   /* `pkill name` finds this process too */
     for (int fd = 0; fd <= top; fd++) if (fd != rd) close(fd);
     if (chdir("/") != 0) {}
-    PwMsg on[PW_MAX], m;
-    int n = 0;
+    PwMsg* on = NULL;
+    PwMsg m;
+    int n = 0, cap = 0;
     for (;;) {
         size_t have = 0;
         while (have < sizeof m) {
@@ -13255,7 +13468,14 @@ static void pw_main(int rd, int top) {
             if (r <= 0) goto over;
             have += (size_t)r;
         }
-        if (m.pid > 0) { if (n < PW_MAX) on[n++] = m; }
+        if (m.pid > 0) {
+            if (n >= cap) {
+                int nc = cap ? cap * 2 : 64;
+                PwMsg* more = (PwMsg*)realloc(on, (size_t)nc * sizeof(PwMsg));
+                if (more) { on = more; cap = nc; }
+            }
+            if (n < cap) on[n++] = m;
+        }
         else for (int i = 0; i < n; i++) if (on[i].pid == -m.pid) { on[i] = on[--n]; break; }
     }
 over:
@@ -13557,15 +13777,14 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
 }
 
 /* ---------------------------------------------------------------- proc streaming (start / poll / state / kill / close)
-   proc.start(program, [args], cwd) -> Int id (0 = could not start, or 16 are running; state(0) says which), no shell, stdout and
-   stderr merged, stdin empty. A program that has ended does not count toward the 16: it keeps its id, its exit code and its unread
+   proc.start(program, [args], cwd) -> Int id (0 = could not start; state(0) says why), no shell, stdout and
+   stderr merged, stdin empty. Any number may run at once. A program that has ended keeps its id, its exit code and its unread
    output until close. proc.poll(id) -> Text: the COMPLETE new lines since the last poll ("\r\n" becomes "\n"; a last
    line without a newline is held back until it ends, the program exits or 8 MB of it are here). proc.state(id) -> "running" | "done:<exit
    code>" | "killed" | "failed:<why>". proc.kill(id) stops it and its children. proc.close(id) frees the slot (kills a
    program still running). Ids carry a generation, so a stale id answers "failed:no such process". Every program still
    running at exit is killed and freed. proc.fake({"echo hi": "hi\nthere\n"}) (key = program and arguments joined by
    spaces): start answers an id, the first poll gives the whole text, then state is "done:0". */
-#define PS_RUNNING 16                 /* programs running at once */
 #define PS_ID_BITS 20                 /* the low bits of an id are its place in the table + 1 */
 #define PS_BUF_CAP ((size_t)8 * 1024 * 1024)
 typedef struct {
@@ -13622,18 +13841,6 @@ static int ps_slot(void) {
         slot = g_ps_cap++;
     }
     return slot;
-}
-
-/* A free place for one more running program, or -1 when 16 are running (one that ended without anybody asking is noticed here). */
-static int ps_free_slot(int64_t owner) {
-    int running = 0;
-    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && !g_ps[i]->adopted && g_ps[i]->state == 0 && g_ps[i]->owner == owner) running++;
-    if (running >= PS_RUNNING) {
-        running = 0;
-        for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && !g_ps[i]->adopted && g_ps[i]->owner == owner) { if (g_ps[i]->state == 0) ps_pump(g_ps[i]); if (g_ps[i]->state == 0) running++; }
-        if (running >= PS_RUNNING) return -1;
-    }
-    return ps_slot();
 }
 
 static void ps_stop(PsSlot* s) {
@@ -13804,8 +14011,8 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     for (int64_t i = 0; i < n; i++) if (args.as.l->items[i].tag != HUA_TEXT) return ps_no_start("could not start the program");
     if (proc_env_bad(cap)) return ps_no_start("bad environment name");
     int64_t owner = (cap.tag == HUA_CAP && cap.as.cap->fake_procs) ? cap.as.cap->fake_seq : 0;
-    int slot = ps_free_slot(owner);
-    if (slot < 0) return ps_no_start("16 programs are already running");
+    int slot = ps_slot();
+    if (slot < 0) return ps_no_start("out of memory");
     PsSlot* s = g_ps[slot];
     memset(s, 0, sizeof(*s));
     s->owner = owner;
@@ -13939,7 +14146,6 @@ HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { retu
    start_detached gives a token that names the process for good: its id and when it started (Linux: and which start of the system).
    adopt(token) -> Int? takes it up again, also from another program or after a restart of ours: Absent when it has ended or may not be
    controlled, never when it merely cannot be looked at (that is a fault, or a server would start a second one). */
-#define AD_OPEN 64        /* adopted ids at once */
 #define TOKEN_ROOM 96
 typedef struct { int64_t owner; char* token; bool started, over; } FdRec;   /* what a proc.fake knows of its detached programs */
 static FdRec* g_fd = NULL;
@@ -14103,15 +14309,9 @@ static void ad_kill(PsSlot* s) {
     ad_over(s, 2);
 }
 
-static bool ad_full(int64_t owner) {
-    int open = 0;
-    for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->adopted && g_ps[i]->owner == owner) open++;
-    return open >= AD_OPEN;
-}
-
-/* A new id for an adopted program; *s is filled in by the caller. NULL when there is no room (the caller lets go of what it holds and faults). */
+/* A new id for an adopted program; *s is filled in by the caller. NULL when out of memory. */
 static PsSlot* ad_slot(int64_t owner, HuaVal* id) {
-    int slot = ad_full(owner) ? -1 : ps_slot();
+    int slot = ps_slot();
     if (slot < 0) return NULL;
     PsSlot* s = g_ps[slot];
     memset(s, 0, sizeof(*s));
@@ -14125,7 +14325,7 @@ static PsSlot* ad_slot(int64_t owner, HuaVal* id) {
     *id = hua_hold(hua_int((s->gen << PS_ID_BITS) | (slot + 1)));
     return s;
 }
-static void ad_no_room(int64_t owner) { hua_fault("R809", ad_full(owner) ? "proc: more than 64 adopted programs" : "out of memory"); }
+static void ad_no_room(void) { hua_fault("R809", "out of memory"); }
 static void ad_unknown(void) { hua_fault("R809", "proc: cannot tell whether the program runs (the system has no file handle or memory left)"); }
 
 HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
@@ -14145,7 +14345,7 @@ HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
         }
         char* mine = (char*)malloc(strlen(t) + 1);
         PsSlot* s = mine ? ad_slot(owner, &id) : NULL;
-        if (!s) { free(mine); ad_no_room(owner); }
+        if (!s) { free(mine); ad_no_room(); }
         strcpy(mine, t);
         s->fake = true;
         s->token = mine;
@@ -14171,7 +14371,7 @@ HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
     BOOL in = FALSE;
     if (job && (!IsProcessInJob(h, job, &in) || !in)) { CloseHandle(job); job = NULL; }
     PsSlot* s = ad_slot(0, &id);
-    if (!s) { CloseHandle(h); if (job) CloseHandle(job); ad_no_room(0); }
+    if (!s) { CloseHandle(h); if (job) CloseHandle(job); ad_no_room(); }
     s->proc = h; s->job = job;
 #else
     if (sscanf(t, "p:%10lld:%19lld:", &pid, &born) != 2 || pid <= 1 || pid > 0x7fffffffLL || born <= 0) return hua_absent();
@@ -14188,7 +14388,7 @@ HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
         return hua_absent();
     }
     PsSlot* s = ad_slot(0, &id);
-    if (!s) { if (fd >= 0) close(fd); ad_no_room(0); }
+    if (!s) { if (fd >= 0) close(fd); ad_no_room(); }
     s->fd = fd; s->pid = (pid_t)pid;
 #endif
     s->born = born;
@@ -15482,8 +15682,7 @@ static void ns_init(void) {
 }
 #endif
 
-#define NS_SLOTS 128
-#define NS_PEND 64
+#define NS_ID_BITS 20
 typedef struct NsDgram { struct NsDgram* next; char from[100]; size_t n; unsigned char* data; } NsDgram;
 typedef struct {
     bool used, fake, peer_closed;
@@ -15497,12 +15696,13 @@ typedef struct {
     struct NsLocal* lc;             /* a real one of sys.local: what it needs besides `sock` */
     unsigned char* in; size_t inlen, incap;   /* fake connection: bytes waiting to be read */
     int link; int64_t link_gen;               /* fake connection: the other end */
-    int64_t pend[NS_PEND]; int npend;         /* fake listener: server ends waiting for accept */
+    int64_t* pend; int npend, pend_cap;       /* fake listener: server ends waiting for accept */
     NsDgram *dq, *dq_tail;                    /* fake UDP socket: datagrams waiting */
     bool pending;                             /* connect_start: not connected yet */
     struct addrinfo *ai0, *ai;                /* the addresses of that name, and the next one to try */
 } NsSlot;
-static NsSlot g_ns[NS_SLOTS];
+static NsSlot** g_ns = NULL;
+static int g_ns_cap = 0;
 /* set when the first local socket is made, so that a program with none is linked without that code */
 static void (*volatile g_lc_gone)(NsSlot*) = NULL;
 #ifdef _WIN32
@@ -15510,21 +15710,32 @@ static bool (*volatile g_lc_look)(NsSlot*, int) = NULL;
 static void (*volatile g_lc_end)(void) = NULL;
 static HANDLE g_lc_event = NULL;
 #endif
-#define NS_FULL "too many open sockets (128)"
+#define NS_FULL "out of memory for socket"
 static int64_t g_ns_gen = 0;
 static int64_t g_ns_world = 0;
 static bool g_ns_atexit = false;
 
-static int64_t ns_id_of(int slot) { return (g_ns[slot].gen << 8) | (slot + 1); }
+static int64_t ns_id_of(int slot) { return (g_ns[slot]->gen << NS_ID_BITS) | (slot + 1); }
 
 static NsSlot* ns_get_raw(int64_t id, int* slot_out) {
     if (id <= 0) return NULL;
-    int64_t slot = (id & 0xFF) - 1, gen = id >> 8;
-    if (slot < 0 || slot >= NS_SLOTS) return NULL;
-    NsSlot* s = &g_ns[slot];
+    int64_t slot = (id & ((1 << NS_ID_BITS) - 1)) - 1, gen = id >> NS_ID_BITS;
+    if (slot < 0 || slot >= g_ns_cap) return NULL;
+    NsSlot* s = g_ns[slot];
     if (!s->used || s->gen != gen) return NULL;
     if (slot_out) *slot_out = (int)slot;
     return s;
+}
+
+static bool ns_pend_push(NsSlot* ls, int64_t id) {
+    if (ls->npend >= ls->pend_cap) {
+        int nc = ls->pend_cap ? ls->pend_cap * 2 : 64;
+        int64_t* more = (int64_t*)realloc(ls->pend, (size_t)nc * sizeof(int64_t));
+        if (!more) return false;
+        ls->pend = more; ls->pend_cap = nc;
+    }
+    ls->pend[ls->npend++] = id;
+    return true;
 }
 
 static bool ns_cap_fake(HuaVal cap) { return cap.tag == HUA_CAP && cap.as.cap->is_fake; }
@@ -15548,14 +15759,14 @@ static void ns_release(int slot);
 
 /* close a slot: a real socket is closed; a fake connection tells its other end; a fake listener drops what waited */
 static void ns_release(int slot) {
-    NsSlot* s = &g_ns[slot];
+    NsSlot* s = g_ns[slot];
     if (!s->used) return;
     if (!s->fake) {
         if (s->sock != NS_INVALID) ns_closesock(s->sock);
         if (s->lc && g_lc_gone) g_lc_gone(s);
     } else if (s->kind == 2) {
-        if (s->link >= 0) {
-            NsSlot* o = &g_ns[s->link];
+        if (s->link >= 0 && s->link < g_ns_cap) {
+            NsSlot* o = g_ns[s->link];
             if (o->used && o->gen == s->link_gen) o->peer_closed = true;
         }
     } else if (s->kind == 1) {
@@ -15563,13 +15774,15 @@ static void ns_release(int slot) {
             int sl = -1;
             NsSlot* b = ns_get_raw(s->pend[i], &sl);
             if (b) {
-                if (b->link >= 0) { NsSlot* a = &g_ns[b->link]; if (a->used && a->gen == b->link_gen) a->peer_closed = true; }
+                if (b->link >= 0 && b->link < g_ns_cap) { NsSlot* a = g_ns[b->link]; if (a->used && a->gen == b->link_gen) a->peer_closed = true; }
                 free(b->in);
+                free(b->pend);
                 memset(b, 0, sizeof(*b));
             }
         }
     }
     free(s->in);
+    free(s->pend);
     ns_dq_clear(s);
     if (s->ai0) freeaddrinfo(s->ai0);
     memset(s, 0, sizeof(*s));
@@ -15577,26 +15790,34 @@ static void ns_release(int slot) {
 
 /* free every socket slot that belongs to one fake network (its capability value is gone) */
 static void ns_release_world(int64_t world) {
-    for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used && g_ns[i].fake && g_ns[i].world == world) ns_release(i);
+    for (int i = 0; i < g_ns_cap; i++) if (g_ns[i]->used && g_ns[i]->fake && g_ns[i]->world == world) ns_release(i);
 }
 
 static void ns_cleanup(void) {
-    for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used) ns_release(i);
+    for (int i = 0; i < g_ns_cap; i++) { if (g_ns[i]->used) ns_release(i); free(g_ns[i]); }
+    free(g_ns); g_ns = NULL; g_ns_cap = 0;
 #ifdef _WIN32
     if (g_lc_end) g_lc_end();
 #endif
 }
 
 static int ns_alloc(bool fake, int64_t world, int kind) {
-    for (int i = 0; i < NS_SLOTS; i++) {
-        if (g_ns[i].used) continue;
-        memset(&g_ns[i], 0, sizeof(NsSlot));
-        g_ns[i].used = true; g_ns[i].fake = fake; g_ns[i].world = world; g_ns[i].kind = kind;
-        g_ns[i].gen = ++g_ns_gen; g_ns[i].sock = NS_INVALID; g_ns[i].link = -1;
-        if (!g_ns_atexit) { atexit(ns_cleanup); g_ns_atexit = true; }
-        return i;
+    int slot = -1;
+    for (int i = 0; i < g_ns_cap; i++) if (!g_ns[i]->used) { slot = i; break; }
+    if (slot < 0 && g_ns_cap < (1 << NS_ID_BITS) - 1) {
+        NsSlot** more = (NsSlot**)realloc(g_ns, (size_t)(g_ns_cap + 1) * sizeof(NsSlot*));
+        if (!more) return -1;
+        g_ns = more;
+        if (!(g_ns[g_ns_cap] = (NsSlot*)calloc(1, sizeof(NsSlot)))) return -1;
+        slot = g_ns_cap++;
     }
-    return -1;
+    if (slot < 0) return -1;
+    NsSlot* s = g_ns[slot];
+    memset(s, 0, sizeof(NsSlot));
+    s->used = true; s->fake = fake; s->world = world; s->kind = kind;
+    s->gen = ++g_ns_gen; s->sock = NS_INVALID; s->link = -1;
+    if (!g_ns_atexit) { atexit(ns_cleanup); g_ns_atexit = true; }
+    return slot;
 }
 
 /* the errors: net.BadAddress(addr), net.Unreachable(addr, reason), net.TimedOut(addr), net.Closed(addr), net.Failed(addr, reason) */
@@ -15722,8 +15943,8 @@ static int ns_fake_find(int64_t world, int kind, const char* name, int skip) {
     char hh[100], h2[100];
     int pp = 0, p2 = 0;
     if (!ns_parse_addr(name, hh, sizeof hh, &pp)) return -1;
-    for (int i = 0; i < NS_SLOTS; i++) {
-        NsSlot* s = &g_ns[i];
+    for (int i = 0; i < g_ns_cap; i++) {
+        NsSlot* s = g_ns[i];
         if (!s->used || !s->fake || s->world != world || s->kind != kind || i == skip) continue;
         if (strcmp(s->name, name) == 0) return i;
         if (ns_parse_addr(s->name, h2, sizeof h2, &p2) && p2 == pp && (ns_host_any(h2) || ns_host_any(hh))) return i;
@@ -15739,9 +15960,9 @@ static void ns_fake_name(char* out, const char* host, int port) {
 static int ns_fake_pair(int64_t world, int* other) {
     int ca = ns_alloc(true, world, 2);
     int cb = ca >= 0 ? ns_alloc(true, world, 2) : -1;
-    if (cb < 0) { if (ca >= 0) memset(&g_ns[ca], 0, sizeof(NsSlot)); return -1; }
-    g_ns[ca].link = cb; g_ns[ca].link_gen = g_ns[cb].gen;
-    g_ns[cb].link = ca; g_ns[cb].link_gen = g_ns[ca].gen;
+    if (cb < 0) { if (ca >= 0) memset(g_ns[ca], 0, sizeof(NsSlot)); return -1; }
+    g_ns[ca]->link = cb; g_ns[ca]->link_gen = g_ns[cb]->gen;
+    g_ns[cb]->link = ca; g_ns[cb]->link_gen = g_ns[ca]->gen;
     *other = cb;
     return ca;
 }
@@ -15783,7 +16004,7 @@ HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
         if (ns_fake_find(w, 1, nm, -1) >= 0) return NS_FAILED(a, "address already in use");
         int sl = ns_alloc(true, w, 1);
         if (sl < 0) return NS_FAILED(a, NS_FULL);
-        strcpy(g_ns[sl].name, nm);
+        strcpy(g_ns[sl]->name, nm);
         return hua_pass(hua_int(ns_id_of(sl)));
     }
     ns_init();
@@ -15803,17 +16024,17 @@ HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
         /* without this Windows lets the same port be listened on again under another address of this machine */
         { int one = 1; setsockopt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char*)&one, sizeof one); }
 #endif
-        if (bind(sock, ai->ai_addr, (int)ai->ai_addrlen) == 0 && listen(sock, 64) == 0) { g_ns[sl].family = ai->ai_family; break; }
+        if (bind(sock, ai->ai_addr, (int)ai->ai_addrlen) == 0 && listen(sock, 64) == 0) { g_ns[sl]->family = ai->ai_family; break; }
         last = ns_err();
         ns_closesock(sock);
         sock = NS_INVALID;
     }
     freeaddrinfo(res);
-    if (sock == NS_INVALID) { g_ns[sl].used = false; memset(&g_ns[sl], 0, sizeof(NsSlot)); return ns_fail_errno(a, last ? last : NS_E_REFUSED); }
+    if (sock == NS_INVALID) { g_ns[sl]->used = false; memset(g_ns[sl], 0, sizeof(NsSlot)); return ns_fail_errno(a, last ? last : NS_E_REFUSED); }
     ns_tune(sock);
-    g_ns[sl].sock = sock;
-    ns_sockname(&g_ns[sl], false);
-    if (!g_ns[sl].name[0]) snprintf(g_ns[sl].name, sizeof g_ns[sl].name, "%s", a);
+    g_ns[sl]->sock = sock;
+    ns_sockname(g_ns[sl], false);
+    if (!g_ns[sl]->name[0]) snprintf(g_ns[sl]->name, sizeof g_ns[sl]->name, "%s", a);
     return hua_pass(hua_int(ns_id_of(sl)));
 }
 
@@ -15867,11 +16088,11 @@ HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
 #ifdef TCP_NODELAY
             { int one = 1; setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one); }
 #endif
-            g_ns[cs].sock = c;
-            g_ns[cs].family = ss.ss_family;
-            if (s->local) { g_ns[cs].local = true; strcpy(g_ns[cs].name, s->name); strcpy(g_ns[cs].peer, s->name); return hua_pass(hua_int(ns_id_of(cs))); }
-            ns_sockname(&g_ns[cs], false);
-            ns_sockname(&g_ns[cs], true);
+            g_ns[cs]->sock = c;
+            g_ns[cs]->family = ss.ss_family;
+            if (s->local) { g_ns[cs]->local = true; strcpy(g_ns[cs]->name, s->name); strcpy(g_ns[cs]->peer, s->name); return hua_pass(hua_int(ns_id_of(cs))); }
+            ns_sockname(g_ns[cs], false);
+            ns_sockname(g_ns[cs], true);
             return hua_pass(hua_int(ns_id_of(cs)));
         }
         int e = ns_err();
@@ -15898,15 +16119,14 @@ HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
         ns_fake_name(nm, host, port);
         int ls = ns_fake_find(w, 1, nm, -1);
         if (ls < 0) return NS_UNREACHABLE(a, "connection refused");
-        if (g_ns[ls].npend >= NS_PEND) return NS_UNREACHABLE(a, "connection refused (too many waiting)");
         int cb = -1, ca = ns_fake_pair(w, &cb);
         if (ca < 0) return NS_FAILED(a, NS_FULL);
-        snprintf(g_ns[ca].name, sizeof g_ns[ca].name, "fake-client:%d", (int)(40000 + cap.as.cap->fake_seq));
-        snprintf(g_ns[cb].peer, sizeof g_ns[cb].peer, "fake-client:%d", (int)(40000 + cap.as.cap->fake_seq));
+        snprintf(g_ns[ca]->name, sizeof g_ns[ca]->name, "fake-client:%d", (int)(40000 + cap.as.cap->fake_seq));
+        snprintf(g_ns[cb]->peer, sizeof g_ns[cb]->peer, "fake-client:%d", (int)(40000 + cap.as.cap->fake_seq));
         cap.as.cap->fake_seq++;
-        snprintf(g_ns[ca].peer, sizeof g_ns[ca].peer, "%s", g_ns[ls].name);
-        snprintf(g_ns[cb].name, sizeof g_ns[cb].name, "%s", g_ns[ls].name);
-        g_ns[ls].pend[g_ns[ls].npend++] = ns_id_of(cb);
+        snprintf(g_ns[ca]->peer, sizeof g_ns[ca]->peer, "%s", g_ns[ls]->name);
+        snprintf(g_ns[cb]->name, sizeof g_ns[cb]->name, "%s", g_ns[ls]->name);
+        if (!ns_pend_push(g_ns[ls], ns_id_of(cb))) { ns_release(ca); ns_release(cb); return NS_FAILED(a, NS_FULL); }
         return hua_pass(hua_int(ns_id_of(ca)));
     }
     ns_init();
@@ -15924,7 +16144,7 @@ HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
         if (sock == NS_INVALID) { last = ns_err(); continue; }
         ns_tune(sock);
         int r = connect(sock, ai->ai_addr, (int)ai->ai_addrlen);
-        if (r == 0) { g_ns[sl].family = ai->ai_family; break; }
+        if (r == 0) { g_ns[sl]->family = ai->ai_family; break; }
         int e = ns_err();
         if (e == NS_E_INPROGRESS || e == NS_E_INTR || e == NS_E_AGAIN) {
             int w = ns_wait_one(sock, POLLOUT, dl);
@@ -15937,7 +16157,7 @@ HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
                 socklen_t sol = (socklen_t)sizeof soerr;
 #endif
                 getsockopt(sock, SOL_SOCKET, SO_ERROR, (char*)&soerr, &sol);
-                if (soerr == 0) { g_ns[sl].family = ai->ai_family; break; }
+                if (soerr == 0) { g_ns[sl]->family = ai->ai_family; break; }
                 e = soerr;
             }
         }
@@ -15947,17 +16167,17 @@ HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
     }
     freeaddrinfo(res);
     if (sock == NS_INVALID) {
-        memset(&g_ns[sl], 0, sizeof(NsSlot));
+        memset(g_ns[sl], 0, sizeof(NsSlot));
         if (timed) return NS_TIMED_OUT(a);
         return ns_fail_errno(a, last ? last : NS_E_REFUSED);
     }
 #ifdef TCP_NODELAY
     { int one = 1; setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&one, sizeof one); }
 #endif
-    g_ns[sl].sock = sock;
-    ns_sockname(&g_ns[sl], false);
-    snprintf(g_ns[sl].peer, sizeof g_ns[sl].peer, "%s", a);
-    ns_sockname(&g_ns[sl], true);
+    g_ns[sl]->sock = sock;
+    ns_sockname(g_ns[sl], false);
+    snprintf(g_ns[sl]->peer, sizeof g_ns[sl]->peer, "%s", a);
+    ns_sockname(g_ns[sl], true);
     return hua_pass(hua_int(ns_id_of(sl)));
 }
 
@@ -15994,7 +16214,7 @@ HuaVal hua_net_connect_start(HuaVal cap, HuaVal addr) {
     if (ns_resolve(host, port, SOCK_STREAM, false, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
     int sl = ns_alloc(false, 0, 2);
     if (sl < 0) { freeaddrinfo(res); return NS_FAILED(a, NS_FULL); }
-    NsSlot* s = &g_ns[sl];
+    NsSlot* s = g_ns[sl];
     s->ai0 = s->ai = res;
     s->pending = true;
     snprintf(s->peer, sizeof s->peer, "%s", a);
@@ -16152,7 +16372,7 @@ HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
     const char* p; size_t n;
     ns_data_of(data, &p, &n);
     if (s->fake) {
-        NsSlot* o = (s->link >= 0 && g_ns[s->link].used && g_ns[s->link].gen == s->link_gen) ? &g_ns[s->link] : NULL;
+        NsSlot* o = (s->link >= 0 && s->link < g_ns_cap && g_ns[s->link]->used && g_ns[s->link]->gen == s->link_gen) ? g_ns[s->link] : NULL;
         if (!o || s->peer_closed) return NS_CLOSED(s->peer);
         ns_in_add(o, p, n);
         return hua_pass(hua_nothing());
@@ -16193,7 +16413,7 @@ HuaVal hua_net_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) {
     const char* p; size_t n;
     ns_data_of(data, &p, &n);
     if (s->fake) {
-        NsSlot* o = (s->link >= 0 && g_ns[s->link].used && g_ns[s->link].gen == s->link_gen) ? &g_ns[s->link] : NULL;
+        NsSlot* o = (s->link >= 0 && s->link < g_ns_cap && g_ns[s->link]->used && g_ns[s->link]->gen == s->link_gen) ? g_ns[s->link] : NULL;
         if (!o || s->peer_closed) return NS_CLOSED(s->peer);
         ns_in_add(o, p, n);
         return hua_pass(hua_int((int64_t)n));
@@ -16238,7 +16458,7 @@ HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
         if (ns_fake_find(w, 3, nm, -1) >= 0) return NS_FAILED(a, "address already in use");
         int sl = ns_alloc(true, w, 3);
         if (sl < 0) return NS_FAILED(a, NS_FULL);
-        strcpy(g_ns[sl].name, nm);
+        strcpy(g_ns[sl]->name, nm);
         return hua_pass(hua_int(ns_id_of(sl)));
     }
     ns_init();
@@ -16252,17 +16472,17 @@ HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
     for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
         sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (sock == NS_INVALID) { last = ns_err(); continue; }
-        if (bind(sock, ai->ai_addr, (int)ai->ai_addrlen) == 0) { g_ns[sl].family = ai->ai_family; break; }
+        if (bind(sock, ai->ai_addr, (int)ai->ai_addrlen) == 0) { g_ns[sl]->family = ai->ai_family; break; }
         last = ns_err();
         ns_closesock(sock);
         sock = NS_INVALID;
     }
     freeaddrinfo(res);
-    if (sock == NS_INVALID) { memset(&g_ns[sl], 0, sizeof(NsSlot)); return ns_fail_errno(a, last ? last : NS_E_REFUSED); }
+    if (sock == NS_INVALID) { memset(g_ns[sl], 0, sizeof(NsSlot)); return ns_fail_errno(a, last ? last : NS_E_REFUSED); }
     ns_tune(sock);
-    g_ns[sl].sock = sock;
-    ns_sockname(&g_ns[sl], false);
-    if (!g_ns[sl].name[0]) snprintf(g_ns[sl].name, sizeof g_ns[sl].name, "%s", a);
+    g_ns[sl]->sock = sock;
+    ns_sockname(g_ns[sl], false);
+    if (!g_ns[sl]->name[0]) snprintf(g_ns[sl]->name, sizeof g_ns[sl]->name, "%s", a);
     return hua_pass(hua_int(ns_id_of(sl)));
 }
 
@@ -16288,8 +16508,8 @@ HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
         if (!g->data) hua_fault("R809", "out of memory");
         if (n) memcpy(g->data, p, n);
         snprintf(g->from, sizeof g->from, "%s", s->name);
-        if (g_ns[d].dq_tail) g_ns[d].dq_tail->next = g; else g_ns[d].dq = g;
-        g_ns[d].dq_tail = g;
+        if (g_ns[d]->dq_tail) g_ns[d]->dq_tail->next = g; else g_ns[d]->dq = g;
+        g_ns[d]->dq_tail = g;
         return hua_pass(hua_nothing());
     }
     struct addrinfo* res = NULL;
@@ -16400,11 +16620,11 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
     HuaVal out = hua_list_new();
     int64_t n = (ids.tag == HUA_LIST && ids.as.l) ? ids.as.l->len : 0;
-    if (n > NS_SLOTS) n = NS_SLOTS;
+    if (n <= 0) return out;
     int64_t dl = ns_deadline(tmo);
+    ns_pollfd* pf = (ns_pollfd*)xmalloc((size_t)n * sizeof(ns_pollfd));
+    int64_t* map = (int64_t*)xmalloc((size_t)n * sizeof(int64_t));
     for (;;) {
-        ns_pollfd pf[NS_SLOTS];
-        int64_t map[NS_SLOTS];
         int np = 0;
         bool any = false;
         for (int64_t i = 0; i < n; i++) {
@@ -16416,7 +16636,7 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
             pf[np].fd = s->sock; pf[np].events = s->pending ? POLLOUT : POLLIN;
             map[np++] = i;
         }
-        if (any) return out;
+        if (any) { xfree(pf); xfree(map); return out; }
         if (np > 0) {
             int64_t left = dl < 0 ? 100 : dl - rt_mono_ms();
             if (left < 0) left = 0;
@@ -16425,12 +16645,14 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
             if (r > 0) {
                 for (int i = 0; i < np; i++)
                     if (pf[i].revents & (POLLIN | POLLOUT | POLLHUP | POLLERR)) hua_list_add(&out, ids.as.l->items[map[i]]);
+                xfree(pf); xfree(map);
                 return out;
             }
         } else {
+            xfree(pf); xfree(map);
             return out;   /* nothing real to wait for, and a fake never really waits */
         }
-        if (dl >= 0 && rt_mono_ms() >= dl) return out;
+        if (dl >= 0 && rt_mono_ms() >= dl) { xfree(pf); xfree(map); return out; }
     }
 }
 
@@ -16726,15 +16948,15 @@ static void ev_look(EvLoop* lp) {
     }
     lp->n = keep;
     lp->at = at;
-    if (lp->clock) return;
-    ns_pollfd pf[NS_SLOTS];
-    EvSrc* who[NS_SLOTS];
+    if (lp->clock || lp->n <= 0) return;
+    ns_pollfd* pf = (ns_pollfd*)xmalloc((size_t)lp->n * sizeof(ns_pollfd));
+    EvSrc** who = (EvSrc**)xmalloc((size_t)lp->n * sizeof(EvSrc*));
     int np = 0;
     for (int i = 0; i < lp->n; i++) {
         EvSrc* s = &lp->src[i];
         s->ready = false;
         NsSlot* n = s->kind == EV_NET && !s->unknown ? ns_get_raw(s->id, NULL) : NULL;
-        if (!n || np == NS_SLOTS) continue;
+        if (!n) continue;
 #ifdef _WIN32
         if (n->local) { s->ready = g_lc_look(n, 0); continue; }
 #endif
@@ -16745,6 +16967,7 @@ static void ev_look(EvLoop* lp) {
     }
     if (np > 0 && ns_poll(pf, np, 0) > 0)
         for (int i = 0; i < np; i++) who[i]->ready = pf[i].revents != 0;
+    xfree(pf); xfree(who);
 }
 
 static bool ev_ready(EvLoop* lp, EvSrc* s, int64_t now) {
@@ -21230,7 +21453,7 @@ HuaVal hua_cap_make_runnable(HuaVal cap, HuaVal path) {
 #define LC_NOBODY "nothing listens on this name"
 
 static HuaVal lc_give(int slot, const char* name) {   /* the id of a new listener or connection */
-    NsSlot* s = &g_ns[slot];
+    NsSlot* s = g_ns[slot];
     s->local = true;
     snprintf(s->name, sizeof s->name, "%s", name);
     snprintf(s->peer, sizeof s->peer, "%s", name);
@@ -21245,8 +21468,8 @@ HuaVal hua_local_fake(void) {
 }
 
 static int lc_fake_find(int64_t world, const char* name) {
-    for (int i = 0; i < NS_SLOTS; i++)
-        if (g_ns[i].used && g_ns[i].fake && g_ns[i].world == world && g_ns[i].kind == 1 && strcmp(g_ns[i].name, name) == 0) return i;
+    for (int i = 0; i < g_ns_cap; i++)
+        if (g_ns[i]->used && g_ns[i]->fake && g_ns[i]->world == world && g_ns[i]->kind == 1 && strcmp(g_ns[i]->name, name) == 0) return i;
     return -1;
 }
 
@@ -21261,11 +21484,10 @@ static HuaVal lc_fake_connect(int64_t world, const char* a) {
     if (!a[0] || strlen(a) > 103) return NS_BAD_ADDR(a);
     int ls = lc_fake_find(world, a);
     if (ls < 0) return NS_UNREACHABLE(a, LC_NOBODY);
-    if (g_ns[ls].npend >= NS_PEND) return NS_TIMED_OUT(a);
     int cb = -1, ca = ns_fake_pair(world, &cb);
     if (ca < 0) return NS_FAILED(a, NS_FULL);
     (void)lc_give(cb, a);
-    g_ns[ls].pend[g_ns[ls].npend++] = ns_id_of(cb);
+    if (!ns_pend_push(g_ns[ls], ns_id_of(cb))) { ns_release(ca); ns_release(cb); return NS_FAILED(a, NS_FULL); }
     return lc_give(ca, a);
 }
 
@@ -21296,7 +21518,7 @@ HuaVal hua_local_listen(HuaVal cap, HuaVal name) {
     if (!lc_addr(a, &un)) return NS_BAD_ADDR(a);
     int sl = ns_alloc(false, 0, 1);
     if (sl < 0) return NS_FAILED(a, NS_FULL);
-    NsSlot* s = &g_ns[sl];
+    NsSlot* s = g_ns[sl];
     s->sock = socket(AF_UNIX, SOCK_STREAM, 0);
     if (s->sock == NS_INVALID) { int e = ns_err(); ns_release(sl); return ns_fail_errno(a, e); }
     ns_tune(s->sock);
@@ -21332,7 +21554,7 @@ HuaVal hua_local_connect(HuaVal cap, HuaVal name, HuaVal timeout) {
     if (!lc_addr(a, &un)) return NS_BAD_ADDR(a);
     int sl = ns_alloc(false, 0, 2);
     if (sl < 0) return NS_FAILED(a, NS_FULL);
-    ns_sock sock = g_ns[sl].sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    ns_sock sock = g_ns[sl]->sock = socket(AF_UNIX, SOCK_STREAM, 0);
     if (sock == NS_INVALID) { int e = ns_err(); ns_release(sl); return ns_fail_errno(a, e); }
     ns_tune(sock);
     int64_t dl = tmo > 0 ? ns_deadline(tmo) : -1;
@@ -21425,7 +21647,7 @@ static bool lc_look(NsSlot* s, int how);
 static NsSlot* lc_new(int kind, int* sl) {
     *sl = ns_alloc(false, 0, kind);
     if (*sl < 0) return NULL;
-    NsSlot* s = &g_ns[*sl];
+    NsSlot* s = g_ns[*sl];
     s->lc = (struct NsLocal*)calloc(1, sizeof *s->lc);
     if (!s->lc) hua_fault("R809", "out of memory");
     if (!g_lc_event) g_lc_event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -21659,12 +21881,15 @@ HuaVal hua_local_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) 
 HuaVal hua_local_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
     if (ns_cap_fake(cap)) return hua_net_wait(cap, ids, timeout);
     HuaVal out = hua_list_new();
-    NsSlot* s[NS_SLOTS];
-    int64_t at[NS_SLOTS], n = (ids.tag == HUA_LIST && ids.as.l) ? ids.as.l->len : 0;
+    int64_t n = (ids.tag == HUA_LIST && ids.as.l) ? ids.as.l->len : 0;
+    if (n <= 0) return out;
+    NsSlot** s = (NsSlot**)xmalloc((size_t)n * sizeof(NsSlot*));
+    int64_t* at = (int64_t*)xmalloc((size_t)n * sizeof(int64_t));
     int k = 0;
-    for (int64_t i = 0; i < n && k < NS_SLOTS; i++) if ((s[k] = ns_get(cap, ids.as.l->items[i], NULL)) != NULL) at[k++] = i;
+    for (int64_t i = 0; i < n; i++) if ((s[k] = ns_get(cap, ids.as.l->items[i], NULL)) != NULL) at[k++] = i;
     if (k > 0 && lc_wait(s, k, NULL, lc_ms(timeout)))
         for (int i = 0; i < k; i++) if (lc_look(s[i], 0)) hua_list_add(&out, ids.as.l->items[at[i]]);
+    xfree(s); xfree(at);
     return out;
 }
 #endif
@@ -23533,8 +23758,6 @@ HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type) {
    is here; client.close(id) lets go. The window loop never waits.
    The worker thread uses plain malloc/free only: the runtime's own allocator is not thread-safe. */
 
-#define RT_STREAMS 8
-
 typedef struct {
     volatile int used;
     volatile int state;        /* 0 running, 1 done, 2 failed */
@@ -23554,18 +23777,17 @@ typedef struct {
     char* method; char* url; char* body; char* hdrs;
 #ifdef _WIN32
     HANDLE th;
+    CRITICAL_SECTION cs;
 #else
     void* hc;                  /* the HttpC client of this stream (see the http client above) */
 #endif
 } RtStream;
 
-static RtStream g_streams[RT_STREAMS];
+static RtStream** g_streams = NULL;
+static int g_stream_cap = 0;
 static int64_t g_stream_seq = 0;
 #ifdef _WIN32
-/* the locks live outside the slots so clearing a slot never clears a lock */
-static CRITICAL_SECTION g_stream_cs[RT_STREAMS];
-static int g_stream_cs_ready[RT_STREAMS];
-#define RT_CS(s) (&g_stream_cs[(s) - g_streams])
+#define RT_CS(s) (&(s)->cs)
 #endif
 
 static char* rt_dup(const char* s) {
@@ -23661,19 +23883,31 @@ static void rt_stream_pump(RtStream* s) {
 
 HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers) {
     int slot = -1;
-    for (int i = 0; i < RT_STREAMS; i++) if (!g_streams[i].used) { slot = i; break; }
-    if (slot < 0) return hua_int(0);
-    RtStream* s = &g_streams[slot];
+    for (int i = 0; i < g_stream_cap; i++) if (!g_streams[i]->used) { slot = i; break; }
+    if (slot < 0) {
+        RtStream** more = (RtStream**)realloc(g_streams, (size_t)(g_stream_cap + 1) * sizeof(RtStream*));
+        if (!more) return hua_int(0);
+        g_streams = more;
+        RtStream* ns = (RtStream*)calloc(1, sizeof(RtStream));
+        if (!ns) return hua_int(0);
+#ifdef _WIN32
+        InitializeCriticalSection(&ns->cs);
+#endif
+        g_streams[g_stream_cap] = ns;
+        slot = g_stream_cap++;
+    }
+    RtStream* s = g_streams[slot];
     const char* mstr = (method.tag == HUA_TEXT && method.as.t && method.as.t[0]) ? method.as.t : "GET";
     const char* ustr = (url.tag == HUA_TEXT && url.as.t) ? url.as.t : "";
     const char* bstr = (body.tag == HUA_TEXT && body.as.t) ? body.as.t : "";
+#ifdef _WIN32
+    { CRITICAL_SECTION saved_cs = s->cs; memset(s, 0, sizeof(*s)); s->cs = saved_cs; }
+#else
     memset(s, 0, sizeof(*s));
+#endif
     s->seq = ++g_stream_seq;
     s->most = http_cap_of(http_max_of(cap), true);
     s->stay = !http_follows(cap);
-#ifdef _WIN32
-    if (!g_stream_cs_ready[slot]) { InitializeCriticalSection(&g_stream_cs[slot]); g_stream_cs_ready[slot] = 1; }
-#endif
     if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
         HttpFaked f = http_fake_run(cap, url);
         s->used = 1;
@@ -23730,8 +23964,8 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
 }
 
 static RtStream* rt_stream_get(HuaVal id) {
-    if (id.tag != HUA_INT || id.as.i < 1 || id.as.i > RT_STREAMS) return NULL;
-    RtStream* s = &g_streams[id.as.i - 1];
+    if (id.tag != HUA_INT || id.as.i < 1 || id.as.i > g_stream_cap) return NULL;
+    RtStream* s = g_streams[id.as.i - 1];
     return s->used && !s->orphan ? s : NULL;   /* a closed one may still wait for its thread */
 }
 
@@ -23893,8 +24127,7 @@ HuaVal hua_http_close(HuaVal cap, HuaVal id) {
    and hua_rt_jobs_shutdown() (called by hua_rt_check_leaks) closes every file a job still holds. P3-06 adds
    `spawn` (a child process kept by pid, killed as a group on cancel and reaped with waitpid(WNOHANG); on Windows a
    Job Object with KILL_ON_JOB_CLOSE) as a second job kind. */
-#define RT_JOBS 24
-#define RT_JOB_SLOTS 64
+#define RT_JOB_ID_BITS 20
 #define RT_JOB_CHUNK 65536
 #define RT_JOB_PUMP_CHUNKS 64
 
@@ -23912,7 +24145,8 @@ typedef struct {
     char** chunks; int nchunks, next_chunk;
 } RtJob;
 
-static RtJob g_jobs[RT_JOBS];
+static RtJob** g_jobs = NULL;
+static int g_jobs_cap = 0;
 static int64_t g_job_seq = 0;
 
 static void job_put(RtJob* j, const char* d) {
@@ -23970,29 +24204,35 @@ static void job_release(RtJob* j) {
 }
 
 static RtJob* job_get(HuaVal id) {
-    if (id.tag != HUA_INT || id.as.i < RT_JOB_SLOTS) return NULL;
-    int64_t slot = id.as.i % RT_JOB_SLOTS, gen = id.as.i / RT_JOB_SLOTS;
-    if (slot >= RT_JOBS) return NULL;
-    RtJob* j = &g_jobs[slot];
+    if (id.tag != HUA_INT || id.as.i <= 0) return NULL;
+    int64_t slot = (id.as.i & ((1 << RT_JOB_ID_BITS) - 1)) - 1, gen = id.as.i >> RT_JOB_ID_BITS;
+    if (slot < 0 || slot >= g_jobs_cap) return NULL;
+    RtJob* j = g_jobs[slot];
     return (j->used && j->gen == gen) ? j : NULL;
 }
 
 static RtJob* job_new(int* slot_out) {
-    for (int i = 0; i < RT_JOBS; i++) {
-        if (!g_jobs[i].used) {
-            int64_t gen = g_jobs[i].gen + 1;
-            memset(&g_jobs[i], 0, sizeof(RtJob));
-            g_jobs[i].gen = gen;
-            g_jobs[i].seq = ++g_job_seq;
-            g_jobs[i].used = 1;
-            *slot_out = i;
-            return &g_jobs[i];
-        }
+    int slot = -1;
+    for (int i = 0; i < g_jobs_cap; i++) if (!g_jobs[i]->used) { slot = i; break; }
+    if (slot < 0 && g_jobs_cap < (1 << RT_JOB_ID_BITS) - 1) {
+        RtJob** more = (RtJob**)realloc(g_jobs, (size_t)(g_jobs_cap + 1) * sizeof(RtJob*));
+        if (!more) return NULL;
+        g_jobs = more;
+        if (!(g_jobs[g_jobs_cap] = (RtJob*)calloc(1, sizeof(RtJob)))) return NULL;
+        slot = g_jobs_cap++;
     }
-    return NULL;
+    if (slot < 0) return NULL;
+    RtJob* j = g_jobs[slot];
+    int64_t gen = j->gen + 1;
+    memset(j, 0, sizeof(RtJob));
+    j->gen = gen;
+    j->seq = ++g_job_seq;
+    j->used = 1;
+    *slot_out = slot;
+    return j;
 }
 
-static HuaVal job_id_of(RtJob* j, int slot) { return hua_int(j->gen * RT_JOB_SLOTS + slot); }
+static HuaVal job_id_of(RtJob* j, int slot) { return hua_int((j->gen << RT_JOB_ID_BITS) | (slot + 1)); }
 
 static void job_pump(RtJob* j) {
     if (j->fake || j->state != 0) return;
@@ -24032,8 +24272,8 @@ static void job_pump(RtJob* j) {
 }
 
 void hua_rt_jobs_shutdown(void) {
-    for (int i = 0; i < RT_JOBS; i++) {
-        if (g_jobs[i].used) job_release(&g_jobs[i]);
+    for (int i = 0; i < g_jobs_cap; i++) {
+        if (g_jobs[i]->used) job_release(g_jobs[i]);
     }
 }
 
@@ -26500,9 +26740,9 @@ static void rt_handles_mark(void) {
 static void rt_handles_close_new(void) {
     for (int i = 0; i < g_fr_cap; i++) if (g_fr[i].used && g_fr[i].gen > g_hmark.fr) fr_release(&g_fr[i]);
     for (int i = 0; i < g_ps_cap; i++) if (g_ps[i]->used && g_ps[i]->gen > g_hmark.ps) ps_release(g_ps[i]);
-    for (int i = 0; i < NS_SLOTS; i++) if (g_ns[i].used && g_ns[i].gen > g_hmark.ns) ns_release(i);
-    for (int i = 0; i < RT_STREAMS; i++) if (g_streams[i].used && !g_streams[i].orphan && g_streams[i].seq > g_hmark.stream) rt_stream_close(&g_streams[i]);
-    for (int i = 0; i < RT_JOBS; i++) if (g_jobs[i].used && g_jobs[i].seq > g_hmark.job) job_release(&g_jobs[i]);
+    for (int i = 0; i < g_ns_cap; i++) if (g_ns[i]->used && g_ns[i]->gen > g_hmark.ns) ns_release(i);
+    for (int i = 0; i < g_stream_cap; i++) if (g_streams[i]->used && !g_streams[i]->orphan && g_streams[i]->seq > g_hmark.stream) rt_stream_close(g_streams[i]);
+    for (int i = 0; i < g_jobs_cap; i++) if (g_jobs[i]->used && g_jobs[i]->seq > g_hmark.job) job_release(g_jobs[i]);
     /* a ui.fake since the mark cleared every older window and started the ids again */
     int first = g_px_resets != g_hmark.resets ? 1 : g_hmark.wid;
     for (int i = 0; i < PX_MAXWIN; i++) if (g_px_wslot[i] >= first) hua_ui_win_close(g_px_wslot[i]);

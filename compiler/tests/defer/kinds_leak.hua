@@ -1,5 +1,5 @@
-// L1: the same rules without `defer`: the handles stay open and the fakes refuse a new one. `hua check` warns about each of the eight
-// rules (run.ps1 and run.sh count the warnings). Each proc.fake counts its own running places, so `program rw` also gets 16.
+// L1: the same rules without `defer`: the handle of the first try stays open, so the second gets another place. `hua check` warns about each of the
+// eight rules (run.ps1 and run.sh count the warnings). `program rw` finds the one that `program` left.
 rule boom() Int fails Text
     Fail("boom")
 end
@@ -15,12 +15,18 @@ end
 
 rule sock(n net.Net) Int fails Text
     id = n.listen("127.0.0.1:0").or_err("listen refused")?
+    if id % 1048576 != 1
+        return Fail("a socket was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
 
 rule udp(n net.Net) Int fails Text
     id = n.udp_bind("127.0.0.1:0").or_err("bind refused")?
+    if id % 1048576 != 1
+        return Fail("a socket was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
@@ -29,6 +35,9 @@ rule kid(r proc.Runner) Int fails Text
     id = r.start("x", [], "")
     if id == 0
         return Fail("start refused")
+    end
+    if id % 1048576 != 1
+        return Fail("a program was left open")
     end
     v = boom()?
     Pass(id + v)
@@ -39,6 +48,9 @@ rule kid_rw(r proc.Runner) Int fails Text
     if id == 0
         return Fail("start refused")
     end
+    if id % 1048576 != 1
+        return Fail("a program was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
@@ -47,6 +59,9 @@ rule strm(c http.Client) Int fails Text
     id = c.stream("GET", "http://x/a", "", {})
     if c.state(id).starts_with("failed")
         return Fail(c.state(id))
+    end
+    if id != 1
+        return Fail("a stream was left open")
     end
     v = boom()?
     Pass(id + v)
@@ -57,6 +72,9 @@ rule job(j jobs.Runner) Int fails Text
     if id == 0
         return Fail("copy refused")
     end
+    if id % 1048576 != 1
+        return Fail("a job was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
@@ -65,6 +83,9 @@ rule win(u ui.Ui) Int fails Text
     id = u.win_open("w", 100, 100)
     if id == 0
         return Fail("window refused")
+    end
+    if u.target(id - 1) and id > 1
+        return Fail("a window was left open")
     end
     v = boom()?
     Pass(id + v)
@@ -129,13 +150,13 @@ rule stops(kind Text) Text
 end
 
 >> stops("reader") == "try 2: a reader was left open"
->> stops("socket") == "try 129: listen refused"
->> stops("udp") == "try 129: bind refused"
->> stops("program") == "try 17: start refused"
->> stops("program rw") == "try 17: start refused"
->> stops("stream") == "try 9: failed:no such stream"
->> stops("job") == "try 25: copy refused"
->> stops("window") == "try 9: window refused"
+>> stops("socket") == "try 2: a socket was left open"
+>> stops("udp") == "try 2: a socket was left open"
+>> stops("program") == "try 2: a program was left open"
+>> stops("program rw") == "try 1: a program was left open"
+>> stops("stream") == "try 2: a stream was left open"
+>> stops("job") == "try 2: a job was left open"
+>> stops("window") == "try 2: a window was left open"
 rule done() Bool
     true
 end

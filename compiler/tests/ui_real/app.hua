@@ -73,7 +73,7 @@ rule _react(out io.Out, u ui.Ui, ev Text)
         ok = u.clip_set("héllo wörld")
         out.print(f"copied {ok}")
     else if ev == "key:x"
-        got = u.clip_get()
+        got = u.clip_get().or("")
         out.print(f"clip:{got}")
     else if ev == "key:g"
         out.print(f"geo:{_geo(u)}")

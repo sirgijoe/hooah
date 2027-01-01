@@ -1,6 +1,6 @@
 // must be rejected: stdout_bytes is Bytes, so it cannot be used as Text
 rule main(sys)
-    when sys.proc.run("x")
+    when sys.proc.run_shell("x")
         Pass(r) => sys.print(r.stdout_bytes + "x")
         Fail(_) => sys.print("no")
     end

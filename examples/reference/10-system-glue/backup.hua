@@ -24,7 +24,7 @@ end
 
 // The git revision of the folder being saved, or "unknown" when git or the repository is missing.
 rule revision(runner proc.Runner) Text
-    got = runner.run("git rev-parse --short HEAD")
+    got = runner.run_shell("git rev-parse --short HEAD")
     when got
         Pass(r) =>
             if r.ok and r.stdout.trim != ""

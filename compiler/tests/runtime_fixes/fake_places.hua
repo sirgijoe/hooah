@@ -1,4 +1,4 @@
-// B117: every proc.fake runner has its own 16 running places; a narrowed copy (with_env) shares its runner's.
+// B117: a proc.fake runner that leaves programs running takes no places from another one, and there is no limit of 16 running programs.
 rule _leak() Int
     r = proc.fake({"a": ""})
     n = 0
@@ -22,14 +22,14 @@ end
 >> _leak() == 16
 >> _other() == "running"
 
-rule _full() [Text]
+rule _more() [Text]
     r = proc.fake({"a": ""})
     kept = [Int]()
-    each i from 0..16
+    each i from 0..40
         kept.add(r.start("a", [Text](), ""))
     end
     narrowed = r.with_env({"X": "1"})
     [r.state(r.start("a", [Text](), "")), narrowed.state(narrowed.start("a", [Text](), ""))]
 end
 
->> _full() == ["failed:16 programs are already running", "failed:16 programs are already running"]
+>> _more() == ["running", "running"]

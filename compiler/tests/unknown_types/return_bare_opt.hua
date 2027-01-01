@@ -1,0 +1,6 @@
+rule g() [Int]?
+    []
+end
+rule main(sys)
+    sys.print(g().is_hold)
+end

@@ -16,7 +16,7 @@ rule main(sys)
     end
     // 2. chained with_env via shell run (_wpopen env swap)
     chained = r.with_env({"HUA_E_LATER": "later", "HUA_E_OVER": "chained"})
-    a2 = chained.run("echo %HUA_E_PARENT%/%HUA_E_OVER%/%HUA_E_NEW%/%HUA_E_LATER%")
+    a2 = chained.run_shell("echo %HUA_E_PARENT%/%HUA_E_OVER%/%HUA_E_NEW%/%HUA_E_LATER%")
     when a2
         Pass(x) =>
             if x.stdout.trim != "parent/chained/new/later"
@@ -28,7 +28,7 @@ rule main(sys)
             sys.print("FAIL chained run: " + e)
     end
     // 3. parent sys.proc must be restored / unchanged
-    a3 = sys.proc.run("echo %HUA_E_PARENT%/%HUA_E_OVER%/%HUA_E_NEW%")
+    a3 = sys.proc.run_shell("echo %HUA_E_PARENT%/%HUA_E_OVER%/%HUA_E_NEW%")
     when a3
         Pass(x) =>
             if x.stdout.trim != "parent/parent/%HUA_E_NEW%"
@@ -49,7 +49,7 @@ rule main(sys)
         sys.print("FAIL start: got [" + line + "]")
     end
     // 5. bad env name
-    b = sys.proc.with_env({"A=B": "x"}).run("echo no")
+    b = sys.proc.with_env({"A=B": "x"}).run_shell("echo no")
     when b
         Pass(_) =>
             bad += 1

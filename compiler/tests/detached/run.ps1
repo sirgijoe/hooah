@@ -58,7 +58,7 @@ foreach ($typed in "1", "0") {
     Test-True (@($lines -cmatch '^\[').Count -eq 0) "a text that is no token: $(@($lines -cmatch '^\[') -join ' | ')"
 
     $lines = @(& cmd /c "`"$Hua`" run `"$D\too_many.hua`" 2>&1" | ForEach-Object { "$_" })
-    Test-Line 'fault[R809]: proc: more than 64 adopted programs' "the 65th"
+    Test-Line 'no fault' "66 adopted programs at once"
     foreach ($p in Find-Ours) { Bad "left behind: $($p.Id)"; $p.Kill() }
 }
 Remove-Item Env:HUA_TYPED

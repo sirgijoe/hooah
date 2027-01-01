@@ -3102,7 +3102,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "http.header" => return "I,T"
         "reply.header" => return "T"
         "http.close" => return "I"
-        "proc.run" => return "T"
+        "proc.run_shell" => return "T"
         "proc.with_env" => return "TM"
         "proc.run_args" => return "T,TL,I"
         "proc.start" => return "T,TL,T"
@@ -5258,6 +5258,43 @@ rule _arm_inline_hint(arm ast.ArmNode) Text
     ""
 end
 
+// Is this expression (or something inside it) an open literal (`[]`, `{}`, `Absent`) that can take a type from its slot?
+rule _is_open_lit(prog ast.ProgramAst, id Int) Bool
+    if id < 0 or id >= prog.exprs.len
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EList(items) =>
+            if items.len == 0
+                return true
+            end
+            each it from items
+                if _is_open_lit(prog, it)
+                    return true
+                end
+            end
+        ast.EMap(ks, vs) =>
+            if ks.len == 0
+                return true
+            end
+            each v from vs
+                if _is_open_lit(prog, v)
+                    return true
+                end
+            end
+        ast.EIdent(nm) => return nm == "Absent"
+        ast.ECall(c, args, _) =>
+            if args.len == 1 and c >= 0 and c < prog.exprs.len
+                when prog.exprs[c].kind
+                    ast.EIdent(cn) => return cn in ["Hold", "Pass", "Fail"] and _is_open_lit(prog, args[0])
+                    _ => _ = 0
+                end
+            end
+        _ => _ = 0
+    end
+    false
+end
+
 // Does an inline rule take its type from what this expression is given to: the rule itself, or one in a list, a map or a call here?
 rule _has_inline(prog ast.ProgramAst, id Int) Bool
     if id < 0 or id >= prog.exprs.len
@@ -5405,9 +5442,44 @@ end
 rule _target_ty(prog ast.ProgramAst, env Env, target Int) Text
     when prog.exprs[target].kind
         ast.EIdent(nm) => return env.names.get(nm).or("")
-        _ => return _check_expr(prog, env, target, "").exprs[target].ty
+        _ => return _check_expr(prog, env, target, "~lhs").exprs[target].ty
     end
     ""
+end
+
+// The type parameters of the generic rule a call names; [] for any other callee. A parameter's type that mentions one says nothing about an argument.
+rule _callee_tparams(prog ast.ProgramAst, env Env, callee Int) [Text]
+    when prog.exprs[callee].kind
+        ast.EIdent(cn) =>
+            if env.rules.contains(cn)
+                return env.rules[cn].tparams
+            end
+        ast.EField(b, m) =>
+            modn = prog.exprs[b].ty.after("UserMod:")
+            if prog.exprs[b].ty.starts_with("UserMod:") and env.mods.contains(modn)
+                each mr from env.mods[modn].rules
+                    if mr.name == m
+                        return mr.tparams
+                    end
+                end
+            end
+        _ => _ = 0
+    end
+    []
+end
+
+// Does the type `ty` mention one of the type parameters `tps`?
+>> _has_tparam("{Text: [T]}", ["K", "T"])
+>> not _has_tparam("[Text]", ["T"])
+rule _has_tparam(ty Text, tps [Text]) Bool
+    if tps.is_empty
+        return false
+    end
+    subs = {Text: Text}()
+    each tp from tps
+        subs[tp] = "?"
+    end
+    _subst_ty(ty, subs) != _subst_ty(ty, {" ": ""})
 end
 
 // The variables of the enclosing rule that `body` reads, with their types, in the order they first appear. `params` are the inline rule's own.
@@ -5709,11 +5781,15 @@ rule _finish_binary(prog ast.ProgramAst, env Env, op Text, lhs Int, rhs Int, ln 
     if op == "/"
         if (not _is_numeric(lt) and lt != "?") or (not _is_numeric(rt) and rt != "?")
             prog.errors.add(f"line {ln}: `/` needs Int or Float")
+        else if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__") and (lt == "?" or rt == "?")
+            prog.errors.add(f"line {ln}: cannot apply `/` to a value whose type is not known; give the collection or variable a type")
         end
         ty = "Float"
     else if op == "div" or op == "%"
         if (lt != "Int" and lt != "?") or (rt != "Int" and rt != "?")
             prog.errors.add(f"line {ln}: `{op}` needs Int operands")
+        else if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__") and (lt == "?" or rt == "?")
+            prog.errors.add(f"line {ln}: cannot apply `{op}` to a value whose type is not known; give the collection or variable a type")
         end
         ty = "Int"
     else if op in ["+", "-", "*"]
@@ -5744,6 +5820,9 @@ rule _finish_binary(prog ast.ProgramAst, env Env, op Text, lhs Int, rhs Int, ln 
         else
             ty = lt
         end
+        if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__") and (lt == "?" or rt == "?" or _open_ty(lt) or _open_ty(rt))
+            prog.errors.add(f"line {ln}: cannot apply `{op}` to a value whose type is not known; give the collection or variable a type")
+        end
     else if op in ["==", "!=", "<", "<=", ">", ">=", "and", "or", "in", "not in"]
         if op in ["<", "<=", ">", ">="] and not _can_order_pair(lt, rt) and not _specific_order_error(lt, rt)
             prog.errors.add(f"line {ln}: cannot compare {lt} with {rt} using `{op}`")
@@ -5758,6 +5837,12 @@ rule _finish_binary(prog ast.ProgramAst, env Env, op Text, lhs Int, rhs Int, ln 
             prog.errors.add(f"line {ln}: Bytes has no order, so `{op}` cannot compare {lt} with {rt}; compare with `==` or read single bytes with `b[i]`")
         end
         if op in ["==", "!="]
+            if (lt == "[?]" or lt == "{?: ?}" or lt == "Option?") and _known_ty(rt) and not _open_ty(rt)
+                if (lt == "[?]" and rt.starts_with("[")) or (lt == "{?: ?}" and _is_map(rt)) or (lt == "Option?" and _is_opt(rt))
+                    prog.exprs[lhs].ty = rt
+                    lt = rt
+                end
+            end
             empty = ""
             other = ""
             if lt == "[?]" or lt == "{?: ?}"
@@ -5777,6 +5862,15 @@ rule _finish_binary(prog ast.ProgramAst, env Env, op Text, lhs Int, rhs Int, ln 
                 if not fits
                     prog.errors.add(f"line {ln}: `{op}` compares {other} with `{lit}`, which are never equal; compare with a value of the same type (for an Option or Result, unwrap it first)")
                 end
+            end
+        end
+        if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__")
+            if op in ["==", "!="] and (_open_ty(lt) and _open_ty(rt) or lt == "?" or rt == "?")
+                prog.errors.add(f"line {ln}: cannot compare values whose types are not known with `{op}`; give the collection or variable a type (e.g. `[Int]()`)")
+            else if op in ["in", "not in"] and (lt == "?" or _open_ty(lt) or rt == "?" or _open_ty(rt))
+                prog.errors.add(f"line {ln}: cannot use `{op}` with a value whose type is not known; give the collection or variable a type (e.g. `[Int]()`)")
+            else if not (op in ["==", "!=", "in", "not in"]) and (lt == "?" or rt == "?" or _open_ty(lt) or _open_ty(rt))
+                prog.errors.add(f"line {ln}: cannot apply `{op}` to a value whose type is not known; give the collection or variable a type")
             end
         end
         if op in ["==", "!="] and not _cmp_clash(lt, rt) and not _bare_case(prog, env, lhs) and not _bare_case(prog, env, rhs)
@@ -6081,7 +6175,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if mixed
                 ety = "?"
             end
-            if ety == "?" and want.starts_with("[")
+            if ety == "?" and _is_list(want)
                 ty = want
             else
                 ty = f"[{ety}]"
@@ -6099,7 +6193,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ast.EMap(_, _) => v_want = "~json"
                         _ => _ = 0
                     end
-                else if _has_inline(prog, vs[i])
+                else if _has_inline(prog, vs[i]) or _is_open_lit(prog, vs[i])
                     v_want = _map_val_type(want)
                 end
                 prog = _check_expr(prog, env, vs[i], v_want)
@@ -6246,11 +6340,15 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if op == "not"
                 if rty != "Bool" and rty != "?"
                     prog.errors.add(f"line {ln}: `not` needs Bool, found {rty}")
+                else if rty == "?" and prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__")
+                    prog.errors.add(f"line {ln}: cannot apply `not` to a value whose type is not known; give the collection or variable a type")
                 end
                 ty = "Bool"
             else if op == "-"
                 if not _is_numeric(rty) and rty != "?"
                     prog.errors.add(f"line {ln}: unary `-` needs Int or Float, found {rty}")
+                else if rty == "?" and prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__")
+                    prog.errors.add(f"line {ln}: cannot apply `-` to a value whose type is not known; give the collection or variable a type")
                 end
                 ty = rty
             end
@@ -6322,7 +6420,14 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 nid = chain[ci]
                 when prog.exprs[nid].kind
                     ast.EBinary(bop, bl, br) =>
-                        prog = _check_expr(prog, env, br, "")
+                        br_want = ""
+                        bl_ty = prog.exprs[bl].ty
+                        if bop in ["==", "!="] and _known_ty(bl_ty) and not _open_ty(bl_ty) and _is_open_lit(prog, br)
+                            br_want = bl_ty
+                        else if bop in ["in", "not in"] and _known_ty(bl_ty) and not _open_ty(bl_ty) and _is_open_lit(prog, br)
+                            br_want = f"[{bl_ty}]"
+                        end
+                        prog = _check_expr(prog, env, br, br_want)
                         bres = _finish_binary(prog, env, bop, bl, br, prog.exprs[nid].line)
                         prog = bres.prog
                         prog.exprs[nid].ty = bres.ty
@@ -6689,12 +6794,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             else
                                 ty = "[Text]"
                             end
-                        else if fname == "values" and (_is_map(bt) or bt == "?")
+                        else if fname == "values" and _is_map(bt)
                             ty = f"[{_map_val_type(bt)}]"
-                        else if fname == "reverse" and (bt.starts_with("[") or bt == "Text" or bt == "?")
+                        else if fname == "reverse" and (bt.starts_with("[") or bt == "Text")
                             prog.errors.add(f"line {ln}: `.reverse` was removed (lists do not mutate in place); use `.reversed` for a new reversed value")
                             ty = bt
-                        else if fname in ["sorted", "reversed", "unique"] and (bt.starts_with("[") or bt == "Text" or bt == "?")
+                        else if fname in ["sorted", "reversed", "unique"] and (bt.starts_with("[") or bt == "Text")
                             if fname == "sorted" and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.sorted` with no key cannot order `{_elem_type(bt)}` items (they would keep their old order); use `.sorted(field)` or `.sorted(rule)`")
                             end
@@ -6702,23 +6807,26 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 prog = _no_cap_cmp(prog, env, ln, ".unique", "compare", _elem_type(bt))
                             end
                             ty = bt
-                        else if fname in ["first", "last", "min", "max"] and (bt.starts_with("[") or bt == "?")
+                        else if fname in ["first", "last", "min", "max"] and bt.starts_with("[")
                             if fname in ["min", "max"] and bt.starts_with("[") and not _orderable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.{fname}` cannot compare `{_elem_type(bt)}` items; use a list of Int, Float, Text or Bool")
                             end
                             ty = _opt_of(_elem_type(bt))
-                        else if fname == "sum" and (bt.starts_with("[") or bt == "?")
+                        else if fname == "sum" and bt.starts_with("[")
                             if bt.starts_with("[") and not _summable_elem(_elem_type(bt))
                                 prog.errors.add(f"line {ln}: `.sum` needs a list of Int or Float, found `{bt}`")
                             end
                             ty = _elem_type(bt)
-                        else if fname == "abs" and (_is_numeric(bt) or bt == "?")
+                        else if fname == "abs" and _is_numeric(bt)
                             ty = bt
-                        else if fname == "sqrt" and (_is_numeric(bt) or bt == "?")
+                        else if fname == "sqrt" and _is_numeric(bt)
                             ty = "Float"
-                        else if fname == "read_only" and (bt == "fs.Files" or bt == "?")
+                        else if fname == "read_only" and bt == "fs.Files"
                             ty = "fs.Read"
                         else if bt == "?"
+                            if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__")
+                                prog.errors.add(f"line {ln}: cannot read `.{fname}` on a value whose type is not known; give the collection or variable a type")
+                            end
                             ty = "?"
                         else
                             mhint = _method_hint(fname)
@@ -6732,13 +6840,26 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
             end
         ast.EIndex(base, idx_id) =>
-            prog = _check_expr(prog, env, base, "")
+            ib_want = ""
+            if want == "~lhs"
+                ib_want = "~lhs"   // `m["a"]["b"] = 1`: a later store may still say what an open `m` holds
+            end
+            prog = _check_expr(prog, env, base, ib_want)
             prog = _check_expr(prog, env, idx_id, "")
             bt = prog.exprs[base].ty
             n_err_i = prog.errors.len
             prog = _plain_use(prog, env, base, ln, "index", _key_label(prog, idx_id))
             if prog.errors.len > n_err_i
                 bt = "?"
+            else if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__")
+                if want == "~lhs" and (bt == "{?: ?}" or bt == "?" and _open_item(prog, base))
+                    _ = 0
+                else if bt == "?" or bt == "[?]" or bt == "{?}" or bt == "{?: ?}"
+                    prog.errors.add(f"line {ln}: cannot index a value whose type is not known; give the collection or variable a type (e.g. `[Int]()`)")
+                    bt = "?"
+                else if prog.exprs[idx_id].ty == "?" or _open_ty(prog.exprs[idx_id].ty)
+                    prog.errors.add(f"line {ln}: cannot index with a value whose type is not known; give the index a type")
+                end
             end
             if _is_set(bt) and bt.ends_with("}") and _known_ty(bt)
                 prog.errors.add(f"line {ln}: a set has no order to index; write `x in s`, or `s.to_list[0]`")
@@ -6815,6 +6936,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             end
             if slice_bad
                 ty = "?"
+            else if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__") and (ty == "?" or _open_ty(ty) and ty != "[Option?]")
+                prog.errors.add(f"line {ln}: cannot slice a value whose type is not known; give the collection or variable a type (e.g. `[Int]()`)")
+                ty = "?"
             end
         ast.ECall(callee, args, arg_names) =>
             // `json.emit({...})` / `json.emit([...])` take a literal that may mix item types
@@ -6863,6 +6987,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 a_want = ""
                 if _has_inline(prog, a)
                     a_want = _arg_want(prog, env, callee, args, arg_names, ai0, want)
+                else if _is_open_lit(prog, a)
+                    aw0 = _arg_want(prog, env, callee, args, arg_names, ai0, want)
+                    if aw0 != "" and not aw0.starts_with("~") and not _has_tparam(aw0, _callee_tparams(prog, env, callee))
+                        a_want = aw0
+                    end
                 end
                 if is_sorted_call
                     when prog.exprs[a].kind
@@ -6935,6 +7064,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             if bay == "Text"
                                 ty = "Bytes"
                             else if bay == "[Int]" or bay == "[?]"
+                                if bay == "[?]"
+                                    prog.exprs[args[0]].ty = "[Int]"
+                                end
                                 ty = "Bytes?"
                             else if _known_ty(bay)
                                 bfix = ""
@@ -7095,6 +7227,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     cbase_want = ""
                     when prog.exprs[base_id].kind
                         ast.EIdent(_) => cbase_want = "~base"
+                        ast.EIndex(_, _) =>
+                            if mname == "add"
+                                cbase_want = "~lhs"   // `m["a"].add(1)` says what an open `m` holds
+                            end
                         _ => _ = 0
                     end
                     if not pre
@@ -7635,13 +7771,13 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bytes?"
                     else if bt == "http.Client" and mname == "close"
                         ty = "Nothing"
-                    else if bt == "proc.Runner" and mname == "run" and args.len != 1
-                        prog.errors.add(f"line {ln}: `run` takes 1 argument (the program text), found {args.len}; use `run_args(program, [args], timeout_ms)` to pass arguments")
+                    else if bt == "proc.Runner" and mname == "run"
+                        prog.errors.add(f"line {ln}: `proc.Runner` has no `.run(..)`; use `.run_shell(cmd)` (which runs through the shell) or `.run_args(program, [args], timeout_ms)` (no shell)")
                         ty = "proc.Result!Text"
-                    else if bt == "proc.Runner" and mname == "run_args" and args.len != 3
-                        prog.errors.add(f"line {ln}: `run_args` takes 3 arguments (program, [args], timeout in ms; 0 = none), found {args.len}")
+                    else if bt == "proc.Runner" and mname == "run_shell" and args.len != 1
+                        prog.errors.add(f"line {ln}: `run_shell` takes 1 argument (the program text), found {args.len}; use `run_args(program, [args], timeout_ms)` to pass arguments")
                         ty = "proc.Result!Text"
-                    else if bt == "proc.Runner" and mname in ["run", "run_args"]
+                    else if bt == "proc.Runner" and mname in ["run_shell", "run_args"]
                         ty = "proc.Result!Text"
                     else if bt == "proc.Runner" and mname == "with_env" and args.len == 1
                         ty = "proc.Runner"
@@ -7752,7 +7888,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Nothing"
                     else if bt == "ui.Ui" and mname in ["open", "clip_set", "place", "target"]
                         ty = "Bool"
-                    else if bt == "ui.Ui" and mname in ["clip_get", "step"]
+                    else if bt == "ui.Ui" and mname == "clip_get"
+                        ty = "Text?"
+                    else if bt == "ui.Ui" and mname == "step"
                         ty = "Text"
                     else if bt == "ui.Ui" and mname in ["text_width", "text_fit", "fake_pixel", "mods", "win_open"]
                         ty = "Int"
@@ -7955,9 +8093,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if mname == "concat" and args.len == 1 and (bt == "[?]" or ast.half_known(bt))
                             ty = _merged(bt, prog.exprs[args[0]].ty)
                         end
-                    else if mname in ["first", "last"] and (bt.starts_with("[") or bt == "?")
+                    else if mname in ["first", "last"] and bt.starts_with("[")
                         ty = _opt_of(_elem_type(bt))
-                    else if mname in ["min", "max"]
+                    else if mname in ["min", "max"] and bt != "?"
                         if _known_ty(bt) and not (_is_numeric(bt) or _is_list(bt))
                             prog.errors.add(f"line {ln}: .{mname} needs a number or a list, found {bt}")
                         end
@@ -7969,16 +8107,16 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         else
                             ty = bt
                         end
-                    else if mname == "sum" and (bt.starts_with("[") or bt == "?")
+                    else if mname == "sum" and bt.starts_with("[")
                         if bt.starts_with("[") and not _summable_elem(_elem_type(bt))
                             prog.errors.add(f"line {ln}: `.sum` needs a list of Int or Float, found `{bt}`")
                         end
                         ty = _elem_type(bt)
-                    else if mname == "abs" and (_is_numeric(bt) or bt == "?")
+                    else if mname == "abs" and _is_numeric(bt)
                         ty = bt
-                    else if mname == "count" and (bt.starts_with("[") or bt == "Text" or bt == "?")
+                    else if mname == "count" and (bt.starts_with("[") or bt == "Text")
                         ty = "Int"
-                    else if bt == "?" and mname != "" and not env.cur_rule.starts_with("__genpre__") and prog.errors.len == 0
+                    else if bt == "?" and mname != "" and not env.cur_rule.starts_with("__genpre__") and prog.errors.len == 0 and not (mname == "add" and _open_item(prog, base_id))
                         prog.errors.add(f"line {ln}: cannot call `.{mname}(..)` on a value whose type is not known; give the collection or variable a type")
                     else if bt != "?" and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
                         mhint = _method_hint(mname)
@@ -8128,6 +8266,14 @@ end
 // Is the type still open: an empty list or map literal, or `Absent`, that nothing has filled in yet?
 rule _open_ty(t Text) Bool
     t == "Option?" or t.contains("[?]") or t.contains("[Option?]") or t.contains("{?: ?}") or t.contains("{?}")
+end
+
+// Is the expression an item of a list or map that is still open (`m["a"]` after `m = {}`)?
+rule _open_item(prog ast.ProgramAst, id Int) Bool
+    when prog.exprs[id].kind
+        ast.EIndex(b, _) => return _open_ty(prog.exprs[b].ty)
+        _ => return false
+    end
 end
 
 // `xs.concat(other)` in an expression: an open `xs` takes the type of a known `other`, and an open `other` takes the type of a known `xs`.
@@ -9139,10 +9285,12 @@ end
 
 rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.ProgramAst
     declared = {Text: Int}()
-    each sid from body
+    each b_idx from 0..body.len
+        sid = body[b_idx]
         if sid < 0 or sid >= prog.stmts.len
             continue
         end
+        is_last = b_idx == body.len - 1
         st = prog.stmts[sid]
         when st.kind
             ast.SAssign(dtarget, dop, _) =>
@@ -9158,7 +9306,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
         when st.kind
             ast.SAssign(target, op, val) =>
                 v_want = ""
-                if _has_inline(prog, val)
+                if _has_inline(prog, val) or _is_open_lit(prog, val)
                     v_want = _target_ty(prog, env, target)
                 end
                 prog = _check_expr(prog, env, val, v_want)
@@ -9250,7 +9398,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                             end
                         end
                     _ =>
-                        prog = _check_expr(prog, env, target, "")
+                        prog = _check_expr(prog, env, target, "~lhs")
                         if _through_cell(prog, target)
                             prog.errors.add(f"line {st.line}: `.get` gives a copy of what the Cell holds, so `{op}` here would change only the copy; take the value into a variable, change that, and put it back with `.set(v)`")
                         else if op != "=" and ast.is_cell_ty(prog.exprs[target].ty)
@@ -9359,8 +9507,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 prog = _check_order_assign(prog, env, st.line, target, op, val)
             ast.SExpr(ex) =>
                 x_want = ""
-                if _has_inline(prog, ex) and ast.has_rule_ty(ret_ty)
-                    x_want = ret_ty   // the last value of a rule that returns a rule
+                if (_has_inline(prog, ex) and ast.has_rule_ty(ret_ty)) or (is_last and ret_ty != "" and ret_ty != "Nothing" and _is_open_lit(prog, ex))
+                    x_want = ret_ty   // the last value of a rule that returns a rule or typed collection/option
                 end
                 prog = _check_expr(prog, env, ex, x_want)
             ast.SDefer(ex, ignored) => prog = _check_defer(prog, env, ex, ignored, st.line)
@@ -9426,6 +9574,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 end
                 if prog.exprs[iter].ty == "Bytes"
                     prog.errors.add(f"line {st.line}: `each` cannot walk Bytes; write `each i from 0..b.len` and read `b[i]`")
+                else if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__") and (_open_ty(prog.exprs[iter].ty) or prog.exprs[iter].ty == "?")
+                    prog.errors.add(f"line {st.line}: cannot loop over a value whose type is not known; give the collection a type (e.g. `[Int]()`)")
                 end
                 if vname != "_" and env.names.contains(vname)
                     prog.errors.add(f"line {st.line}: loop variable `{vname}` has the same name as a variable already in scope; use another name")
@@ -9444,6 +9594,8 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
                 if ast.is_rule_ty(prog.exprs[head].ty)
                     wl = _val_label(prog, head)
                     prog.errors.add(f"line {st.line}: `when` looks at a value, and `{wl}` is a rule (`{prog.exprs[head].ty}`); call it: `when {wl}(..)`")
+                else if prog.errors.len == 0 and not env.cur_rule.starts_with("__genpre__") and (_open_ty(prog.exprs[head].ty) or prog.exprs[head].ty == "?")
+                    prog.errors.add(f"line {st.line}: cannot match on a value whose type is not known; give it a type first")
                 end
                 prog = _check_when_arms(prog, env, prog.exprs[head].ty, arms, st.line)
                 miss_st = _when_missing(prog, env, head, prog.exprs[head].ty, arms)
@@ -9491,7 +9643,7 @@ rule _check_block(prog ast.ProgramAst, env Env, body [Int], ret_ty Text) ast.Pro
     // A variable still open at the end of its block (an empty list or map, or `Absent`, that nothing has filled in) is an error:
     // later code could put anything into it.
     each dn from declared.keys
-        if prog.errors.len == 0 and env.names.contains(dn) and (_open_ty(env.names[dn]) or ((env.names[dn].contains("[") or env.names[dn].contains("{")) and _has_unknown(env.names[dn]))) and not env.cur_rule.starts_with("__genpre__")
+        if prog.errors.len == 0 and env.names.contains(dn) and (env.names[dn] == "?" or _open_ty(env.names[dn]) or ((env.names[dn].contains("[") or env.names[dn].contains("{")) and _has_unknown(env.names[dn]))) and not env.cur_rule.starts_with("__genpre__")
             dty = env.names[dn]
             dfix = f"write `{dn} = [Int]()` (or the item type you mean)"
             if dty.contains("{")
@@ -11613,6 +11765,8 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             prog.errors.add(f"line {k.line}: constant `{k.name}` is set by {kcall}; a constant holds numbers, text, lists and maps of them (and record values built from those), so compute anything else inside a rule")
         else if _held_in(env, env.names[k.name]) == "rule"
             prog.errors.add(f"line {k.line}: constant `{k.name}` cannot hold a rule value; a constant holds numbers, text, lists and maps of them, so call the rule by its name, or build this value inside a rule")
+        else if prog.errors.len == 0 and (env.names[k.name] == "?" or _open_ty(env.names[k.name]))
+            prog.errors.add(f"line {k.line}: cannot tell what constant `{k.name}` holds; write the empty value with its type (e.g. `[Int]()`)")
         end
     end
 
@@ -14343,7 +14497,7 @@ rule builtin_signatures() [Text]
         "`client.no_redirects()` -> `http.Client`",
         "`proc.fake(routes)` -> `proc.Runner`",
         "`proc.fake(routes, codes)` -> `proc.Runner`",
-        "`runner.run(cmd)` -> `proc.Result fails Text`",
+        "`runner.run_shell(cmd)` -> `proc.Result fails Text`",
         "`runner.run_args(program, [args], timeout_ms)` -> `proc.Result fails Text`",
         "`runner.with_env(vars)` -> `proc.Runner`",
         "`runner.start(program, [args], cwd)` -> `Int`",
@@ -14518,7 +14672,7 @@ rule builtin_signatures() [Text]
         "`u.present()` -> `Nothing`",
         "`u.resizable()` -> `Nothing`",
         "`u.clip_set(txt)` -> `Bool`",
-        "`u.clip_get()` -> `Text`",
+        "`u.clip_get()` -> `Text?`",
         "`u.geometry()` -> `[Int]`",
         "`u.screens()` -> `[Int]`",
         "`u.fit(x, y, w, h)` -> `[Int]`",

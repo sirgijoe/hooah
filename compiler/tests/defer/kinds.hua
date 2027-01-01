@@ -1,5 +1,5 @@
-// L1: 300 early exits for each kind of handle, each with its `defer`. Without it the fakes refuse at try 129 (sockets), 17 (programs),
-// 9 (http streams), 25 (jobs) and 9 (windows): kinds_leak.hua has the same rules with no `defer`.
+// L1: 300 early exits for each kind of handle, each with its `defer`. Every try gets the first place of its table again (the
+// low 20 bits of an id, or the whole id of a stream), and no window of an earlier try is there: kinds_leak.hua has the same rules with no `defer`.
 rule boom() Int fails Text
     Fail("boom")
 end
@@ -17,6 +17,9 @@ end
 rule sock(n net.Net) Int fails Text
     id = n.listen("127.0.0.1:0").or_err("listen refused")?
     defer n.close(id)
+    if id % 1048576 != 1
+        return Fail("a socket was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
@@ -24,6 +27,9 @@ end
 rule udp(n net.Net) Int fails Text
     id = n.udp_bind("127.0.0.1:0").or_err("bind refused")?
     defer n.close(id)
+    if id % 1048576 != 1
+        return Fail("a socket was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
@@ -34,6 +40,9 @@ rule kid(r proc.Runner) Int fails Text
         return Fail("start refused")
     end
     defer r.close(id)
+    if id % 1048576 != 1
+        return Fail("a program was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
@@ -44,6 +53,9 @@ rule kid_rw(r proc.Runner) Int fails Text
         return Fail("start refused")
     end
     defer r.close(id)
+    if id % 1048576 != 1
+        return Fail("a program was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
@@ -53,6 +65,9 @@ rule strm(c http.Client) Int fails Text
     defer c.close(id)
     if c.state(id).starts_with("failed")
         return Fail(c.state(id))
+    end
+    if id != 1
+        return Fail("a stream was left open")
     end
     v = boom()?
     Pass(id + v)
@@ -64,6 +79,9 @@ rule job(j jobs.Runner) Int fails Text
         return Fail("copy refused")
     end
     defer j.close(id)
+    if id % 1048576 != 1
+        return Fail("a job was left open")
+    end
     v = boom()?
     Pass(id + v)
 end
@@ -74,6 +92,9 @@ rule win(u ui.Ui) Int fails Text
         return Fail("window refused")
     end
     defer u.win_close(id)
+    if u.target(id - 1) and id > 1
+        return Fail("a window was left open")
+    end
     v = boom()?
     Pass(id + v)
 end

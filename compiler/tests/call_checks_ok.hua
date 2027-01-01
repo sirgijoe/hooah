@@ -62,7 +62,7 @@ rule fake_calls() Text
     n = rng.int(1, 3)
     p = rng.pick([1, 2])
     h = http.fake({"u": "b"}).get("u").is_pass
-    pr = proc.fake({"a": "b"}).run("a").is_pass
+    pr = proc.fake({"a": "b"}).run_shell("a").is_pass
     f"{r} {w} {ex} {out.printed} {n.abs} {p.is_hold} {h} {pr} {path.join("a", "b")} {regex.matches("a+", "caat").or(false)} {hash.sha1("x").len} {base64.encode("x")} {csv.emit([["a", "b"]]).len} {time.iso(time.from_ms(0)).len}"
 end
 

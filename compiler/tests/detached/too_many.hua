@@ -1,4 +1,4 @@
-// the 65th adopted id at once is fault R809 (run.sh and run.ps1 read its text)
+// more than 64 adopted ids at once (the 65th used to be fault R809); run.sh and run.ps1 want the last line
 rule main(sys)
     r = proc.fake({"adopt:svc": ""})
     each n from 1..66

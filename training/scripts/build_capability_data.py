@@ -303,7 +303,7 @@ use regex
 >> parse_tool_version(proc.fake({"hua --version": "unknown"}), "hua --version").is_fail
 >> parse_tool_version(proc.fake({Text: Text}()), "missing").is_fail
 rule parse_tool_version(runner proc.Runner, cmd Text) Text fails Text
-    res = runner.run(cmd)?
+    res = runner.run_shell(cmd)?
     if not res.ok
         return Fail(f"exit {res.code}")
     end
@@ -320,7 +320,7 @@ use regex
 >> changed_files(proc.fake({"git status --short": " M src/main.hua\n?? docs/FM.md\n"})) == Pass(["src/main.hua", "docs/FM.md"])
 >> changed_files(proc.fake({"git status --short": ""})) == Pass([Text]())
 rule changed_files(runner proc.Runner) [Text] fails Text
-    res = runner.run("git status --short")?
+    res = runner.run_shell("git status --short")?
     if not res.ok
         return Fail(f"git failed with code {res.code}")
     end
@@ -343,7 +343,7 @@ end"""),
 rule run_checks(runner proc.Runner, cmds [Text]) Int
     passed = 0
     each c from cmds
-        res = runner.run(c)
+        res = runner.run_shell(c)
         when res
             Pass(r) =>
                 if r.ok
@@ -488,7 +488,7 @@ use regex
 >> smoke_check(proc.fake({"ping": "ready 10ms"}), http.fake({"https://app.test/ok": "healthy"}), "ping", "https://app.test/ok") == Pass("ready|healthy")
 >> smoke_check(proc.fake({"ping": "down"}), http.fake({"https://app.test/ok": "healthy"}), "ping", "https://app.test/ok").is_fail
 rule smoke_check(runner proc.Runner, client http.Client, cmd Text, url Text) Text fails Text
-    pr = runner.run(cmd)?
+    pr = runner.run_shell(cmd)?
     ready = regex.matches("ready", pr.stdout).or_err("bad pattern")?
     if not pr.ok or not ready
         return Fail("service process not ready")
@@ -589,7 +589,7 @@ end"""),
 
 >> run_echo(proc.fake({"hi": "world"}), "hi") == Pass("world")
 rule run_echo(runner proc.Runner, cmd Text) Text fails Text
-    out = runner.run(cmd)
+    out = runner.run_shell(cmd)
     Pass(out.stdout)
 end""",
      r"""use proc
@@ -597,7 +597,7 @@ end""",
 >> run_echo(proc.fake({"hi": "world"}), "hi") == Pass("world")
 >> run_echo(proc.fake({Text: Text}()), "missing").is_fail
 rule run_echo(runner proc.Runner, cmd Text) Text fails Text
-    res = runner.run(cmd)?
+    res = runner.run_shell(cmd)?
     if not res.ok
         return Fail(f"exit {res.code}")
     end

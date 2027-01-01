@@ -50,7 +50,7 @@ rule _link(run proc.Runner, files fs.Files, at Text, to Text)
     if here.contains("\\")
         a = at.replace("/", "\\")
         t = to.replace("/", "\\")
-        _ = run.run(f"mklink /J {a} \"{here}\\{t}\" >nul")
+        _ = run.run_shell(f"mklink /J {a} \"{here}\\{t}\" >nul")
     else
         _ = run.run_args("ln", ["-s", f"{here}/{to}", at], 0)
     end
@@ -235,7 +235,7 @@ rule main(sys)
             bad.add(f"Windows names: {odd}")
         end
     else
-        _ = run.run("cd box && ln -s ../out/secret.txt f_out && ln -s a.txt f_in && ln -s ../out/none f_none && ln -s nofile f_gone && ln -s ../box/a.txt f_round && ln -s f_loop f_loop && ln -s \"$PWD/a.txt\" f_abs")
+        _ = run.run_shell("cd box && ln -s ../out/secret.txt f_out && ln -s a.txt f_in && ln -s ../out/none f_none && ln -s nofile f_gone && ln -s ../box/a.txt f_round && ln -s f_loop f_loop && ln -s \"$PWD/a.txt\" f_abs")
         dangling = "it is a link to a file that does not exist"
         links = [["write", "f_out", "x", "denied"], ["append", "f_out", "x", "denied"], ["private", "f_out", "x", "denied"], ["new", "f_out", "x", "denied"], ["remove", "f_out", "", "denied"],
             ["move", "f_out", "m", "denied"], ["replace", "a.txt", "f_out", "denied"], ["make_private", "f_out", "", "denied"], ["write", "f_none", "x", "denied"], ["new", "f_none", "x", "denied"],

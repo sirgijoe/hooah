@@ -1,0 +1,7 @@
+// nothing says what `T` is
+rule size<T>(xs [T]) Int
+    xs.len
+end
+rule main(sys)
+    sys.print(f"{size([])}")
+end

@@ -9,7 +9,7 @@ rule main(sys)
         sys.print("proc_bytes_real ok (skipped on Windows)")
         return
     end
-    when r.run("printf 'a\\000b\\377\\n'")
+    when r.run_shell("printf 'a\\000b\\377\\n'")
         Pass(x) =>
             if x.stdout_bytes.to_list != [97, 0, 98, 255, 10]
                 got = Text(x.stdout_bytes)
@@ -28,7 +28,7 @@ rule main(sys)
         Fail(e) => bad.add(f"run_args failed {e}")
     end
     // plain text still works: Text and bytes agree
-    when r.run("echo hello")
+    when r.run_shell("echo hello")
         Pass(x) =>
             if x.stdout != "hello\n" or x.stdout_bytes != Bytes("hello\n")
                 bad.add("text output")

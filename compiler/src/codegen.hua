@@ -5806,7 +5806,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "request" and args.len == 4
                         return f"hua_http_request({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])}, {_emit_expr(ctx, args[3])})"
                     end
-                    if mname == "run" and args.len == 1
+                    if mname == "run_shell" and args.len == 1
                         return f"hua_proc_run({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "start_rw" and args.len == 3 and ctx.prog.exprs[base_id].ty == "proc.Runner"

@@ -61,7 +61,7 @@ rule _clipboard() Text
     u = ui.fake([0, 0, 1920, 1040])
     _feed(u, ["key:CTRL_C", "quit"])
     _ = taskboard.loop(u, _app([taskboard.Task("a", false), taskboard.Task("b", true), taskboard.Task("c", false)]), 100)
-    u.clip_get()
+    u.clip_get().or("absent")
 end
 
 >> _clipboard() == "a\nc"

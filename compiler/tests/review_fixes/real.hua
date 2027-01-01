@@ -19,7 +19,7 @@ rule main(sys)
     if system == "windows"
         cmd = "echo %HUA_REVIEW_VAR%& exit /b 7"
     end
-    when r.run(cmd)
+    when r.run_shell(cmd)
         Pass(res) => sys.print(f"child {res.stdout.trim} {res.code}")
         Fail(e) => sys.print(f"run failed {e}")
     end

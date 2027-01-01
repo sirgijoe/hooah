@@ -1,4 +1,4 @@
-// win_unicode_probe.hua: hand probe for P3-16 on Windows: a non-ASCII name must survive sys.args, sys.env and proc.run.
+// win_unicode_probe.hua: hand probe for P3-16 on Windows: a non-ASCII name must survive sys.args, sys.env and proc.run_shell.
 // (The file calls are checked by fs_unicode_path.hua.) Run it with an accented argument and variable, from PowerShell:
 //   cd "C:\Users\Sirgijoe\Desktop\Hooah"; $env:HOOAH_PROBE_VAR = "caf" + [char]0xE9 + " vari" + [char]0xE9; .\hua.cmd run .\compiler\tests\win_unicode_probe.hua -- ("caf" + [char]0xE9)
 // Expect: every line says ok. On Linux and macOS the same lines pass with a UTF-8 shell: HOOAH_PROBE_VAR="café varié" ./hua.sh run compiler/tests/win_unicode_probe.hua -- café
@@ -31,13 +31,13 @@ rule main(sys)
     if base.starts_with("/")
         cmd = f"ls \"{file}\""
     end
-    res = runner.run(cmd)
+    res = runner.run_shell(cmd)
     code = -1
     when res
         Pass(r) => code = r.code
         Fail(_) => code = -2
     end
-    bad += _check(out, f"proc.run finds the accented path (exit code {code})", code == 0)
+    bad += _check(out, f"proc.run_shell finds the accented path (exit code {code})", code == 0)
     _ = sys.files.remove(file)
     _ = sys.files.remove(dir)
     sys.print(f"win_unicode_probe: {bad} failed")

@@ -676,7 +676,7 @@ chk_chunk http 'sys.http' 'rule main(sys)
     _ = sys.http.get("http://x")
 end'
 chk_chunk proc 'sys.proc' 'rule main(sys)
-    _ = sys.proc.run("true")
+    _ = sys.proc.run_shell("true")
 end'
 chk_chunk net 'sys.net' 'rule main(sys)
     _ = sys.net.listen("127.0.0.1:0")

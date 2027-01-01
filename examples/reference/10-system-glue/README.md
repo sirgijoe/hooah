@@ -5,7 +5,7 @@ A command-line backup and verify tool, written entirely in Hooah.
 Proves these capabilities work together:
 - `fs` with `Bytes` (`list`, `read_bytes`, `write_bytes`, `make_dir`, `exists`, `remove`; tests use `fs.fake` seeded with Bytes)
 - `gzip.pack` / `gzip.unpack` (damaged archives are `gzip.Error`, reported, not crashes) and `hash.sha256` over Bytes
-- `proc` (`runner.run("git rev-parse --short HEAD")`, fake in tests; "unknown" when git is missing), `sys.env`, `time` (`fake_clock`, `time.iso`)
+- `proc` (`runner.run_shell("git rev-parse --short HEAD")`, fake in tests; "unknown" when git is missing), `sys.env`, `time` (`fake_clock`, `time.iso`)
 - `json.emit_pretty` / `json.parse<Manifest>` for the manifest, and the `flags` plugin for `--dry-run` and the command line
 
 Run: `./hua.sh run examples/reference/10-system-glue/backup.hua -- backup <src folder> <dst folder>` then `-- verify <dst folder>`

@@ -140,18 +140,15 @@ rule main(sys)
         end
         sys.print(f"ended: {bad} refused, {kept} still say done")
         ids = [Int]()
-        each i from 0..16
-            ids.add(r.start_rw(me, ["wait"], ""))
+        up = 0
+        each i from 0..24
+            id = r.start_rw(me, ["wait"], "")
+            ids.add(id)
+            if r.state(id) == "running"
+                up += 1
+            end
         end
-        more = r.start(me, ["child", "none"], "")
-        why = r.state(more)
-        sys.print(f"running: {more} {why}")
-        r.close(more)
-        r.close(ids[3])
-        more = r.start(me, ["child", "none"], "")
-        fine = more > 0
-        sys.print(f"after one is closed: {fine}")
-        r.close(more)
+        sys.print(f"running: {up} of 24")
         more = r.start("no-such-program-here", [Text](), "")
         why = r.state(more)
         sys.print(f"missing: {more} {why}")

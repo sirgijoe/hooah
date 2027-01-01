@@ -96,7 +96,7 @@ end
 >> jobs.fake({}).state(64) == "failed:no such job"
 >> jobs.fake({}).read(-5) == ""
 
-// 24 jobs fit, the 25th gets 0 (id 0 = nothing started); closing frees a slot
+// any number of jobs at once (it used to be 24); closing one does not disturb the others
 rule _pool() Text
     r = jobs.fake({"a": ["x"]})
     ids = [Int]()
@@ -110,10 +110,10 @@ rule _pool() Text
     end
     again = r.copy("a", "b")
     r.close(again)
-    f"{ids.len} {extra} {again > 0}"
+    f"{ids.unique.len} {extra > 0} {again > 0}"
 end
 
->> _pool() == "24 0 true"
+>> _pool() == "24 true true"
 
 rule main(sys)
     r = sys.jobs

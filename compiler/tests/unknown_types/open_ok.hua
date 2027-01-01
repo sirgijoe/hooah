@@ -1,0 +1,151 @@
+// An empty `[]`, `{}` or `Absent` whose type a later store, the other items, or the other arguments say.
+rule size<T>(xs [T]) Int
+    xs.len
+end
+rule pick<T>(xs [T], d T) T
+    xs.first.or(d)
+end
+rule firsts(xs [Int], m {Text: Int}, o Int?) Bool
+    xs == [] or m == {} or o == Absent or [] == xs
+end
+>> size([Int]()) == 0
+>> pick([], 3) == 3
+>> firsts([1], {"a": 1}, Hold(1)) == false
+>> firsts([Int](), {"a": 1}, Hold(1))
+rule nest() {Text: [Int]}
+    m = {}
+    m["a"] = [1]
+    m["b"] = []
+    m
+end
+>> nest()["b"].len == 0
+rule cat() [Int]
+    xs = []
+    xs = xs.concat([1])
+    xs
+end
+>> cat() == [1]
+rule cat2() [Int]
+    [].concat([1])
+end
+>> cat2() == [1]
+rule acc() [Int]
+    xs = []
+    each i from 0..3
+        xs.add(i)
+    end
+    xs
+end
+>> acc().len == 3
+rule opt(b Bool) Int?
+    best = Absent
+    each i from 0..3
+        if best.is_absent or b
+            best = Hold(i)
+        end
+    end
+    best
+end
+>> opt(true) == Hold(2)
+rule inn(x Int) Bool
+    x in [] or x in [1]
+end
+>> inn(1)
+rule cond(b Bool) [Int]
+    if b
+        []
+    else
+        [2]
+    end
+end
+>> cond(true) == []
+data R
+    items {Text: [Int]}
+    xs [Int]
+end
+rule nested() Int
+    m = {}
+    m["a"] = {}
+    m["a"]["b"] = 1
+    m["a"]["b"]
+end
+>> nested() == 1
+rule f2() Int
+    r = R({}, [])
+    r.items["a"] = []
+    r.items["a"].add(3)
+    r.xs = []
+    r.xs.len + r.items["a"].len
+end
+>> f2() == 1
+rule cnt(ws [Text]) {Text: Int}
+    c = {Text: Int}()
+    each w from ws
+        c[w] = c.get(w).or(0) + 1
+    end
+    c
+end
+>> cnt(["a", "a"])["a"] == 2
+rule plain_add() Int
+    m = {}
+    m["a"] = []
+    m["a"].add(1)
+    m["a"].len
+end
+>> plain_add() == 1
+rule inner_maps() Int
+    m = {}
+    each w from ["x", "y"]
+        if not m.contains(w)
+            m[w] = {}
+        end
+        m[w]["n"] = 2
+    end
+    m["x"]["n"]
+end
+>> inner_maps() == 2
+rule inner_list() [Int]
+    xs = [[], [1]]
+    xs[0].add(4)
+    xs[0]
+end
+>> inner_list() == [4]
+rule hold_item() Int?
+    o = [Absent, Hold(2)]
+    o[1]
+end
+>> hold_item() == Hold(2)
+rule list_of(xs [Int]) [[Int]]
+    [[], xs]
+end
+>> list_of([1]).len == 2
+rule map_of() {Text: [Int]}
+    {"a": [], "b": [2]}
+end
+>> map_of()["a"] == []
+rule either<T>(c Bool, a T, b T) T
+    if c
+        return a
+    end
+    b
+end
+rule sizes<K>(m {K: Int}, ks [K]) Int
+    m.len + ks.len
+end
+>> either(true, [], [1]) == []
+>> either(false, Absent, Hold(1)) == Hold(1)
+>> sizes({}, ["a"]) == 1
+>> sizes({Text: Int}(), ["a"]) == 1
+rule xs3() Int
+    ys = [3]
+    zs = []
+    each y from ys
+        zs = zs.concat([y])
+    end
+    zs.len + ys.keep(y => y in []).len
+end
+>> xs3() == 1
+rule sets(a {Int}, b {Int}) Bool
+    a == {} and b != {} and not ({} == b)
+end
+>> sets({Int}(), {1})

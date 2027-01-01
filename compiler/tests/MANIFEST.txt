@@ -2026,6 +2026,10 @@ reject compiler/tests/unknown_types/json_error_typed.hua	it has `.message` and `
 reject compiler/tests/unknown_types/json_error_var.hua	it has `.message` and `.reason`
 probe compiler/tests/unknown_types/lib.hua
 pass compiler/tests/unknown_types/ok.hua
+pass compiler/tests/unknown_types/open_ok.hua
+reject compiler/tests/unknown_types/generic_empty.hua	cannot infer type parameter `T` of `size`
+reject compiler/tests/unknown_types/return_bare_opt.hua	returns [?], expected [Int]?
+reject compiler/tests/unknown_types/return_bare_result.hua	must be `Pass(...)` or `Fail(...)`
 reject compiler/tests/unknown_types/or_err_var.hua	expects Int, found Text
 reject compiler/tests/unknown_types/or_err_direct.hua	expects Int, found Text
 probe compiler/tests/batch1/detached.hua
@@ -2955,3 +2959,7 @@ reject	compiler/tests/messages/filter_lines_map.hua	1 error(s)
 reject	compiler/tests/messages/filter_lines_var.hua	1 error(s)
 pass	compiler/tests/l4/glyphs_missing.hua
 probe	plugins/pdf/tests/append_time.hua
+pass	compiler/tests/l4/run_shell_clip_limits.hua
+reject	compiler/tests/messages/proc_run_removed.hua	use `.run_shell(cmd)`
+reject	compiler/tests/messages/unknown_eq_empty.hua	cannot compare values whose types are not known
+reject	compiler/tests/messages/unknown_index_empty.hua	cannot index a value whose type is not known
