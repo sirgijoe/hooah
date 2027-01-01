@@ -116,6 +116,15 @@ for tmode in 0 1; do
     HUA_TYPED=$tmode chk_cc order_abs_then_call "fault[R801]: integer overflow"
     HUA_TYPED=$tmode chk_cc order_intconv_sum "fault[R801]: integer overflow"
     HUA_TYPED=$tmode chk_cc order_map_then_list_index "fault[R804]: key is not in the map"
+    # range bounds, the receiver of a method, an assignment target, an in-place method, and faults that differ only in the kind of value
+    HUA_TYPED=$tmode chk_cc order_range "fault[R802]: division by zero"
+    HUA_TYPED=$tmode chk_cc order_range_plain "fault[R802]: division by zero"
+    HUA_TYPED=$tmode chk_cc order_receiver "fault[R803]: list index out of range"
+    HUA_TYPED=$tmode chk_cc order_target_index "fault[R802]: division by zero"
+    HUA_TYPED=$tmode chk_cc order_place_late "fault[R802]: division by zero"
+    HUA_TYPED=$tmode chk_cc order_text_then_list "fault[R803]: text index out of range"
+    HUA_TYPED=$tmode chk_cc order_div_overflow "fault[R801]: integer overflow"
+    HUA_TYPED=$tmode chk_cc order_moved_sibling "fault[R802]: division by zero"
 done
 # H3 S3: raw operators and conditions fault exactly like boxed code, HUA_TYPED=0 (boxed) and HUA_TYPED=1 (typed, the default)
 for tmode in 0 1; do

@@ -1,0 +1,10 @@
+// What a method is called on runs before its argument: the list index (R803) faults before the call in the argument divides by zero (R802).
+rule low(n Int) Int
+    10 div n
+end
+
+rule main(sys)
+    z = sys.args.len
+    xs = ["a"]
+    sys.out.print(f"{xs[z + 1].starts_with(f"{low(z)}")}")
+end

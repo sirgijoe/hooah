@@ -802,6 +802,51 @@ rule _field_root(prog ast.ProgramAst, id Int) Text
     ""
 end
 
+// `place.add(x)`, `.pop()`, `.remove_at(i)`, `.remove(k)` change the place itself, so the receiver is never read into a temporary (that
+// would change a copy). Its index expressions run first, then the arguments, then the place is looked up, as in `place[i] = x`.
+rule _changes_place(prog ast.ProgramAst, base Int, mname Text) Bool
+    if base < 0 or not (mname in ["add", "pop", "remove_at", "remove"]) or _place_root(prog, base) == ""
+        return false
+    end
+    prog.exprs[base].ty.starts_with("[") or prog.exprs[base].ty.starts_with("{")
+end
+
+// The index expressions of a place, in the order they are written.
+rule _place_indexes(prog ast.ProgramAst, id Int) [Int]
+    if id < 0 or id >= prog.exprs.len
+        return [Int]()
+    end
+    when prog.exprs[id].kind
+        ast.EField(b, _) => _place_indexes(prog, b)
+        ast.EIndex(b, i) =>
+            ids = _place_indexes(prog, b)
+            ids.add(i)
+            ids
+        _ => [Int]()
+    end
+end
+
+// `g[i].add(x)`, `r.xs.add(x)` on a list of numbers or Bools: the C call takes the address of the place and the value as two arguments, so a value
+// that calls or can fault runs into a temporary first. (Other lists, sets and maps put the value aside before the place is looked up.)
+rule _late_place(prog ast.ProgramAst, id Int) Bool
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(cb, mn) =>
+                    if mn != "add" or cb < 0 or not (prog.exprs[cb].ty in ["[Int]", "[Float]", "[Bool]"]) or not _changes_place(prog, cb, mn)
+                        return false
+                    end
+                    when prog.exprs[cb].kind
+                        ast.EIdent(_) => return false
+                        _ => return args.any(a => _has_call(prog, a) or _fault_classes(prog, a).len > 0)
+                    end
+                _ => return false
+            end
+        _ => return false
+    end
+    false
+end
+
 rule _all_kids(prog ast.ProgramAst, id Int) [Int]
     kids = [Int]()
     if id < 0 or id >= prog.exprs.len
@@ -832,8 +877,10 @@ rule _all_kids(prog ast.ProgramAst, id Int) [Int]
                 kids.add(callee)
             else if not _is_type_ctor_call(prog, callee, args)
                 when prog.exprs[callee].kind
-                    ast.EField(cbase, _) =>
-                        if _has_call(prog, cbase)
+                    ast.EField(cbase, cmn) =>
+                        if _changes_place(prog, cbase, cmn)
+                            kids = kids.concat(_place_indexes(prog, cbase))
+                        else if _has_call(prog, cbase) or _fault_classes(prog, cbase).len > 0
                             kids.add(cbase)
                         end
                     _ => kids = kids
@@ -938,7 +985,7 @@ rule _is_literal(prog ast.ProgramAst, id Int) Bool
 end
 
 // Operands whose evaluation order the language fixes as left to right: f-string parts, list items,
-// call callee and arguments, and both sides of an arithmetic or comparison operator (not and/or).
+// call callee and arguments, range bounds, and both sides of an arithmetic or comparison operator (not and/or).
 rule _order_kids(prog ast.ProgramAst, id Int) [Int]
     if _lazy_or_base(prog, id) >= 0
         return [Int]()
@@ -949,6 +996,7 @@ rule _order_kids(prog ast.ProgramAst, id Int) [Int]
         ast.ESet(_) => return _all_kids(prog, id)
         ast.ECall(_, _, _) => return _all_kids(prog, id)
         ast.EIndex(_, _) => return _all_kids(prog, id)
+        ast.ERange(_, _) => return _all_kids(prog, id)
         ast.ESlice(sb, ss, se) =>
             sl = [Int]()
             each sk from [sb, ss, se]
@@ -1032,10 +1080,14 @@ rule _needs_order(prog ast.ProgramAst, id Int) Bool
     if id < 0 or id >= prog.exprs.len
         return false
     end
+    oks = _order_kids(prog, id)
+    _kids_need_order(prog, oks) or (oks.len > 0 and _late_place(prog, id))
+end
+
+rule _kids_need_order(prog ast.ProgramAst, oks [Int]) Bool
     n = 0
     nf = 0
     kinds = [Text]()
-    oks = _order_kids(prog, id)
     each k from oks
         if _has_call(prog, k)
             n += 1
@@ -1092,6 +1144,18 @@ rule _prop_fault(prog ast.ProgramAst, base Int, name Text) Text
     ""
 end
 
+// The word an index or slice fault uses for what is read: "list index out of range", "text index ..".
+rule _seq_word(prog ast.ProgramAst, id Int) Text
+    if id < 0 or id >= prog.exprs.len
+        return ""
+    end
+    t = prog.exprs[id].ty
+    if t.starts_with("[")
+        return "list"
+    end
+    t
+end
+
 // The faults an expression can raise by itself (not through a call): an operator or an index, as one label per distinct message.
 rule _fault_classes(prog ast.ProgramAst, id Int) [Text]
     out = [Text]()
@@ -1103,10 +1167,12 @@ rule _fault_classes(prog ast.ProgramAst, id Int) [Text]
         ast.EBinary(op, _, _) =>
             if op == "div"
                 out.add("R802 div")
+                out.add("R801")   // the smallest Int div -1
             else if op == "%"
                 out.add("R802 rem")
             else if op == "/"
                 out.add("R802 fdiv")
+                out.add("R806")
             else if op in ["+", "-", "*"] and ty == "Int" and not _all_literal_kids(prog, id)
                 out.add("R801")
             else if op in ["+", "-", "*"] and ty == "Float" and not _all_literal_kids(prog, id)
@@ -1122,9 +1188,10 @@ rule _fault_classes(prog ast.ProgramAst, id Int) [Text]
             if ib >= 0 and ib < prog.exprs.len and prog.exprs[ib].ty.starts_with("{") and prog.exprs[ib].ty.contains(":")
                 out.add("R804 index")
             else
-                out.add("R803 index")
+                out.add(f"R803 {_seq_word(prog, ib)} index")
             end
-        ast.ESlice(_, _, _) => out.add("R803 slice")
+        ast.ESlice(sb, _, _) => out.add(f"R803 {_seq_word(prog, sb)} slice")
+        ast.ETry(_) => out.add("?")   // leaves the rule, so what stands left of it must have run
         ast.EField(fb, fname) =>
             fl = _prop_fault(prog, fb, fname)
             if fl != ""
@@ -1890,28 +1957,62 @@ rule _reads_changed(prog ast.ProgramAst, id Int, other Int) Bool
     false
 end
 
-// Index expressions that contain calls in an assignment target (`g[a()][b()] = v`) run first, left to right.
-rule _target_hoist(ctx EmitCtx, id Int, val Int, indent Text) HoistRes
+// Index expressions in an assignment target (`g[a()][b()] = v`) that contain calls run first, left to right; so do those that can fault
+// when something after them has a call or another fault (`ord`, see `_kids_need_order`).
+rule _target_hoist(ctx EmitCtx, id Int, val Int, ord Bool, indent Text) HoistRes
     if id < 0 or id >= ctx.prog.exprs.len
         return HoistRes("", ctx)
     end
     when ctx.prog.exprs[id].kind
         ast.EIndex(tb, ti) =>
-            sub = _target_hoist(ctx, tb, val, indent)
+            sub = _target_hoist(ctx, tb, val, ord, indent)
             ctx = sub.ctx
             pre = sub.pre
             si = _hoist_expr_stmts(ctx, ti, indent, true)
             ctx = si.ctx
             pre += si.pre
-            if (_has_call(ctx.prog, ti) or _reads_changed(ctx.prog, ti, val)) and not ctx.hoisted.contains(ti)
-                pre += f"{indent}HuaVal _ord_{ti} = hua_clone({_emit_expr(ctx, ti)});\n"
-                ctx.hoisted[ti] = f"_ord_{ti}"
+            if (_has_call(ctx.prog, ti) or _reads_changed(ctx.prog, ti, val) or (ord and _fault_classes(ctx.prog, ti).len > 0)) and not ctx.hoisted.contains(ti)
+                kid = _hoist_kid(ctx, ti, indent)
+                ctx = kid.ctx
+                pre += kid.pre
             end
             return HoistRes(pre, ctx)
-        ast.EField(fb, _) => return _target_hoist(ctx, fb, val, indent)
+        ast.EField(fb, _) => return _target_hoist(ctx, fb, val, ord, indent)
         _ => return HoistRes("", ctx)
     end
     HoistRes("", ctx)
+end
+
+// Reads the operand into a temporary, so that it runs here: a raw one without a clone for a scalar, else a copy.
+rule _hoist_kid(ctx EmitCtx, okid Int, indent Text) HoistRes
+    if ctx.typed and not ctx.hraw.contains(okid) and _raw_kind(ctx, okid)
+        oty = ctx.prog.exprs[okid].ty
+        pre = f"{indent}{_c_scalar(oty)} _ordr_{okid} = {_emit_raw(ctx, okid)};\n"
+        ctx.hraw[okid] = f"_ordr_{okid}"
+        ctx.hoisted[okid] = _box_raw(oty, f"_ordr_{okid}")
+        return HoistRes(pre, ctx)
+    end
+    pre = f"{indent}HuaVal _ord_{okid} = hua_clone({_emit_expr(ctx, okid)});\n"
+    ctx.hoisted[okid] = f"_ord_{okid}"
+    HoistRes(pre, ctx)
+end
+
+// The callee of a call; a place that the call changes is never read ahead itself, only its index expressions are.
+rule _hoist_callee(ctx EmitCtx, callee Int, indent Text, allow_return Bool) HoistRes
+    when ctx.prog.exprs[callee].kind
+        ast.EField(cb, mn) =>
+            if _changes_place(ctx.prog, cb, mn)
+                pre = ""
+                each ix from _place_indexes(ctx.prog, cb)
+                    sub = _hoist_expr_stmts(ctx, ix, indent, allow_return)
+                    ctx = sub.ctx
+                    pre += sub.pre
+                end
+                return HoistRes(pre, ctx)
+            end
+        _ => _ = 0
+    end
+    _hoist_expr_stmts(ctx, callee, indent, allow_return)
 end
 
 rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) HoistRes
@@ -1957,23 +2058,29 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
     if _needs_order(ctx.prog, id)
         okids = _order_kids(ctx.prog, id)
         last = _order_last(ctx.prog, okids)
+        if _late_place(ctx.prog, id)
+            last = okids.len
+        end
         opre = ""
+        when ctx.prog.exprs[id].kind
+            ast.ECall(ocallee, oargs2, _) =>
+                // what the receiver itself needs ahead of the statement (`[a < b < c].count(..)`); it may not be one of the operands
+                if not _is_type_ctor_call(ctx.prog, ocallee, oargs2)
+                    ocs = _hoist_callee(ctx, ocallee, indent, allow_return)
+                    ctx = ocs.ctx
+                    opre = ocs.pre
+                end
+            _ => _ = 0
+        end
         each i from 0..okids.len
             okid = okids[i]
             osub = _hoist_expr_stmts(ctx, okid, indent, allow_return)
             ctx = osub.ctx
             opre += osub.pre
             if i < last and not _is_literal(ctx.prog, okid) and not ctx.hoisted.contains(okid)
-                if ctx.typed and not ctx.hraw.contains(okid) and _raw_kind(ctx, okid)
-                    // a scalar operand: a raw temporary, no clone
-                    oty = ctx.prog.exprs[okid].ty
-                    opre += f"{indent}{_c_scalar(oty)} _ordr_{okid} = {_emit_raw(ctx, okid)};\n"
-                    ctx.hraw[okid] = f"_ordr_{okid}"
-                    ctx.hoisted[okid] = _box_raw(oty, f"_ordr_{okid}")
-                else
-                    opre += f"{indent}HuaVal _ord_{okid} = hua_clone({_emit_expr(ctx, okid)});\n"
-                    ctx.hoisted[okid] = f"_ord_{okid}"
-                end
+                okh = _hoist_kid(ctx, okid, indent)
+                ctx = okh.ctx
+                opre += okh.pre
             end
         end
         return HoistRes(opre, ctx)
@@ -2199,7 +2306,7 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
                 return HoistRes(pre, ctx)
             end
             if not _is_type_ctor_call(ctx.prog, callee, args)
-                subc = _hoist_expr_stmts(ctx, callee, indent, allow_return)
+                subc = _hoist_callee(ctx, callee, indent, allow_return)
                 ctx = subc.ctx
                 pre = subc.pre
             end
@@ -5901,6 +6008,35 @@ rule _runs_only_if(prog ast.ProgramAst, id Int) Bool
     false
 end
 
+// `roots` are the value and, after it, the assignment target: of that only the index expressions run before the store.
+rule _risky_roots(prog ast.ProgramAst, roots [Int], call Int, sibs [Int]) Bool
+    each i from 0..roots.len
+        if i == 0 and _risky_beside(prog, roots[i], call, sibs)
+            return true
+        end
+        if i > 0 and _place_indexes(prog, roots[i]).any(k => _risky_beside(prog, k, call, sibs))
+            return true
+        end
+    end
+    false
+end
+
+// Can anything in the statement (`root`) other than the call `call` and its arguments `sibs` run a call or fault? A sibling that can fault is
+// then not read ahead of the statement: the other one may have to come first.
+rule _risky_beside(prog ast.ProgramAst, root Int, call Int, sibs [Int]) Bool
+    if root < 0 or root >= prog.exprs.len or root in sibs
+        return false
+    end
+    if root == call or _holds_expr(prog, root, call)
+        return _all_kids(prog, root).any(k => _risky_beside(prog, k, call, sibs))
+    end
+    _has_call(prog, root) or _fault_classes(prog, root).len > 0
+end
+
+rule _holds_expr(prog ast.ProgramAst, id Int, want Int) Bool
+    _all_kids(prog, id).any(k => k == want or _holds_expr(prog, k, want))
+end
+
 rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) EmitCtx
     if id < 0 or id >= ctx.prog.exprs.len
         return ctx
@@ -5929,7 +6065,7 @@ rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) 
                                         end
                                     end
                                 end
-                                if total == covered and (an == target or _dead_in(ctx.st_out, an)) and (sibs.len == 0 or not roots.any(rt3 => _runs_only_if(ctx.prog, rt3)))
+                                if total == covered and (an == target or _dead_in(ctx.st_out, an)) and (sibs.len == 0 or not roots.any(rt3 => _runs_only_if(ctx.prog, rt3))) and not (sibs.any(sb3 => _fault_classes(ctx.prog, sb3).len > 0) and _risky_roots(ctx.prog, roots, id, sibs))
                                     each sb2 from sibs
                                         ctx.mpre += f"{indent}HuaVal _mv_{sb2} = hua_clone({_emit_expr(ctx, sb2)});\n"
                                         ctx.hoisted[sb2] = f"_mv_{sb2}"
@@ -6279,7 +6415,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 hrv = _hoist_expr_stmts(hrt.ctx, val, indent, true)
                 ctx = hrv.ctx
                 out += hrt.pre
-                tix_h = _target_hoist(ctx, target, val, indent)
+                tids = _place_indexes(ctx.prog, target)
+                tids.add(val)
+                tix_h = _target_hoist(ctx, target, val, _kids_need_order(ctx.prog, tids), indent)
                 ctx = tix_h.ctx
                 out += tix_h.pre
                 out += hrv.pre

@@ -1,0 +1,17 @@
+// `xs = f(low(z), xs, xs[9])`: `xs` moves into the call, so `xs[9]` is read ahead of it, but not ahead of `low(z)` (R802 before R803).
+rule low(n Int) Int
+    10 div n
+end
+
+rule f(a Int, xs [Int], b Int) [Int]
+    xs.add(a + b)
+    xs
+end
+
+rule main(sys)
+    z = sys.args.len
+    xs = [1]
+    xs = f(low(z + 1), xs, xs[0])
+    xs = f(low(z), xs, xs[9])
+    sys.out.print(f"{xs}")
+end

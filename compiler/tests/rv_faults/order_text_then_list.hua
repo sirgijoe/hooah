@@ -1,0 +1,7 @@
+// An index outside a Text and one outside a list have different messages, so the left one must win.
+rule main(sys)
+    z = sys.args.len
+    t = "a"
+    xs = [1]
+    sys.out.print(f"{t[z + 1]}{xs[z + 1]}")
+end

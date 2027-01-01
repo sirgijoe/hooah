@@ -1,0 +1,14 @@
+// The same without calls, and with a high bound that is worked out ahead of the statement (`.or(..)`): the low one (R802) still wins.
+rule count(z Int, k Int, o Int?) Int
+    t = 0
+    each i from (1 div z)..o.or(k * 4611686018427387904)
+        t += i
+    end
+    t
+end
+
+rule main(sys)
+    z = sys.args.len
+    sys.out.print(f"{count(1, 0, Hold(3))}")
+    sys.out.print(f"{count(z, 2, Absent)}")
+end

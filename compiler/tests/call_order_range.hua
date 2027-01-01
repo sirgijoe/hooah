@@ -1,0 +1,66 @@
+// Left to right also where the later part leaves the rule (`?`): everything written before it has run.
+rule note(out io.Out, t Text, v Int) Int
+    out.print(t)
+    v
+end
+
+rule upto(n Int) Int fails Text
+    if n < 0
+        return Fail("negative")
+    end
+    Pass(n)
+end
+
+rule loop_sum(out io.Out, n Int) Int fails Text
+    t = 0
+    each i from note(out, "low", 1)..upto(n)?
+        t += i
+    end
+    Pass(t)
+end
+
+rule stored(out io.Out, n Int) [Int] fails Text
+    xs = note(out, "low", 1)..upto(n)?
+    Pass(xs)
+end
+
+rule plus(out io.Out, o Int?) Int?
+    Hold(note(out, "left", 1) + o?)
+end
+
+rule argument(out io.Out, o Text?) Bool?
+    Hold(f"{note(out, "at", 7)}".starts_with(o?))
+end
+
+rule try_loop(n Int) Text
+    out = io.fake_out()
+    r = loop_sum(out, n)
+    f"{r.or(-1)} {out.printed.join(",")}"
+end
+
+rule try_stored(n Int) Text
+    out = io.fake_out()
+    r = stored(out, n)
+    f"{r.or([Int]()).len} {out.printed.join(",")}"
+end
+
+rule try_plus(o Int?) Text
+    out = io.fake_out()
+    r = plus(out, o)
+    f"{r.or(-1)} {out.printed.join(",")}"
+end
+
+rule try_argument(o Text?) Text
+    out = io.fake_out()
+    r = argument(out, o)
+    f"{r.or(false)} {out.printed.join(",")}"
+end
+
+>> try_loop(4) == "6 low"
+>> try_loop(-1) == "-1 low"
+>> try_stored(4) == "3 low"
+>> try_stored(-1) == "0 low"
+>> try_plus(Hold(2)) == "3 left"
+>> try_plus(Absent) == "-1 left"
+>> try_argument(Hold("7")) == "true at"
+>> try_argument(Absent) == "false at"

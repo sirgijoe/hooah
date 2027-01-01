@@ -1,0 +1,9 @@
+// A division can overflow too (the smallest Int div -1, R801), so two divisions side by side run left to right.
+rule f(a Int, b Int, c Int) Int
+    a div b + 1 div c
+end
+
+rule main(sys)
+    z = sys.args.len
+    sys.out.print(f"{f(-9223372036854775807 - 1, z - 1, z)}")
+end

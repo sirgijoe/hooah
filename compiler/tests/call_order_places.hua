@@ -1,0 +1,81 @@
+// `place.add(x)`, `.pop()`, `.remove_at(i)`, `.remove(k)`: the index expressions of the place run once and first, then the argument, then the
+// place is looked up, as in `place[i] = x`. So a call in the argument that keeps the record it is given keeps it as it was.
+data Row
+    xs [Int]
+end
+
+rule same(n Int) Int
+    n * 1
+end
+
+rule note(out io.Out, n Int) Int
+    out.print("note")
+    n
+end
+
+rule add_number() Text
+    out = io.fake_out()
+    g = [[1], [2]]
+    g[note(out, 1)].add(same(5))
+    f"{g} {out.printed.len}"
+end
+
+rule add_text() Text
+    out = io.fake_out()
+    g = [["a"], ["b"]]
+    g[note(out, 1)].add(f"{same(5)}")
+    f"{g[1].join("")} {out.printed.len}"
+end
+
+rule remove_one() Text
+    out = io.fake_out()
+    g = [[1], [2, 3]]
+    _ = g[note(out, 1)].remove_at(same(0))
+    f"{g} {out.printed.len}"
+end
+
+rule pop_or() Text
+    out = io.fake_out()
+    g = [[1], [2, 3]]
+    k = g[note(out, 1)].pop().or(same(9))
+    f"{g} {k} {out.printed.len}"
+end
+
+rule remove_key() Text
+    out = io.fake_out()
+    g = [{"a": 1}, {"b": 2, "c": 3}]
+    g[note(out, 1)].remove(f"{same(0)}".replace("0", "b"))
+    f"{g[1].len} {out.printed.len}"
+end
+
+rule keep(c Cell<Row>, r Row) Int
+    c.set(r)
+    5
+end
+
+rule kept() Text
+    c = Cell(Row([Int]()))
+    r = Row([1])
+    r.xs.add(keep(c, r))
+    f"{r.xs} {c.get.xs}"
+end
+
+rule kept_deep() Text
+    c = Cell(Row([Int]()))
+    g = [[Row([1])]]
+    g[0][0].xs.add(keep(c, g[0][0]))
+    f"{g[0][0].xs} {c.get.xs}"
+end
+
+rule chain_receiver(a Int) Text
+    f"{[0 < a < 5, 2 < a < 9].map(b => same(a) + 1).len + same(1)}"
+end
+
+>> add_number() == "[[1], [2, 5]] 1"
+>> add_text() == "b5 1"
+>> remove_one() == "[[1], [3]] 1"
+>> pop_or() == "[[1], [2]] 3 1"
+>> remove_key() == "1 1"
+>> kept() == "[1, 5] [1]"
+>> kept_deep() == "[1, 5] [1]"
+>> chain_receiver(1) == "3"

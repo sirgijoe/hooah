@@ -8,6 +8,8 @@ pass compiler/tests/base64_api.hua
 pass compiler/tests/call_order.hua
 pass compiler/tests/call_order_bound.hua
 pass compiler/tests/call_order_state.hua
+pass compiler/tests/call_order_range.hua
+pass compiler/tests/call_order_places.hua
 pass compiler/tests/call_order_targets.hua
 pass compiler/tests/capabilities.hua
 pass compiler/tests/clock_offset.hua
@@ -1517,6 +1519,14 @@ probe	compiler/tests/rv_faults/order_floor_then_call.hua
 probe	compiler/tests/rv_faults/order_map_then_list_index.hua
 probe	compiler/tests/rv_faults/order_abs_then_call.hua
 probe	compiler/tests/rv_faults/order_intconv_sum.hua
+probe	compiler/tests/rv_faults/order_range.hua
+probe	compiler/tests/rv_faults/order_range_plain.hua
+probe	compiler/tests/rv_faults/order_receiver.hua
+probe	compiler/tests/rv_faults/order_target_index.hua
+probe	compiler/tests/rv_faults/order_place_late.hua
+probe	compiler/tests/rv_faults/order_text_then_list.hua
+probe	compiler/tests/rv_faults/order_div_overflow.hua
+probe	compiler/tests/rv_faults/order_moved_sibling.hua
 probe	compiler/tests/rv_faults/range_or_temp_growth.hua
 pass	compiler/tests/nothing_return_fails.hua	5 examples: 5 passed
 reject	compiler/tests/result_payload/json_parse_float_arg.hua	expects Float, found Float!json.Error

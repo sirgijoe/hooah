@@ -1,0 +1,11 @@
+// `g[i].add(v)`: the value runs before the place is looked up, as in `g[i] = v`, so the division by zero (R802) wins over the index (R803).
+rule low(n Int) Int
+    10 div n
+end
+
+rule main(sys)
+    z = sys.args.len
+    g = [[1]]
+    g[z + 1].add(low(z))
+    sys.out.print(f"{g}")
+end

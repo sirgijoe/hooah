@@ -1,0 +1,11 @@
+// `xs[i] = v`: the index expression runs before the value, so its division by zero (R802) wins over the overflow in the value (R801).
+rule high(k Int) Int
+    k * 4611686018427387904
+end
+
+rule main(sys)
+    z = sys.args.len
+    xs = [1, 2, 3]
+    xs[1 div z] = high(z + 2)
+    sys.out.print(f"{xs}")
+end
