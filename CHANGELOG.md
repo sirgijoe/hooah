@@ -2,6 +2,21 @@
 
 All notable changes to Hooah are documented in this file.
 
+## [Unreleased]
+
+### Language and runtime
+- `regex.replace` takes capture group references: `$1` to `$9`, `$0` for the whole match and `$$` for a `$`.
+- A regex class range may end in `\n`, `\r` or `\t`.
+- Compile errors say what to write for block words used as names, `mod`, tuples, a rule inside `data`, a hidden module and foreign Option names.
+
+### CLI, plugins and tests
+- `hua run` hands the program's output on byte for byte when started from `hua.cmd` or `hua.exe`.
+- On Windows, `hua test <folder>` says when there are no tests.
+- Corrected stale lines in the `httpd`, `smtp`, `unicode` and `websocket` plugin manuals.
+- `tools/run_manifest.ps1` and `tools/run_winsuites.ps1` can run in parallel (`-j N`); CI jobs and suites run side by side.
+- `tools/prepush.ps1` checks a commit on Windows, Linux (through WSL) and a Mac (over SSH) before it is pushed.
+- 2,821 fixtures in `compiler/tests/MANIFEST.txt`.
+
 ## [3.0.0] - 2026-12-31 (Core Freeze)
 
 ### Compiler & Language

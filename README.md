@@ -74,6 +74,8 @@ Windows:
 .\hua.cmd run .\examples\apps\sitrep.hua .
 ```
 
+If any argument comes from a source you don't trust, use `.\hua.exe` instead of `.\hua.cmd`: `cmd.exe` can read characters in an argument as commands. `bootstrap.cmd` builds both `bin\hua.exe` and this launcher. See [`SECURITY.md`](./SECURITY.md).
+
 Linux and macOS:
 
 ```sh
@@ -232,7 +234,7 @@ The compiler works on its own. Frontier models can write Hooah directly using th
 
 - More than 2,700 fixtures run on Windows, Linux and macOS on every push.
 - The compiler must reproduce its own C output byte for byte before a change is accepted.
-- The compiler itself is built with address, undefined-behaviour and leak checking and run across the whole fixture set on Linux.
+- On Linux, the C runtime and a sample of the test programs are built with AddressSanitizer and UndefinedBehaviorSanitizer, and several plugin test suites add memory checks of their own.
 - Generated programs are compared across both code generators and across C compilers.
 - Every measured result, including the ones that were withdrawn, is in [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md).
 
@@ -256,6 +258,9 @@ The compiler works on its own. Frontier models can write Hooah directly using th
 - [`docs/FM.md`](./docs/FM.md): the field manual, the current rules in short form
 - [`compiler/SPEC.md`](./compiler/SPEC.md): the language surface
 - [`docs/BENCHMARK-LEDGER.md`](./docs/BENCHMARK-LEDGER.md): every measured result, with the compiler hash
+- [`CHANGELOG.md`](./CHANGELOG.md): what changed
+- [`SECURITY.md`](./SECURITY.md): reporting a vulnerability, and the security model
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md): building, required checks and tests
 
 ## AI assistance
 Hooah is built by Joseph Learn, who set the goal, directs the work, reviews every commit and is the author of record. AI tools did a large share of the writing, and this is what each did:
@@ -264,8 +269,6 @@ Hooah is built by Joseph Learn, who set the goal, directs the work, reviews ever
 - **Gemini (Google)**, working in Antigravity, built much of the agent tooling (`patch`, the boundary fuzzer, the MCP server, the short field manual), fixed the bugs the audits found, and ran the Windows and Linux verification.
 - **joe-ai**, a locally run model, drafts text.
 - **Codex (OpenAI)** and **Grok (xAI)** also helped earlier in the project.
-
-Joseph reviews every commit, and the test suite runs before each one.
 
 ## License
 
