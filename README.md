@@ -208,7 +208,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 
 - **No generic `data` types and no traits.** Rules can be generic and the built-in types are (`[T]`, `{K: V}`, `{T}`, `T?`, `T fails E`, `json.parse<T>`, `csv.recs<T>`), but your own records and choices cannot take type parameters.
 - **Generic rules have rough edges.** The body of a generic rule that nothing calls is not checked, and a type parameter used only in the result type is rejected.
-- **No debugger, and editor support is basic.** A language server (`hua lsp` on Windows, `bin/hua lsp` on Linux and macOS) gives diagnostics, hover, go to definition and document symbols. The bundled VS Code extension does syntax highlighting only and does not start it.
+- **No debugger, and editor support is basic.** A language server (`hua lsp` on Windows, `bin/hua lsp` on Linux and macOS) gives diagnostics, hover, go to definition and document symbols. The bundled VS Code extension does syntax highlighting as copied, and starts the language server after `npm install` in [`editors/vscode-hooah/`](./editors/vscode-hooah).
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
 - **Some value copies, and ~6% call-order hoisting overhead.** `x = f(.., x, ..)`, `r = f(x); x = r.x` and `out = b` (when `b` is not read again) move the value; a call that also reads `r`, or a second name that is still read (`out = b`, then `b.n`), still copies. Calls are not the cost: 20M small calls take under 0.5 s with Int, record, Text or list arguments.
