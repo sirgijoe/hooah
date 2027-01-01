@@ -1,0 +1,42 @@
+// A character the built-in font has no glyph for (CJK, emoji) draws an outlined box, not nothing. Characters that are
+// invisible by design (joiners, variation selectors) still draw nothing and take no room.
+rule ink(t Text) Int
+    u = ui.fake([0, 0, 800, 600])
+    u.clear(16777215)
+    u.draw_text(10, 10, 20, 0, 16777215, false, t)
+    n = 0
+    each x from 0..80
+        each y from 0..50
+            if u.fake_pixel(x, y) != 16777215
+                n += 1
+            end
+        end
+    end
+    n
+end
+
+rule wide(t Text) Int
+    u = ui.fake([0, 0, 800, 600])
+    u.text_width(t, 20, false)
+end
+
+>> ink("a") > 0
+>> ink("日") > 20
+>> ink("😀") > 20
+>> ink("") == 0
+>> ink(" ") == 0
+>> ink("‍") == 0
+>> wide("日本") >= 30
+>> wide("a️‍") == wide("a")
+
+// text_fit counts characters, invisible ones too
+rule fit(t Text) Int
+    u = ui.fake([0, 0, 800, 600])
+    u.text_fit(t, 20, false, 500)
+end
+
+>> fit("a‍bc") == 4
+
+rule main(sys)
+    sys.print(f"{ink("日") > 0}")
+end

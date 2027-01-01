@@ -8991,6 +8991,28 @@ static stbtt_fontinfo* ft_get(bool bold) {
     return &g_ft[k];
 }
 
+/* A character the font has no glyph for (CJK, emoji) is drawn as an outlined box, so that text never silently loses
+   characters. These two stand in for its glyph number. */
+#define FT_BOX_NARROW (-1)
+#define FT_BOX_WIDE (-2)
+static bool ft_invisible(int cp) {   /* joiners, direction marks, variation selectors, emoji skin tones and tags */
+    return (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x2028 && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x2064)
+        || (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF || (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0xE0000 && cp <= 0xE01EF);
+}
+static int ft_box_advance(int glyph, int px) { return glyph == FT_BOX_WIDE ? px : px * 3 / 5; }
+static unsigned char* ft_box_bitmap(int glyph, int px, int* w, int* h, int* xoff, int* yoff) {
+    int t = px >= 24 ? px / 16 : 1;
+    *w = ft_box_advance(glyph, px) - 2; if (*w < 2) *w = 2;
+    *h = px * 7 / 10; if (*h < 2) *h = 2;
+    *xoff = 1; *yoff = -*h;
+    unsigned char* b = (unsigned char*)calloc((size_t)*w * (size_t)*h, 1);   /* freed like a font bitmap */
+    if (!b) return NULL;
+    for (int y = 0; y < *h; y++)
+        for (int x = 0; x < *w; x++)
+            if (x < t || y < t || x >= *w - t || y >= *h - t) b[y * *w + x] = 255;
+    return b;
+}
+
 typedef struct { int font; int px; int glyph; unsigned char* bmp; int w, h, xoff, yoff; bool used; } FtGlyph;
 #define FT_CACHE 2048
 static FtGlyph g_ftc[FT_CACHE];
@@ -9013,7 +9035,8 @@ static FtGlyph* ft_glyph(bool bold, int px, int glyph, float scale) {
         if (!g->used) {
             stbtt_fontinfo* f = ft_get(bold);
             g->used = true; g->font = bold ? 1 : 0; g->px = px; g->glyph = glyph;
-            g->bmp = stbtt_GetGlyphBitmap(f, scale, scale, glyph, &g->w, &g->h, &g->xoff, &g->yoff);
+            g->bmp = glyph < 0 ? ft_box_bitmap(glyph, px, &g->w, &g->h, &g->xoff, &g->yoff)
+                               : stbtt_GetGlyphBitmap(f, scale, scale, glyph, &g->w, &g->h, &g->xoff, &g->yoff);
             if (!g->bmp) { g->w = 0; g->h = 0; }
             g_ftc_n++;
             return g;
@@ -9052,15 +9075,22 @@ static int ft_layout(const char* s, bool bold, int px, int* gid, int* gx, int* w
     while (*s && n < FT_MAXG) {
         int cp = ft_next(&s);
         if (cp == '\t' || cp == '\n' || cp == '\r') cp = ' ';
-        int g = stbtt_FindGlyphIndex(f, cp);
-        if (prev && g) pen += scale * (float)stbtt_GetGlyphKernAdvance(f, prev, g);
-        int adv = 0, lsb = 0;
-        stbtt_GetGlyphHMetrics(f, g, &adv, &lsb);
+        /* an invisible character keeps its place (callers count one glyph per character) and takes no room */
+        bool unseen = ft_invisible(cp);
+        int g = unseen ? 0 : stbtt_FindGlyphIndex(f, cp);
+        /* from U+2E80 up, what this font lacks is mostly full width (CJK, Hangul, emoji) */
+        if (!g && !unseen && cp > ' ') g = cp >= 0x2E80 ? FT_BOX_WIDE : FT_BOX_NARROW;
+        if (prev > 0 && g > 0) pen += scale * (float)stbtt_GetGlyphKernAdvance(f, prev, g);
         gid[n] = g;
         gx[n] = (int)floorf(pen + 0.5f);
-        pen += scale * (float)adv;
+        if (g < 0) pen += (float)ft_box_advance(g, px);
+        else if (!unseen) {
+            int adv = 0, lsb = 0;
+            stbtt_GetGlyphHMetrics(f, g, &adv, &lsb);
+            pen += scale * (float)adv;
+        }
         g_ft_end[n] = (int)floorf(pen + 0.5f);
-        prev = g;
+        if (!unseen) prev = g;
         n++;
     }
     *w = (int)floorf(pen + 0.5f);
