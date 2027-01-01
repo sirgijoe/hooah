@@ -41,6 +41,8 @@ foreach ($typed in "1", "0") {
     Test-True ((Find-Ours).Count -eq 2) "the tree is not two programs: $((Find-Ours).Count)"
     $lines = @(& $X take $token | ForEach-Object { "$_" })
     Test-Line 'after kill: killed, killed, wait true, adopt absent' "kill of a tree"
+    # Windows ends the rest of a tree a moment after the kill returns; a slow machine needs longer than a check at once
+    for ($i = 0; $i -lt 150 -and (Find-Ours).Count -gt 0; $i++) { Start-Sleep -Milliseconds 100 }
     Test-True ((Find-Ours).Count -eq 0) "what it started is still there"
 
     $lines = @(& $X watch $X | ForEach-Object { "$_" })
