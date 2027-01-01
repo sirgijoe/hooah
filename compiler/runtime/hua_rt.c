@@ -9123,6 +9123,8 @@ static bool ft_sys_open(FtSysFont* s) {
         const unsigned char* t = s->data + off + 12 + 16 * i;
         if ((uint64_t)ttULONG((unsigned char*)t + 8) + ttULONG((unsigned char*)t + 12) > s->size) ok = false;
     }
+    /* a font of coloured pictures (Apple Color Emoji, Noto Color Emoji) holds outlines that draw nothing */
+    if (ok && (stbtt__find_table(s->data, (stbtt_uint32)off, "sbix") || stbtt__find_table(s->data, (stbtt_uint32)off, "CBDT"))) ok = false;
     if (ok && stbtt_InitFont(&s->info, s->data, off)) {
         int kind = ttUSHORT(s->data + s->info.index_map);
         if (kind == 0 || kind == 4 || kind == 6 || kind == 12 || kind == 13) s->state = 1;
