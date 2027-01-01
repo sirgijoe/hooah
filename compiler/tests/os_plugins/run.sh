@@ -74,7 +74,7 @@ build sysinfo_real
 if [ "$(uname)" = Darwin ]; then
   echo os=macos; echo "version=$(sw_vers -productVersion)"; echo "arch=$(uname -m)"; echo "cpus=$(sysctl -n hw.logicalcpu)"; echo "cores=$(sysctl -n hw.physicalcpu)"; [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" != 1 ] || echo "gpu=$(sysctl -n machdep.cpu.brand_string): unknown"; echo "memory=$(sysctl -n hw.memsize)"; echo sys_os=macos
 else
-  echo os=linux; echo "version=$(. /etc/os-release; echo "$PRETTY_NAME")"; echo "arch=$(uname -m | sed 's/aarch64/arm64/')"; echo "cpus=$(nproc)"; c=$(cat /sys/devices/system/cpu/cpu[0-9]*/topology/core_cpus_list 2>/dev/null | sort -u | wc -l); [ "$c" = 0 ] || echo "cores=$((c))"; echo "memory=$(($(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' /proc/meminfo) * 1024))"; echo sys_os=linux
+  echo os=linux; echo "version=$(. /etc/os-release; echo "$PRETTY_NAME")"; echo "arch=$(uname -m | sed 's/aarch64/arm64/')"; echo "cpus=$(nproc)"; c=$(awk '/^Cpus_allowed_list:/ { n = split($2, part, ","); for (i = 1; i <= n; i++) { m = split(part[i], r, "-"); for (k = r[1]; k <= r[m]; k++) print k } }' /proc/self/status | while read -r n; do cat /sys/devices/system/cpu/cpu$n/topology/core_cpus_list 2>/dev/null; done | sort -u | wc -l); [ "$c" = 0 ] || echo "cores=$((c))"; echo "memory=$(($(sed -n 's/^MemTotal: *\([0-9]*\).*/\1/p' /proc/meminfo) * 1024))"; echo sys_os=linux
 fi >"$T/want"
 printf '%s\n' "host=$(hostname)" odd= file=read "missing=there is no \`no such folder/x\`" inside=read "outside=no access to \`..\`" >>"$T/want"
 while IFS= read -r l; do grep -qxF -e "$l" "$T/o" || bad "sysinfo_real: expected $l in: $(cat "$T/o")"; done <"$T/want"
