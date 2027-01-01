@@ -68,6 +68,7 @@ function Write-Script($path, $lines) { [System.IO.File]::WriteAllText($path, (($
 function Get-PosixScript($bundlePath, $dir, $jobs, [switch]$Sanitize) {
     $lines = @("rm -rf $dir && git clone -q $bundlePath $dir && cd $dir || { echo 'could not clone'; exit 1; }")
     if (-not $Serial) { $lines += "export CI=1" }   # tools/budget.hua then does not time
+    $lines += "export GITHUB_ACTIONS=true"   # the runners print error annotations under it, and tests must cope with that
     # GitHub's runners have no bundled zig, so they build with the installed cc (gcc, Apple clang): hide ours the same way.
     $lines += @('export HUA_TOOLCHAIN_DIR="$PWD/build/no-toolchain"',
         'HUA_TOOLS=tools; . tools/cc.sh; hua_cc_select && echo "C compiler: $HUA_CC_ID"')
@@ -162,6 +163,7 @@ if (-not $Serial) {
 if (-not $SkipWindows) {
     # GitHub's Windows runner has no bundled zig and builds with Visual Studio; do the same. (Parallel zig builds also collided in its cache.)
     $env:HUA_CC = "msvc"
+    $env:GITHUB_ACTIONS = "true"   # as on GitHub's runner
     $win = Join-Path $env:TEMP "hua-prepush-win"
     $gone = Remove-Copy $win
     if ($gone) { & git clone -q $bundle $win 2>$null }

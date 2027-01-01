@@ -3,6 +3,7 @@
 # clipboard, resize and close at it (xinject.c) and reads the pixels back. Also checks the two ways ui can be missing:
 # no display, and no libX11. Prints "SKIP ui_real: <why>" (exit 0) when Xvfb, a C compiler or the X11 headers are not there.
 # Run from anywhere after ./bootstrap.sh:  sh compiler/tests/ui_real/run.sh
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 D="$ROOT/compiler/tests/ui_real"
 [ "$(uname)" = "Linux" ] || { echo "SKIP ui_real: Linux only"; exit 0; }

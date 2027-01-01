@@ -9,6 +9,7 @@
 # The recorded-conversation unit tests (plugins/postgres/tests/*.hua, run by run_manifest) need no server and always run.
 # Prints SKIP and exits 0 when no PostgreSQL server programs are installed or none can be started (set PG_BIN=<bin folder> to point at one).
 # Run from the repo root after ./bootstrap.sh:  sh compiler/tests/postgres_plugin/run.sh
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 2
 HERE=compiler/tests/postgres_plugin
 export HUA_PLUGIN_ROOT="$ROOT/plugins"

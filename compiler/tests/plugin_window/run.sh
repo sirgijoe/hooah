@@ -1,6 +1,7 @@
 #!/bin/sh
 # hp_window: a native plugin with `ui` in its needs reads the title of the program's real window; one without gets no window.
 # Run alone: sh compiler/tests/plugin_window/run.sh (Linux with Xvfb). Windows twin: run.ps1.
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 [ "$(uname)" = Linux ] || { echo "SKIP plugin_window: Linux only"; exit 0; }
 D=compiler/tests/plugin_window; T=$(mktemp -d "${TMPDIR:-/tmp}/plugin_window.XXXXXX"); XPID=""; trap '[ -n "$XPID" ] && kill $XPID 2>/dev/null; rm -rf "$T"' EXIT; fail=0

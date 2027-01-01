@@ -2,6 +2,7 @@
 # Group 8 runtime speed (Dec 2026): `s = s + piece` appends in place (4.3), Int/Float/Bool list items are read in place in typed
 # rules, a rule that ends by calling itself runs as a loop (4.8). Behaviour must not change; each check below failed on the group-7 build.
 # The same files are listed in compiler/tests/MANIFEST.txt.
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 HS="$ROOT/hua.sh"; D=compiler/tests/runtime8; T=$(mktemp -d "${TMPDIR:-/tmp}/runtime8.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0
 bad() { echo "FAIL runtime8: $1"; fail=1; }

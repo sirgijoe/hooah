@@ -4,6 +4,8 @@
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/run_suites.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
+# on GitHub this is set, and the stand-in suites' failures would print as annotations; case 1c sets it itself
+unset GITHUB_ACTIONS
 fail=0
 bad() { echo "FAIL run_suites: $1"; fail=1; }
 mk() { mkdir -p "$T/s/$1"; printf '%s\n' "$2" >"$T/s/$1/run.sh"; }
@@ -75,6 +77,11 @@ done
 for f in compiler/tests/*/run.ps1; do
   s=$(basename "$(dirname "$f")")
   grep -Eq "\"$s\"|^# Not listed.*[ ,:(]$s([ ,.)]|\$)" tools/run_winsuites.ps1 || bad "compiler/tests/$s/run.ps1 is not run by tools/run_winsuites.ps1"
+done
+# 7. GitHub's Mac has no `timeout`: a suite that calls it defines the stand-in itself (a Mac that has one cannot show this)
+for f in compiler/tests/*/run.sh; do
+  grep -qE '(^|[;&|(` ])timeout [0-9"$]' "$f" || continue
+  grep -qE '^command -v timeout .*\|\| timeout\(\)' "$f" || bad "$f calls \`timeout\` and does not define it for a Mac without one"
 done
 sh tools/run_suites.sh --list >"$T/names" 2>"$T/e" || bad "--list on the real list: $(tr '\n' '|' <"$T/e")"
 [ $fail -eq 0 ] && echo "PASS run_suites"

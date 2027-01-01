@@ -2,6 +2,7 @@
 # The key table on Linux and macOS: ui_px_logic.c (the naming rules, any system) and, on Linux, keys.hua in a real window
 # on a private X server (Xvfb) with real key presses (x_keys.c, XTEST) on the us, de, pl and ru keyboards.
 # usage: sh compiler/tests/ui_keys/run.sh      Prints "SKIP ui_keys: <why>" when Xvfb, setxkbmap or the X11 headers are missing.
+command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); D="$ROOT/compiler/tests/ui_keys"
 CC=${CC:-cc}; command -v "$CC" >/dev/null 2>&1 || CC=gcc
 T=$(mktemp -d "${TMPDIR:-/tmp}/ui_keys.XXXXXX") || exit 1
