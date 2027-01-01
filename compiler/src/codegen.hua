@@ -4543,6 +4543,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
             if fname == "printed" or fname == "asked"
                 return f"hua_cap_printed({be})"
             end
+            if fname == "warned"
+                return f"hua_cap_warned({be})"
+            end
             if fname == "written" and bt == "io.Out"
                 return f"hua_cap_written({be})"
             end
@@ -5158,6 +5161,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if (mname == "printed" or mname == "asked") and args.len == 0
                         return f"hua_cap_printed({be})"
+                    end
+                    if mname == "warned" and args.len == 0
+                        return f"hua_cap_warned({be})"
                     end
                     if mname == "with_timeout" and args.len == 1 and ctx.prog.exprs[base_id].ty == "http.Client"
                         return f"hua_http_with_timeout({be}, {_emit_expr(ctx, args[0])})"

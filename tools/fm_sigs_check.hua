@@ -682,7 +682,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     // unless it is an explicit error-stub or property-only check.
     err_or_prop = [
         "as_bool", "as_float", "as_int", "as_list", "as_map", "as_text",
-        "is_empty", "len", "to_list", "asked", "printed", "text", "copy",
+        "is_empty", "len", "to_list", "asked", "printed", "warned", "text", "copy",
         "reverse", "append_text"
     ]
     ui_stubs = [

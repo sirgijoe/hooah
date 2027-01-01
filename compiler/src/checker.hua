@@ -3077,6 +3077,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "io.print" => return "A"
         "io.warn" => return "A"
         "io.printed" => return "-"
+        "io.warned" => return "-"
         "clock.now_ms" => return "-"
         "clock.sleep" => return "I"
         "clock.mono_ms" => return "-"
@@ -6647,7 +6648,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             end
                         Absent => _ = 0
                     end
-                    if ty == "?" and not is_rec and bt in ["Int", "Float", "Bool"] and fname in ["len", "is_empty", "trim", "lower", "upper", "words", "lines", "chars", "codes", "is_digits", "is_letters", "first", "last", "min", "max", "sum", "unique", "reversed", "sorted", "keys", "values", "to_list", "to_set", "printed"]
+                    if ty == "?" and not is_rec and bt in ["Int", "Float", "Bool"] and fname in ["len", "is_empty", "trim", "lower", "upper", "words", "lines", "chars", "codes", "is_digits", "is_letters", "first", "last", "min", "max", "sum", "unique", "reversed", "sorted", "keys", "values", "to_list", "to_set", "printed", "warned"]
                         prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; it works on a list, map, set or Text, not on {bt} values")
                         ty = "?"
                     else if ty == "?" and not is_rec and _prop_misfit(bt, fname) != ""
@@ -6659,7 +6660,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Int"
                         else if fname in ["trim", "lower", "upper", "join"]
                             ty = "Text"
-                        else if fname in ["words", "lines", "chars", "printed", "asked"]
+                        else if fname in ["words", "lines", "chars", "printed", "warned", "asked"]
                             ty = "[Text]"
                         else if fname == "written" and bt == "io.Out"
                             ty = "Bytes"
@@ -7793,7 +7794,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         prog.errors.add(f"line {ln}: `" + "{}" + "` is an empty map; for an empty set write `{Text}()` (or `{Int}()`)")
                     else if mname == "add" and (bt.starts_with("[") or bt == "?")
                         ty = "Nothing"
-                    else if mname == "printed" or mname == "asked"
+                    else if mname == "printed" or mname == "warned" or mname == "asked"
                         ty = "[Text]"
                     else if mname == "read_only" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "fs.Read"

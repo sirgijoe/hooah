@@ -4457,6 +4457,7 @@ HuaVal hua_io_fake_out(void) {
     HuaVal v = make_cap(CAP_OUT);
     v.as.cap->fake_printed = make_cap_box(hua_list_new());
     v.as.cap->fake_written = make_cap_box(hua_bytes_n("", 0));
+    v.as.cap->fake_headers = make_cap_box(hua_list_new());   /* out.warned; only an http fake with routes reads this slot otherwise */
     return v;
 }
 
@@ -4480,31 +4481,44 @@ HuaVal hua_cap_written(HuaVal cap) {
     return hua_bytes_n("", 0);
 }
 
-void hua_cap_print(HuaVal cap, HuaVal v) {
-    if (cap.tag != HUA_CAP || !cap.as.cap->fake_printed) {
-        hua_sys_print(v);
-        return;
-    }
+/* one print or warn on a fake: a list of texts gives one item each, anything else one item */
+static void fake_out_add(HuaVal* kept, HuaVal v) {
     if (v.tag == HUA_LIST) {
         bool all_text = true;
         for (int64_t i = 0; i < v.as.l->len; i++) {
             if (v.as.l->items[i].tag != HUA_TEXT) { all_text = false; break; }
         }
         if (all_text) {
-            for (int64_t i = 0; i < v.as.l->len; i++) hua_list_add(cap.as.cap->fake_printed, v.as.l->items[i]);
+            for (int64_t i = 0; i < v.as.l->len; i++) hua_list_add(kept, v.as.l->items[i]);
             return;
         }
     }
-    hua_list_add(cap.as.cap->fake_printed, hua_to_text(v));
+    hua_list_add(kept, hua_to_text(v));
+}
+
+void hua_cap_print(HuaVal cap, HuaVal v) {
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_printed) {
+        hua_sys_print(v);
+        return;
+    }
+    fake_out_add(cap.as.cap->fake_printed, v);
 }
 
 void hua_cap_warn(HuaVal cap, HuaVal v) {
-    if (cap.tag == HUA_CAP && cap.as.cap->fake_printed) return;
-    hua_sys_warn(v);
+    if (cap.tag != HUA_CAP || !cap.as.cap->fake_printed) {
+        hua_sys_warn(v);
+        return;
+    }
+    fake_out_add(cap.as.cap->fake_headers, v);
 }
 
 HuaVal hua_cap_printed(HuaVal cap) {
     if (cap.tag == HUA_CAP && cap.as.cap->fake_printed) return hua_clone(*cap.as.cap->fake_printed);
+    return hua_list_new();
+}
+
+HuaVal hua_cap_warned(HuaVal cap) {
+    if (cap.tag == HUA_CAP && cap.as.cap->fake_printed) return hua_clone(*cap.as.cap->fake_headers);
     return hua_list_new();
 }
 

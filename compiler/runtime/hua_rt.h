@@ -838,6 +838,7 @@ HuaVal hua_io_fake_out(void);
 void hua_cap_print(HuaVal cap, HuaVal v);
 void hua_cap_warn(HuaVal cap, HuaVal v);
 HuaVal hua_cap_printed(HuaVal cap);
+HuaVal hua_cap_warned(HuaVal cap);
 HuaVal hua_fs_fake(HuaVal files);
 HuaVal hua_fs_fake_read(HuaVal files);
 HuaVal hua_cap_read(HuaVal cap, HuaVal path);

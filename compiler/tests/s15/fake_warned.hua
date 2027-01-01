@@ -1,0 +1,54 @@
+// fake_warned.hua: what a fake out was given with warn is kept in out.warned, apart from out.printed.
+rule _one() [Text]
+    out = io.fake_out()
+    out.warn("w")
+    out.warned
+end
+
+>> _one() == ["w"]
+
+rule _order() [Text]
+    out = io.fake_out()
+    out.warn("b")
+    out.warn("a")
+    out.warn(3)
+    out.warn(["x", "y"])
+    out.warned
+end
+
+>> _order() == ["b", "a", "3", "x", "y"]
+
+rule _apart() Text
+    out = io.fake_out()
+    out.print("p")
+    out.warn("w")
+    f"{out.printed} {out.warned}"
+end
+
+>> _apart() == "[\"p\"] [\"w\"]"
+
+rule _none() Int
+    out = io.fake_out()
+    out.print("p")
+    out.warned.len
+end
+
+>> _none() == 0
+
+rule _helper(out io.Out)
+    out.warn("from a helper")
+end
+
+rule _passed() Text
+    out = io.fake_out()
+    _helper(out)
+    out.warned.join(",")
+end
+
+>> _passed() == "from a helper"
+
+rule main(sys)
+    sys.out.warn("real")
+    sys.print(sys.out.printed.len)
+    sys.print(sys.out.warned.len)
+end

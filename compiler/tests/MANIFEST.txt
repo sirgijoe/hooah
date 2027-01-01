@@ -1560,6 +1560,7 @@ pass	compiler/tests/s15/proc_with_env.hua	10 examples: 10 passed
 reject	compiler/tests/s15/proc_with_env_reject.hua	argument 1 of `proc.Runner.with_env` must be {Text: Text}
 pass	compiler/tests/s15/map_remove.hua	22 examples: 22 passed
 pass	compiler/tests/s15/doc_facts.hua	22 examples: 22 passed
+pass	compiler/tests/s15/fake_warned.hua	5 examples: 5 passed
 pass	plugins/jwt/tests/alg_none_case.hua	38 examples: 38 passed
 pass	plugins/cron/tests/describe_normalized.hua	16 examples: 16 passed
 
