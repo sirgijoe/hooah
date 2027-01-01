@@ -10782,9 +10782,10 @@ HuaVal hua_ui_copy(HuaVal txt) {
     return hua_bool(ok);
 }
 
-/* the clipboard's text: Hold(text) on success, Absent when empty/unavailable/non-text */
+/* the clipboard's text: Hold("") when the clipboard is empty, Absent when it cannot be read: another program keeps it, or what it
+   holds is no text */
 HuaVal hua_ui_clip_get(void) {
-    if (g_px_fake) return g_px_fclip ? hua_hold(hua_text(g_px_fclip)) : hua_absent();
+    if (g_px_fake) return hua_hold(hua_text(g_px_fclip ? g_px_fclip : ""));
     HuaVal out = hua_absent();
     for (int tries = 0; tries < 5; tries++) {
         if (OpenClipboard(g_ui_hwnd)) {
@@ -10801,7 +10802,7 @@ HuaVal hua_ui_clip_get(void) {
                     }
                     GlobalUnlock(h);
                 }
-            }
+            } else if (CountClipboardFormats() == 0) out = hua_hold(hua_text(""));
             CloseClipboard();
             break;
         }
@@ -10902,7 +10903,7 @@ static void be_pump(int wait_ms);
 struct pollfd;
 static void be_wait(struct pollfd* pf, int n, int64_t us);   /* until the window has something, one of pf[0..n-1] is ready or `us` is up (-1: no limit); pf has room for one more */
 static bool be_clip_set(const char* utf8);
-static char* be_clip_get(void);
+static char* be_clip_get(void);               /* "" when the clipboard is empty, NULL when it cannot be read as text */
 static int64_t be_screens(int64_t* out, int64_t cap);
 static bool be_geometry(int64_t out[5]);      /* the outer rectangle in screen pixels and maximized (0 or 1) of the main window */
 static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
@@ -11450,7 +11451,7 @@ HuaVal hua_ui_copy(HuaVal txt) {
 }
 
 HuaVal hua_ui_clip_get(void) {
-    if (g_px_fake) return g_px_fclip ? hua_hold(hua_text(g_px_fclip)) : hua_absent();
+    if (g_px_fake) return hua_hold(hua_text(g_px_fclip ? g_px_fclip : ""));
     if (!be_start()) return hua_absent();
     char* t = be_clip_get();
     if (!t) return hua_absent();
@@ -12038,7 +12039,7 @@ static char* x_clip_ask(unsigned long target) {
 static char* be_clip_get(void) {
     if (!g_x_clipwin) return NULL;
     if (g_x_clip && X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == g_x_clipwin) { char* c = (char*)xmalloc(strlen(g_x_clip) + 1); strcpy(c, g_x_clip); return c; }
-    if (X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == 0) return NULL;
+    if (X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == 0) { char* c = (char*)xmalloc(1); *c = 0; return c; }
     char* r = x_clip_ask(A_UTF8);
     if (!r) r = x_clip_ask(XA_STRING_);
     return r;
@@ -12547,7 +12548,8 @@ static char* be_clip_get(void) {
     id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
     if (!pb) return NULL;
     const char* u = m_utf8(mo1(pb, "stringForType:", m_str("public.utf8-plain-text")));
-    if (!u) return NULL;
+    if (!u && ml0(mo0(pb, "types"), "count") > 0) return NULL;      /* something that is no text */
+    if (!u) u = "";
     char* c = (char*)xmalloc(strlen(u) + 1);
     strcpy(c, u);
     return c;

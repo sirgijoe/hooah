@@ -14,9 +14,9 @@ end
 
 >> _test_run_shell()
 
-rule _test_clip_absent_and_hold() Bool
+rule _test_clip() Bool
     u = ui.fake([0, 0, 800, 600])
-    before = u.clip_get().is_absent
+    before = u.clip_get() == Hold("")
     _ = u.clip_set("hello")
     after = u.clip_get() == Hold("hello")
     _ = u.clip_set("")
@@ -24,7 +24,7 @@ rule _test_clip_absent_and_hold() Bool
     before and after and empty_ok
 end
 
->> _test_clip_absent_and_hold()
+>> _test_clip()
 
 rule _test_many_sockets() Bool
     n = net.fake()

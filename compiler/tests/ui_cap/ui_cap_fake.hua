@@ -12,8 +12,8 @@ end
 >> _paint(ui.fake([0, 0, 800, 600])) == 0
 
 rule _clip(u ui.Ui) Text
-    if u.clip_get().is_hold
-        return "expected absent"
+    if u.clip_get() != Hold("")
+        return "an empty clipboard is no empty text"
     end
     ok = u.clip_set("hello")
     if not ok

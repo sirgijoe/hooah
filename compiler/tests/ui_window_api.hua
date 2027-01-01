@@ -21,7 +21,7 @@ rule _clip() Text
     f"[{first}]|{ok}|{got}|{ok2}|[{empty}]"
 end
 
->> _clip() == "[absent]|true|café line one\nline two|true|[]"
+>> _clip() == "[]|true|café line one\nline two|true|[]"
 
 rule _drops() Text
     u = ui.fake([0, 0, 1920, 1040])
