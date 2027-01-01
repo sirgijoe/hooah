@@ -23,6 +23,9 @@ function Report($s, $out, $rc, $secs) {
     elseif ($skips.Count -gt 0) { Write-Output "$(($skips | Select-Object -First 1)) (${secs}s)" }
     else { Write-Output "PASS $s (${secs}s)" }
 }
+# Started from PowerShell 7 (GitHub's shell), a child that Start-Process opens inherits 7's module folders, and Windows
+# PowerShell then cannot load its own modules (Get-Acl answers nothing). Leave those folders out.
+$env:PSModulePath = @($env:PSModulePath -split ';' | Where-Object { $_ -notmatch '\\PowerShell\\(7[^\\]*\\)?Modules' }) -join ';'
 $queue = New-Object System.Collections.Queue
 $serial = @()
 foreach ($s in $suites) {

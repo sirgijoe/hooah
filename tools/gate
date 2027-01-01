@@ -17,6 +17,8 @@ step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/boo
 # every script a GitHub workflow runs must be run here too (ci-windows.yml's by tools/prepush.ps1)
 step "covers what GitHub runs"  sh -c 'r=0; pat="(compiler/tests|tools)/[A-Za-z0-9_/]+[.](sh|ps1|hua)"; for s in $(grep -oE "$pat" .github/workflows/ci.yml | sort -u); do cat tools/gate tools/prepush.ps1 | grep -qF "$s" || { echo "NOT CHECKED here, ci.yml runs $s"; r=1; }; done; for s in $(grep -oE "$pat" .github/workflows/ci-windows.yml | sort -u); do tr "\\\\" "/" <tools/prepush.ps1 | grep -qF "$s" || { echo "NOT CHECKED here, ci-windows.yml runs $s"; r=1; }; done; exit $r'
 step "launcher checks"         sh tools/test_hua_sh.sh
+# a Mac without `timeout` uses a shell function of that name, and there VAR=x in front of it stays set afterwards
+step "no VAR=x before timeout"  sh -c '! grep -nE "(^|[;&|])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^ ;]* +)+timeout " $(grep -lF "|| timeout()" compiler/tests/*/run.sh)'
 step "repo language policy"    sh hua.sh run tools/check_lang_policy.hua
 step "compiler strict check"   sh hua.sh check --strict compiler/src/main.hua
 step "compiler sources formatted" sh -c 'for f in compiler/src/*.hua; do sh hua.sh fmt "$f" --check || exit 1; done'

@@ -8,7 +8,7 @@ OPTS="detect_leaks=1:detect_stack_use_after_return=0"; [ "$(uname)" = Darwin ] &
 for how in plain san; do
   CCN=${HUA_CC:-cc}; [ $how = san ] && CCN="$T/cc_san"
   HUA_CC="$CCN" sh hua.sh build $D/live.hua -o "$T/$how" >"$T/o" 2>&1 || { echo "FAIL read_bytes: live.hua does not build ($how): $(tail -5 "$T/o")"; exit 1; }
-  ASAN_OPTIONS="$OPTS" timeout 60 "$T/$how" $how >"$T/o" 2>&1; rc=$?
+  timeout 60 env ASAN_OPTIONS="$OPTS" "$T/$how" $how >"$T/o" 2>&1; rc=$?
   [ $rc -eq 0 ] && [ "$(grep -c '^ok ' "$T/o")" -eq 6 ] && ! grep -Eq '^FAIL|Sanitizer|runtime error' "$T/o" || { echo "FAIL read_bytes ($how, status $rc): $(tr '\n' '|' <"$T/o" | head -c 900)"; fail=1; }
 done
 [ $fail = 0 ] && echo "PASS read_bytes"

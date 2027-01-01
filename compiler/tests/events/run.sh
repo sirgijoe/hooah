@@ -73,9 +73,9 @@ window() {
   trap 'kill $XPID 2>/dev/null; rm -rf "$T"' EXIT
   HUA_CC="$T/cc" sh "$HS" build $D/live_ui.hua -o "$T/live_ui" >"$T/o" 2>&1 || { bad "live_ui.hua does not build: $(tail -5 "$T/o")"; return; }
   sh "$HS" build $D/live_ui.hua -o "$T/live_ui2" >/dev/null 2>&1
-  DISPLAY=:$N ASAN_OPTIONS="detect_leaks=0" timeout 60 "$T/live_ui" mixed live_ui send >"$T/o" 2>&1; oks "$T/o" 7 "a key, a socket, a child and a timer in one wait"
-  DISPLAY=:$N timeout 60 "$T/live_ui2" step x x >"$T/o" 2>&1; oks "$T/o" 5 "u.step"
-  DISPLAY=:$N ASAN_OPTIONS="detect_leaks=0" timeout 90 "$T/live_ui" idle x x $((SECS * 1000)) >"$T/o" 2>&1; oks "$T/o" 1 "idle with a window"
+  timeout 60 env DISPLAY=:$N ASAN_OPTIONS="detect_leaks=0" "$T/live_ui" mixed live_ui send >"$T/o" 2>&1; oks "$T/o" 7 "a key, a socket, a child and a timer in one wait"
+  timeout 60 env DISPLAY=:$N "$T/live_ui2" step x x >"$T/o" 2>&1; oks "$T/o" 5 "u.step"
+  timeout 90 env DISPLAY=:$N ASAN_OPTIONS="detect_leaks=0" "$T/live_ui" idle x x $((SECS * 1000)) >"$T/o" 2>&1; oks "$T/o" 1 "idle with a window"
   w=$(sed '1,/^idle from here/d' "$T/o" | grep -c '^ev: wake'); n=$((n+1)); [ "$w" -eq 1 ] || bad "idle with a window for $SECS s: the wait came back $w times, not once"
 }
 window

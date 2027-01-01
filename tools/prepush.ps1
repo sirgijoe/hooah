@@ -153,9 +153,13 @@ if (-not $SkipWindows) {
             @("unicode", "unicode data byte-identical", ".\$hua run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_prepush.bin 17.0.0", {
                     if ((Get-FileHash plugins/unicode/data/unidata.bin).Hash -ne (Get-FileHash build/unidata_prepush.bin).Hash) { "unidata.bin mismatch" } }),
             @("mcp", "mcp parity and refusals", "$ps compiler\tests\mcp_parity\run.ps1"),
-            @("suites", "Windows suites", "$ps tools\run_winsuites.ps1 -j $SuiteJ"),
+            @("suites", "Windows suites", "set `"PSModulePath=$ps7;%PSModulePath%`"&& $ps tools\run_winsuites.ps1 -j $SuiteJ"),
             @("manifest", "manifest fixtures", "set HUA_TEST_TIMEOUT=120&& $ps tools\run_manifest.ps1 -j $WinJ")
         )
+        # GitHub starts the suites from PowerShell 7, whose module folders Windows PowerShell cannot load. Stand in for that.
+        $ps7 = Join-Path $logs "ps7-stand-in\PowerShell\7\Modules"
+        New-Item -ItemType Directory -Force -Path "$ps7\Microsoft.PowerShell.Security" | Out-Null
+        Write-Script "$ps7\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1" @("@{ ModuleVersion='7.0.0.0'; CompatiblePSEditions=@('Core'); PowerShellVersion='7.0'; GUID='a94c8c7e-9810-47c0-b8af-65089c13a35a'; CmdletsToExport=@('Get-Acl','Set-Acl') }")
         Push-Location -LiteralPath $win
         $built = $true
         foreach ($s in $steps) {

@@ -49,75 +49,91 @@ jobs:
           cmp -s plugins/unicode/data/unidata.bin build/unidata_ci.bin
           rm -f build/unidata_ci.bin
 
-      - name: Agent commands and dev tools
+      # Most suites share nothing, so they run side by side; all of them run even when one fails.
+      - name: Suites, four at a time
         if: matrix.group == 'suites'
         run: |
-          sh ./compiler/tests/agent_cmds/run.sh
-          sh ./compiler/tests/dev_tools/run.sh
-          sh ./compiler/tests/fm_loader/run.sh
-          sh ./compiler/tests/folder_test/run.sh
-          sh ./compiler/tests/impact_project/run.sh
-          sh ./compiler/tests/patch_strict/run.sh
-          sh ./compiler/tests/patch_perms/run.sh
-          sh ./compiler/tests/pin_empty_files/run.sh
-          sh ./compiler/tests/split_units/run.sh
-          sh ./compiler/tests/toolchain_select/run.sh
+          cat > "$RUNNER_TEMP/one.sh" <<'EOF'
+          t=$(date +%s); out=$(sh "$1" 2>&1); r=$?
+          printf '== %s: exit %s after %ss\n%s\n' "$1" $r $(($(date +%s) - t)) "$out"
+          [ $r -eq 0 ] || exit 1
+          EOF
+          xargs -n 1 -P 4 sh "$RUNNER_TEMP/one.sh" <<'EOF'
+          ./compiler/tests/agent_cmds/run.sh
+          ./compiler/tests/dev_tools/run.sh
+          ./compiler/tests/fm_loader/run.sh
+          ./compiler/tests/folder_test/run.sh
+          ./compiler/tests/impact_project/run.sh
+          ./compiler/tests/patch_strict/run.sh
+          ./compiler/tests/patch_perms/run.sh
+          ./compiler/tests/pin_empty_files/run.sh
+          ./compiler/tests/split_units/run.sh
+          ./compiler/tests/rv_faults/run.sh
+          ./compiler/tests/batch1/run.sh
+          ./compiler/tests/defer/run.sh
+          ./compiler/tests/rulevalues/run.sh
+          ./compiler/tests/inline/run.sh
+          ./compiler/tests/cache_keep/run.sh
+          ./compiler/tests/eachrule/run.sh
+          ./compiler/tests/nested_patterns/run.sh
+          ./compiler/tests/cell/run.sh
+          ./compiler/tests/plugin_threads/run.sh
+          ./compiler/tests/plugin_action/run.sh
+          ./compiler/tests/local_socks/run.sh
+          ./compiler/tests/stream_plugin/run.sh
+          ./compiler/tests/read_bytes/run.sh
+          ./compiler/tests/buffer/run.sh
+          ./compiler/tests/batch2/run.sh
+          ./compiler/tests/l4/run.sh
+          ./compiler/tests/apps_bugs1/run.sh
+          ./compiler/tests/fs_confined/run.sh
+          ./compiler/tests/http_same/run.sh
+          ./compiler/tests/http_reply/run.sh
+          ./compiler/tests/child_procs/run.sh
+          ./compiler/tests/sha/run.sh
+          ./compiler/tests/mcp_confine/run.sh
+          ./compiler/tests/win_names/run.sh
+          ./compiler/tests/additions/run.sh
+          ./compiler/tests/review_fixes/run.sh
+          ./compiler/tests/open_default/run.sh
+          ./compiler/tests/inplace/run.sh
+          ./compiler/tests/http_real/run.sh
+          ./compiler/tests/http_tls/run.sh
+          ./compiler/tests/native_plugin/run.sh
+          ./compiler/tests/sqlite_plugin/run.sh
+          ./compiler/tests/secrets_plugin/run.sh
+          ./compiler/tests/image_plugin/run.sh
+          ./compiler/tests/audio_plugin/run.sh
+          ./compiler/tests/tls_plugin/run.sh
+          ./compiler/tests/os_plugins/run.sh
+          ./compiler/tests/mcp_parity/run.sh
+          ./compiler/tests/generics/run.sh
+          ./compiler/tests/discover10/run.sh
+          ./compiler/tests/fm16/run.sh
+          ./compiler/tests/hints11/run.sh
+          ./compiler/tests/temp17/run.sh
+          ./compiler/tests/silent_wrong/run.sh
+          ./compiler/tests/verify/run.sh
+          ./compiler/tests/cold2/run.sh
+          EOF
 
-      - name: Runtime fault probes, net, and HTTP/TLS
+      # These time something, watch a window or change the toolchain.
+      - name: Suites that need the machine to themselves
         if: matrix.group == 'suites'
         run: |
-          sh ./compiler/tests/rv_faults/run.sh
-          sh ./compiler/tests/batch1/run.sh
-          sh ./compiler/tests/defer/run.sh
-          sh ./compiler/tests/rulevalues/run.sh
-          sh ./compiler/tests/inline/run.sh
-          sh ./compiler/tests/cache_keep/run.sh
-          sh ./compiler/tests/eachrule/run.sh
-          sh ./compiler/tests/nested_patterns/run.sh
-          sh ./compiler/tests/cell/run.sh
-          sh ./compiler/tests/events/run.sh
-          sh ./compiler/tests/plugin_threads/run.sh
-          sh ./compiler/tests/sound_caps/run.sh
-          sh ./compiler/tests/plugin_action/run.sh
-          sh ./compiler/tests/local_socks/run.sh
-          sh ./compiler/tests/stream_plugin/run.sh
-          sh ./compiler/tests/plugin_window/run.sh
-          sh ./compiler/tests/read_bytes/run.sh
-          sh ./compiler/tests/buffer/run.sh
-          sh ./compiler/tests/batch2/run.sh
-          sh ./compiler/tests/l4/run.sh
-          sh ./compiler/tests/apps_bugs1/run.sh
-          sh ./compiler/tests/fs_confined/run.sh
-          sh ./compiler/tests/http_same/run.sh
-          sh ./compiler/tests/http_reply/run.sh
-          sh ./compiler/tests/child_procs/run.sh
-          sh ./compiler/tests/detached/run.sh
-          sh ./compiler/tests/sha/run.sh
-          sh ./compiler/tests/mcp_confine/run.sh
-          sh ./compiler/tests/win_names/run.sh
-          sh ./compiler/tests/additions/run.sh
-          sh ./compiler/tests/review_fixes/run.sh
-          sh ./compiler/tests/open_default/run.sh
-          sh ./compiler/tests/inplace/run.sh
-          sh ./compiler/tests/net_real/run.sh
-          sh ./compiler/tests/http_real/run.sh
-          sh ./compiler/tests/http_tls/run.sh
-
-      - name: Native, sqlite, image, audio, tls, and crypto plugins
-        if: matrix.group == 'suites'
-        run: |
-          sh ./compiler/tests/native_plugin/run.sh
-          sh ./compiler/tests/sqlite_plugin/run.sh
-          sh ./compiler/tests/secrets_plugin/run.sh
-          sh ./compiler/tests/image_plugin/run.sh
-          sh ./compiler/tests/audio_plugin/run.sh
-          sh ./compiler/tests/tls_plugin/run.sh
-          sh ./compiler/tests/crypto_plugin/run.sh
-          sh ./compiler/tests/os_plugins/run.sh
-
-      - name: MCP parity and refusals
-        if: matrix.group == 'suites'
-        run: sh ./compiler/tests/mcp_parity/run.sh
+          bad=0
+          for s in \
+            ./compiler/tests/toolchain_select/run.sh \
+            ./compiler/tests/events/run.sh \
+            ./compiler/tests/sound_caps/run.sh \
+            ./compiler/tests/plugin_window/run.sh \
+            ./compiler/tests/detached/run.sh \
+            ./compiler/tests/net_real/run.sh \
+            ./compiler/tests/crypto_plugin/run.sh \
+            ./compiler/tests/big_tests/run.sh
+          do sh "$RUNNER_TEMP/one.sh" "$s" || bad=1; done
+          sh ./hua.sh test compiler/tests/m3_pinning_win/m3_trust_safety.hua || bad=1
+          exit $bad
 
       - name: Install Linux X11 and PostgreSQL test dependencies
         if: matrix.group == 'suites' && runner.os == 'Linux'
@@ -152,20 +168,6 @@ jobs:
             echo "postgres_plugin skipped in CI; treating skip as failure" >&2
             exit 1
           fi
-
-      - name: Generics, FM, and verification suites
-        if: matrix.group == 'suites'
-        run: |
-          sh ./compiler/tests/generics/run.sh
-          sh ./hua.sh test compiler/tests/m3_pinning_win/m3_trust_safety.hua
-          sh ./compiler/tests/discover10/run.sh
-          sh ./compiler/tests/fm16/run.sh
-          sh ./compiler/tests/hints11/run.sh
-          sh ./compiler/tests/temp17/run.sh
-          sh ./compiler/tests/silent_wrong/run.sh
-          sh ./compiler/tests/verify/run.sh
-          sh ./compiler/tests/big_tests/run.sh
-          sh ./compiler/tests/cold2/run.sh
 
       - name: Size budgets
         if: matrix.group == 'checks'

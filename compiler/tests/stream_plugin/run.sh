@@ -27,8 +27,8 @@ for sk in serve/net serve/tls serve/local httpd/net httpd/tls httpd/local; do
   pages=3
   if [ $k = net ]; then timeout 60 "$P" http "http://127.0.0.1:$at/big" >"$T/o" 2>&1; same "sys.http, 3 MB" "$BIG"; pages=4; fi
   if [ $k = tls ]; then
-    SSL_CERT_FILE="$T/ca.pem" timeout 60 "$P" http "https://localhost:$at/small" >"$T/o" 2>&1; same "sys.http over TLS with a test root" "$SMALL"
-    SSL_CERT_FILE="$T/ca.pem" timeout 60 "$P" http "https://localhost:$at/big" >"$T/o" 2>&1; same "sys.http over TLS, 3 MB" "$BIG"; pages=5
+    timeout 60 env SSL_CERT_FILE="$T/ca.pem" "$P" http "https://localhost:$at/small" >"$T/o" 2>&1; same "sys.http over TLS with a test root" "$SMALL"
+    timeout 60 env SSL_CERT_FILE="$T/ca.pem" "$P" http "https://localhost:$at/big" >"$T/o" 2>&1; same "sys.http over TLS, 3 MB" "$BIG"; pages=5
     timeout 60 "$P" http "https://localhost:$at/small" >"$T/o" 2>&1; n=$((n+1)); grep -q '^http' "$T/o" || bad "sys.http takes a certificate nobody trusts: $(cat "$T/o")"
   fi
   if [ $srv = httpd ]; then
