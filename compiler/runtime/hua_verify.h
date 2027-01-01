@@ -97,6 +97,7 @@ static HuaVTy* hv_name(char* nm, const char* mod) {
 static HuaVTy* hv_type(const char** p, const char* mod);
 /* the arguments of `Box(=Int|<Text>)`, from the `(` on: inside one the marks ? ! [ ] { } and `: ` are written ~ ^ < > / \ ; (not in a deeper bracket) */
 static const char* hv_args(HuaVTy* t, const char* s, const char* mod) {
+    static const char marks[] = "~^<>/\\";   /* one array: two equal literals need not have one address (MSVC without /O2) */
     size_t n = strlen(s), k = 0;
     char* one = (char*)malloc(2 * n + 1);
     int depth = 1;
@@ -112,9 +113,9 @@ static const char* hv_args(HuaVTy* t, const char* s, const char* mod) {
             t->args[t->cap++] = hv_type(&p, mod);
             continue;
         }
-        const char* at = depth == 1 ? strchr("~^<>/\\", *s) : NULL;
+        const char* at = depth == 1 ? strchr(marks, *s) : NULL;
         if (depth == 1 && *s == ';') { one[k++] = ':'; one[k++] = ' '; }
-        else one[k++] = at ? "?![]{}"[at - "~^<>/\\"] : *s;
+        else one[k++] = at ? "?![]{}"[at - marks] : *s;
     }
     free(one);
     return s;

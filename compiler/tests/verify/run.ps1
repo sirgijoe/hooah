@@ -28,14 +28,21 @@ if ($rc -ne 0) { Write-Bad "half_good.hua under the mode (exit $rc): $o" }
 if (Test-Path -LiteralPath "$T\rep3") { $r = @(Select-String -LiteralPath "$T\rep3" -Pattern "^HOLE"); if ($r.Count) { Write-Bad "half_good.hua is correct, but reported: $($r[0].Line)" } }
 $env:HUA_VERIFY_REPORT = $null
 
-# generic records: each field is tested against the type argument the record was made with
-foreach ($g in "ops", "uses", "json_csv", "places") {
-    $say = if ($g -eq "uses") { "^HOLE" } else { "^(HOLE|UNKNOWN)" }   # a generic rule of another module does not say where a type of this one is declared
-    $n++; $env:HUA_VERIFY = "1"; $env:HUA_VERIFY_REPORT = "$T\rep_$g"
-    $o = Invoke-Hua "test compiler\tests\generic_data\$g.hua"
-    if ($rc -ne 0) { Write-Bad "generic_data\$g.hua under the mode (exit $rc): $o" }
-    if (Test-Path -LiteralPath "$T\rep_$g") { $r = @(Select-String -LiteralPath "$T\rep_$g" -Pattern $say); if ($r.Count) { Write-Bad "generic_data\$g.hua is correct, but reported: $($r[0].Line)" } }
+# generic records: each field is tested against the type argument the record was made with. With the compiler in use and with Visual Studio's,
+# which does not merge equal string literals in a test build as the others do
+$cc0 = "$env:HUA_CC"   # "" when unset: a null would be dropped below
+foreach ($cc in @($cc0, "msvc" | Select-Object -Unique)) {
+    $env:HUA_CC = $cc; $with = if ($cc) { "HUA_CC=$cc" } else { "the default C compiler" }
+    foreach ($g in "ops", "uses", "json_csv", "places") {
+        $say = if ($g -eq "uses") { "^HOLE" } else { "^(HOLE|UNKNOWN)" }   # a generic rule of another module does not say where a type of this one is declared
+        $rep = "$T\rep_$g$cc"; $n++; $env:HUA_VERIFY = "1"; $env:HUA_VERIFY_REPORT = $rep
+        $o = Invoke-Hua "test compiler\tests\generic_data\$g.hua"
+        if ($rc -ne 0) { Write-Bad "generic_data\$g.hua under the mode, $with (exit $rc): $o" }
+        if (Test-Path -LiteralPath $rep) { $r = @(Select-String -LiteralPath $rep -Pattern $say); if ($r.Count) { Write-Bad "generic_data\$g.hua is correct, but reported ($with): $($r[0].Line)" } }
+        else { Write-Bad "generic_data\$g.hua ($with): the mode wrote no report" }
+    }
 }
+$env:HUA_CC = $cc0
 $env:HUA_VERIFY_REPORT = $null
 
 foreach ($f in Get-ChildItem "$D\holes\*.hua" -Exclude *_lib.hua -ErrorAction SilentlyContinue) {
