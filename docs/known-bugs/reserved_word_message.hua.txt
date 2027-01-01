@@ -1,4 +1,0 @@
-rule main(sys)
-    data = 1
-    sys.print(data)
-end

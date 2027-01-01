@@ -1,6 +1,6 @@
 # Windows only: runs the run.ps1 of each Windows suite and prints one PASS/FAIL line per suite, then a summary line.
 # A suite fails when its run.ps1 exits non-zero or prints a line starting with FAIL. The full output is in build\winsuites.log.
-# Needs bin\hua.exe built first (tools\winverify.ps1 does that). First Windows run PASS Dec 20 2026 (7 suites, 0 failed).
+# Needs bin\hua.exe built first (bootstrap.cmd does that). First Windows run PASS Dec 20 2026 (7 suites, 0 failed).
 # Not listed (another suite runs it): cold2_patch (cold2 calls it).
 # -j N runs up to N suites at once (default 1). Suites in $alone never share the machine: they watch the console or a window,
 # time something, or change the toolchain or build folder. They run afterwards, one at a time, in list order.

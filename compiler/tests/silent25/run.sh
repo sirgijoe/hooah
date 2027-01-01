@@ -1,5 +1,5 @@
 #!/bin/sh
-# Group 25 (Dec 2026, docs/AUDIT-silent-ignore.md "Group 25"): a `//` comment after a value that reads as code is an error (audit F2, B100), a lone text after it a warning,
+# Group 25 (Dec 2026, the silent-ignore audit "Group 25"): a `//` comment after a value that reads as code is an error (audit F2, B100), a lone text after it a warning,
 # a `use ... as` error names the file and the `use` line (probe f10_alias), and a damaged block header gives one error, not a cascade.
 # Reject fixtures give exactly the error lines listed; the fixtures are also in MANIFEST.txt.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1

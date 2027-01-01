@@ -252,7 +252,7 @@ if ($Command -eq "pin" -or $Command -eq "trust") {   # hua pin <plugin folder>: 
     exit $LASTEXITCODE
 }
 # test <folder> [--recursive|-r]: `hua test` on every .hua file with `>>` examples that `bin\hua.exe testlist` lists (the folder itself; with --recursive
-# its subfolders too, docs/DESIGN-module-roots.md 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary line.
+# its subfolders too, the module-roots design 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary line.
 # A used module that is itself in the list runs its examples only in its own run (HUA_TEST_LISTED). The files without examples are checked (B74).
 # Exit 1 when one fails or does not compile, or none has examples. Same as hua.sh.
 $TestRec = $false

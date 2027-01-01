@@ -1,5 +1,5 @@
 #!/bin/sh
-# Group 24 (Dec 2026, docs/AUDIT-silent-ignore.md "Group 24"): `hua check --strict` and the check wording with warnings (D4), a block header,
+# Group 24 (Dec 2026, the silent-ignore audit "Group 24"): `hua check --strict` and the check wording with warnings (D4), a block header,
 # field, variant or constant with more text on its line (D6, audit F11-F13), and `V()` for a variant that holds values (audit F24).
 # Reject fixtures give exactly ONE error line holding the text; the fixtures are also in MANIFEST.txt.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1

@@ -1,6 +1,0 @@
-rule main(sys)
-    o = io.fake_out()
-    o.warn("w")
-    sys.print(o.printed.len)
-    sys.print(o.warned)
-end

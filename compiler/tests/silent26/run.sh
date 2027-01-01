@@ -1,5 +1,5 @@
 #!/bin/sh
-# Group 26 (Dec 2026, docs/AUDIT-silent-ignore.md "Group 26"): a stray `:` `then` `do` `{` `,` `;` `|` `->` `=` after a header, field or variant
+# Group 26 (Dec 2026, the silent-ignore audit "Group 26"): a stray `:` `then` `do` `{` `,` `;` `|` `->` `=` after a header, field or variant
 # line gives ONE plain error; an arm on the `when` line is an error; a missing `)` gives one error; one plain word after `//` is no error;
 # a warning in a multi-pattern arm prints once; `check --strict` prints every warning; a negative map key written twice is an error.
 # Reject fixtures give exactly the error lines listed; the fixtures are also in MANIFEST.txt.

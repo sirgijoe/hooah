@@ -1,5 +1,5 @@
 #!/bin/sh
-# Group 19 (module roots, docs/DESIGN-module-roots.md): checks that are not one fixture. Each step of the build plan has its checks here; the fixtures
+# Group 19 (module roots, the module-roots design): checks that are not one fixture. Each step of the build plan has its checks here; the fixtures
 # themselves are in MANIFEST.txt. Runs on Linux and macOS (run.ps1 is the Windows twin for the path-case items).
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1
 HS="$ROOT/hua.sh"; H="$ROOT/bin/hua"; D=compiler/tests/modroot; T=$(mktemp -d "${TMPDIR:-/tmp}/modroot.XXXXXX"); trap 'rm -rf "$T"' EXIT; fail=0

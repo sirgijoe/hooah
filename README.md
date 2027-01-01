@@ -149,7 +149,7 @@ If a model or an agent is going to write Hooah from this repository, start here:
 
 Ready-made setup for Claude Code, Cursor and Codex is in [`editors/agents/`](./editors/agents/).
 
-[`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and the limits below and [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md) say what to expect.
+[`docs/AGENT-WORKFLOW.md`](./docs/AGENT-WORKFLOW.md) has the full workflow, and the limits below say what to expect.
 
 ## Speed
 
@@ -218,8 +218,6 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 - **Windows `net.connect` local refusal latency.** Winsock takes ~2 s to report `net.Unreachable` on a refused local TCP connection.
 
 </details>
-
-Known bugs are listed in [`docs/KNOWN-BUGS.md`](./docs/KNOWN-BUGS.md).
 
 ## Models
 

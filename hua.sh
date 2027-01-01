@@ -105,7 +105,7 @@ hua_strict() {
 }
 case "$CMD" in check|build|test|pin|trust) hua_strict "$@" ;; esac
 # test <folder> [--recursive|-r]: `hua test` on every .hua file with `>>` examples that `bin/hua testlist` lists (the folder itself; with --recursive its
-# subfolders too, see docs/DESIGN-module-roots.md 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary
+# subfolders too, see the module-roots design 2.7); the output of each failing file (at most 5 lines, without its own summary), then one summary
 # line. Each file is its own entry; a used module that is itself in the list runs its examples only in its own run (HUA_TEST_LISTED), one that is not
 # runs them with every file that uses it. The files without examples are checked (B74). Exit 1 when one fails or does not compile, or none has examples.
 _tr=""

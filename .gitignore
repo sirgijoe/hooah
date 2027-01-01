@@ -35,3 +35,13 @@ hooah bench/
 corpus_updated/
 to_delete/
 /plugins/trusted-local.json
+
+# Internal notes: bug lists and design documents stay on the author's machine
+docs/KNOWN-BUGS.md
+docs/known-bugs/
+docs/history/
+docs/DESIGN-*.md
+docs/AUDIT-*.md
+docs/PROPOSAL-*.md
+docs/OPEN-ITEMS.md
+docs/SILENT-PROBE-*.md

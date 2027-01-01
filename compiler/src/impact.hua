@@ -449,7 +449,7 @@ end
 >> _rel_under("C:\\w\\x", "x\\z.hua", "C:\\w") == "z.hua"
 >> _rel_under("x", "c:\\w\\x\\z.hua", "C:\\w") == "z.hua"
 
-// Group 19 (docs/DESIGN-module-roots.md): the module root of an entry file. `dir` is the folder every `use` path and plugins/ are read from,
+// Group 19 (the module-roots design): the module root of an entry file. `dir` is the folder every `use` path and plugins/ are read from,
 // `entry_rel` the entry file relative to it (with `/`), `marker` the hua.toml that marks it ("" = none: the root is the entry's folder).
 data ModRoot
     dir Text

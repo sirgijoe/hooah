@@ -1,5 +1,5 @@
 #!/bin/sh
-# Group 20 (Dec 2026, docs/AUDIT-silent-ignore.md steps 1-3): input that used to be accepted and then ignored.
+# Group 20 (Dec 2026, the silent-ignore audit steps 1-3): input that used to be accepted and then ignored.
 # N1-N4 named arguments on rule and method calls are an error (constructors keep them); V1-V3 a variant with a message text is checked like any other and warned about.
 # L1-L9 launcher (hua.sh; run.ps1 has the same checks for hua.ps1): an unknown flag or an extra file is exit 2 with the usage line,
 #   `check a.hua b.hua` is refused (it said OK without opening b.hua), build takes -o and -OutExe the same way, pin/trust take one folder,

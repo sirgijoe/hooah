@@ -1,5 +1,5 @@
 #!/bin/sh
-# Group 22 (Dec 2026, docs/SILENT-PROBE-RESULTS.md NEW-1..3 and class D): `.print` on a value, a dropped `Pass`/`Fail`/`Hold`, bare values
+# Group 22 (Dec 2026, the silent-accept probe NEW-1..3 and class D): `.print` on a value, a dropped `Pass`/`Fail`/`Hold`, bare values
 # on their own line, a value inside type brackets, an extra or lost `end` reported once at the right line, and `hua rename` capping its
 # file list. Each reject fixture must give exactly ONE error line (no cascade) holding the text; the fixtures are also in MANIFEST.txt.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1

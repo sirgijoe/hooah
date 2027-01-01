@@ -1,5 +1,5 @@
 #!/bin/sh
-# Group 23 (Dec 2026, docs/AUDIT-silent-ignore.md "Group 23"): a repeated `use`, a repeated literal map key, a line after `return`/`break`/
+# Group 23 (Dec 2026, the silent-ignore audit "Group 23"): a repeated `use`, a repeated literal map key, a line after `return`/`break`/
 # `continue`, an `else if` that repeats an earlier condition, a value thrown away by a rule with no result type, an unused `use`, and
 # `hua test` on a file with no examples. Reject fixtures give exactly ONE error line holding the text; the fixtures are also in MANIFEST.txt.
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd); cd "$ROOT" || exit 1

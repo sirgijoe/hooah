@@ -1,5 +1,5 @@
 #!/bin/sh
-# Silent-accept probe runner (see docs/AUDIT-silent-ignore.md section 2, docs/SILENT-PROBE-RESULTS.md).
+# Silent-accept probe runner (see the silent-ignore audit section 2, the silent-accept probe).
 #   run:      sh tools/silent_probe_fam2.sh [options] <hua-root> <seed-dir>
 #   summary:  sh tools/silent_probe_fam2.sh --summary [--allow file] <work-dir>...   (several work dirs are added together)
 # <hua-root> is a built Hooah tree (bin/hua + hua.sh); use a build of a COMMITTED revision, not a tree somebody is editing.

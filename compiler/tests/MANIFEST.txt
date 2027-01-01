@@ -1522,7 +1522,7 @@ reject	compiler/tests/result_payload/json_parse_float_arg.hua	expects Float, fou
 reject	compiler/tests/result_payload/ok_or_float_arg.hua	expects Float, found Float!Text
 reject	compiler/tests/result_payload/ok_or_float_return.hua	return type expects Float, found Float!Text
 reject	compiler/tests/result_payload/ok_or_negate.hua	unary `-` needs Int or Float, found Int!Text
-# S13 known bugs (docs/KNOWN-BUGS.md sweep)
+# S13 known bugs (a sweep of known bugs)
 pass	compiler/tests/fmt/nested_when.hua	3 examples: 3 passed
 reject	compiler/tests/miscompile-tests/known_bugs/first_use_call.hua	must be an item of the list
 reject	compiler/tests/miscompile-tests/known_bugs/first_use_index_assign.hua	must be an item of the list
@@ -1760,7 +1760,7 @@ support	compiler/tests/g18_misc/patchme.hua
 support	compiler/tests/g18_misc/deeprec.hua
 support	compiler/tests/g18_misc/spin.hua
 
-# Group 19 (module roots, docs/DESIGN-module-roots.md): hua.toml marks the module root; use a.b is a/b.hua under it; use a.b as name; strict use lines.
+# Group 19 (module roots, the module-roots design): hua.toml marks the module root; use a.b is a/b.hua under it; use a.b as name; strict use lines.
 # Also checked by compiler/tests/modroot/run.sh (working folder, shadow and plugin rules, case twins, tools, hua test <folder> --recursive, build category folders) and run.ps1 (Windows).
 reject	compiler/tests/modroot/trunc/app.hua	unknown name `fishing`
 pass	compiler/tests/modroot/trunc/app_ok.hua	1 examples: 1 passed, 0 failed
@@ -1814,7 +1814,7 @@ pass	compiler/tests/modroot/buildcat/app.hua	2 examples: 2 passed, 0 failed
 pass	compiler/tests/modroot/buildcat/build/tools.hua	1 examples: 1 passed, 0 failed
 pass	compiler/tests/modroot/buildcat/build/perf/probe.hua	1 examples: 1 passed, 0 failed
 reject	compiler/tests/modroot/buildcat/bad_moved.hua	did you mean `use build.perf.probe`?
-# Group 20 silent ignores (Dec 2026, docs/AUDIT-silent-ignore.md steps 1-3): named arguments on rule and method calls are an error (constructors keep them), a variant with a message text is checked like any other and `hua check` warns that the text is not used yet; launcher strictness (unknown flag or extra file is exit 2) is checked by compiler/tests/silent20/run.sh (run.ps1 for hua.ps1)
+# Group 20 silent ignores (Dec 2026, the silent-ignore audit steps 1-3): named arguments on rule and method calls are an error (constructors keep them), a variant with a message text is checked like any other and `hua check` warns that the text is not used yet; launcher strictness (unknown flag or extra file is exit 2) is checked by compiler/tests/silent20/run.sh (run.ps1 for hua.ps1)
 reject	compiler/tests/silent20/named_arg_rule.hua	write the arguments in order without names: `add(a, b)`
 reject	compiler/tests/silent20/named_arg_method.hua	so `sep:` cannot be used here; write `.join(..)` with the arguments in order and no names
 pass	compiler/tests/silent20/named_arg_ctor.hua	4 examples: 4 passed, 0 failed
@@ -1840,7 +1840,7 @@ pass	compiler/tests/silent_probe_seeds/s13_nested.hua	5 examples: 5 passed, 0 fa
 pass	compiler/tests/silent_probe_seeds/s14_json.hua	3 examples: 3 passed, 0 failed
 pass	compiler/tests/silent_probe_seeds/s15_caps.hua	2 examples: 2 passed, 0 failed
 pass	compiler/tests/silent_probe_seeds/s16_alias.hua	4 examples: 4 passed, 0 failed
-# Group 22 silent ignores (Dec 2026, docs/SILENT-PROBE-RESULTS.md NEW-1..3 and class D): `.print`/`.warn` on a value is an error; `Pass`/`Fail`/`Hold` alone on a line that is not the rule's result is an error naming `return`; a bare name, record/variant, pure rule result or a lone number in an `if` branch of a value rule warns; type brackets must hold a type; an extra or lost `end` is one error at the right line; `hua rename` caps its file list (compiler/tests/silent22/run.sh, run.ps1 UNTESTED-WIN)
+# Group 22 silent ignores (Dec 2026, the silent-accept probe NEW-1..3 and class D): `.print`/`.warn` on a value is an error; `Pass`/`Fail`/`Hold` alone on a line that is not the rule's result is an error naming `return`; a bare name, record/variant, pure rule result or a lone number in an `if` branch of a value rule warns; type brackets must hold a type; an extra or lost `end` is one error at the right line; `hua rename` caps its file list (compiler/tests/silent22/run.sh, run.ps1 UNTESTED-WIN)
 reject	compiler/tests/silent22/print_recv_text.hua	`Text` has no method `.print(..)`; write `sys.print(x)`
 reject	compiler/tests/silent22/print_recv_int.hua	`Int` has no method `.warn(..)`; write `sys.warn(x)`
 probe	compiler/tests/silent22/print_ok.hua	checked cleanly
