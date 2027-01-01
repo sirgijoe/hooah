@@ -43,6 +43,7 @@ if ($Tests.Count -gt 0) {
 }
 
 $head = (& git rev-parse --short HEAD 2>$null); if ($LASTEXITCODE -ne 0) { Write-Output "PREPUSH: not started (not a git checkout)"; exit 2 }
+$full = (& git rev-parse HEAD)   # the commit under test, also if HEAD moves during the run
 $dirty = @(& git status --porcelain 2>$null | Where-Object { $_ })
 $logs = Join-Path $root "build\prepush"; New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $bundle = Join-Path $logs "head.bundle"
@@ -245,8 +246,15 @@ if (-not $bad.Count) {
     if ($doMac) { $sshArgs = @("-o", "BatchMode=yes"); if ($MacKeyAlias) { $sshArgs += @("-o", "HostKeyAlias=$MacKeyAlias") }; & ssh @sshArgs $Mac "rm -rf hooah-test/prepush hooah-test/prepush.bundle hooah-test/prepush.sh" }
 }
 if ($bad.Count) { Write-Output "PREPUSH: FAIL at $head ($($bad.Count) of $($results.Count): $($bad -join ', ')); $tail"; exit 1 }
-Write-Output "commit $(& git rev-parse HEAD)"
+Write-Output "commit $full"
 if ($winSeconds) { Write-Output "Windows ${winSeconds}s (Linux and Mac times are on their gate lines); logs: $logs" } else { Write-Output "logs: $logs" }
 $partial = @($notRun | Where-Object { $_ -match 'NOT run' }).Count -gt 0
-Write-Output "PREPUSH: $(if ($partial) { 'PARTIAL PASS' } else { 'PASS' }) at $head ($($results.Count) checks); $tail"
+$line = "PREPUSH: $(if ($partial) { 'PARTIAL PASS' } else { 'PASS' }) at $head ($($results.Count) checks); $tail"
+Write-Output $line
+# a full pass is recorded under its commit, so the push hook does not run the same check again
+if (-not $partial) {
+    $passes = if ($env:HUA_PREPUSH_PASSES) { $env:HUA_PREPUSH_PASSES } else { Join-Path $env:USERPROFILE ".hooah-prepush" }
+    New-Item -ItemType Directory -Force $passes | Out-Null
+    [IO.File]::WriteAllText((Join-Path $passes $full), "$line`n")
+}
 exit 0
