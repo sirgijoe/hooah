@@ -373,23 +373,27 @@ rule _has_key(args {Text: json.Value}, key Text) Bool
     end
 end
 
-data AliasRes
-    val Text
-    note Text
-end
-
-rule _alias_arg(args {Text: json.Value}, canon Text, olds [Text]) AliasRes
-    v = _str_arg(args, canon)
-    if v != ""
-        return AliasRes(v, "")
-    end
-    each ok from olds
-        ov = _str_arg(args, ok)
-        if ov != ""
-            return AliasRes(ov, f"[note] `{ok}` is deprecated; use `{canon}`")
+// `name` is the one argument for what a call is about; the other spellings of earlier versions are refused by name.
+rule _old_name(args {Text: json.Value}) Text
+    each old from ["symbol", "target", "rule_name"]
+        if _has_key(args, old)
+            return old
         end
     end
-    AliasRes("", "")
+    when args.get("edits")
+        Absent => return ""
+        Hold(v) =>
+            each item from v.as_list.or([json.Value]())
+                each em from [item.as_map.or({Text: json.Value}())]
+                    each old from ["target", "rule_name"]
+                        if _has_key(em, old)
+                            return old
+                        end
+                    end
+                end
+            end
+    end
+    ""
 end
 
 rule _schema(props {Text: json.Value}, req [Text]) json.Value
@@ -434,7 +438,7 @@ rule _tools_list() [json.Value]
         }, ["file"])))
     out.add(_tool_def("hua_impact", "List every definition and cross-module reference site of a rule, data, choice, variant, or const.", _schema({
         "entry": _prop_str("Entry .hua file inside workspace root"),
-        "name": _prop_str("Symbol or mod.symbol (deprecated alias: symbol)")
+        "name": _prop_str("Symbol or mod.symbol")
         }, ["entry"])))
     out.add(_tool_def("hua_fm", "Fetch concise Hooah Field Manual: brief core (--brief), topic list with sizes (`list: true`), cold-start topics (e.g. 'fs,json,http'), task words (`for`), or per-file brief chunks.", _schema({
         "brief": _prop_bool("Core brief. With `topics` the core brief comes first (once a session, see `core`), and `brief: false` together with `topics` is an error", true),
@@ -585,11 +589,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
             if old_l == "" or not _has_key(lm, "new")
                 return ToolRes("hua_patch `line` must be an object with string `old` and `new`", true)
             end
-            lt_res = _alias_arg(args, "name", ["target", "rule_name"])
-            if lt_res.note != ""
-                notes.add(lt_res.note)
-            end
-            lt = lt_res.val
+            lt = _str_arg(args, "name")
             f_raw = _str_arg(args, "file")
             if f_raw == "" or lt == ""
                 return ToolRes("hua_patch `line` requires `file` and `name`", true)
@@ -645,11 +645,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
                         if edm.len == 0
                             return ToolRes("each item in `edits` must be an object", true)
                         end
-                        ed_res = _alias_arg(edm, "name", ["target"])
-                        if ed_res.note != ""
-                            notes.add(ed_res.note)
-                        end
-                        ed_name = ed_res.val
+                        ed_name = _str_arg(edm, "name")
                         if ed_name == ""
                             return ToolRes("each item in `edits` must have a non-empty string `name`", true)
                         end
@@ -697,11 +693,7 @@ rule _call_patch(files fs.Files, runner proc.Runner, cfg McpCfg, args {Text: jso
             end
         Absent => _ = 0
     end
-    t_res = _alias_arg(args, "name", ["target", "rule_name"])
-    if t_res.note != ""
-        notes.add(t_res.note)
-    end
-    target = t_res.val
+    target = _str_arg(args, "name")
     f_raw = _str_arg(args, "file")
     if f_raw == "" or target == "" or (not _has_key(args, "body") and not _bool_arg(args, "remove", false))
         return ToolRes("hua_patch requires either `edits` or (`file`, `name`, `body`; `body` is optional with `remove`)", true)
@@ -731,6 +723,14 @@ end
 
 rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) CliSpec
     notes = [Text]()
+    flagged = _flag_arg(args)
+    if flagged != ""
+        return CliSpec("done", [Text](), notes, ToolRes(f"`{flagged}` cannot start with `-`", true))
+    end
+    old = _old_name(args)
+    if old != "" and name in ["hua_context", "hua_impact", "hua_patch"]
+        return CliSpec("done", [Text](), notes, ToolRes(f"`{old}` is not an argument of {name}; use `name`", true))
+    end
     if name == "hua_outline"
         f_raw = _str_arg(args, "file")
         if f_raw == ""
@@ -760,11 +760,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
                 if _bool_arg(args, "project", false)
                     return CliSpec("bin", ["context", "--project", f], notes, ToolRes("", false))
                 end
-                s_res = _alias_arg(args, "name", ["rule_name"])
-                if s_res.note != ""
-                    notes.add(s_res.note)
-                end
-                sym = s_res.val
+                sym = _str_arg(args, "name")
                 if sym == ""
                     return CliSpec("done", [Text](), notes, ToolRes("hua_context requires `name` (or `project: true`)", true))
                 end
@@ -792,11 +788,7 @@ rule _prepare_read_cli(files fs.Files, cfg McpCfg, name Text, args {Text: json.V
         if e_raw == ""
             return CliSpec("done", [Text](), notes, ToolRes("hua_impact requires `entry` and `name`", true))
         end
-        s_res = _alias_arg(args, "name", ["symbol"])
-        if s_res.note != ""
-            notes.add(s_res.note)
-        end
-        sym = s_res.val
+        sym = _str_arg(args, "name")
         if sym == ""
             return CliSpec("done", [Text](), notes, ToolRes("hua_impact requires `entry` and `name`", true))
         end
@@ -962,7 +954,7 @@ end
 >> _flag_arg(_parsed_args("{\"edits\": [{\"file\": \"-x\"}]}")) == "file"
 >> _flag_arg(_parsed_args("{\"name\": \"twice\", \"body\": \"-x\", \"for\": \"-y\"}")) == ""
 rule _flag_arg(args {Text: json.Value}) Text
-    keys = ["name", "target", "rule_name", "symbol", "old", "new", "delete", "topics", "file", "entry", "folder"]
+    keys = ["name", "old", "new", "delete", "topics", "file", "entry", "folder"]
     each k from keys
         if _str_arg(args, k).starts_with("-")
             return k
@@ -985,10 +977,6 @@ rule _flag_arg(args {Text: json.Value}) Text
 end
 
 rule _call_tool(files fs.Files, runner proc.Runner, cfg McpCfg, name Text, args {Text: json.Value}, seq Int) ToolRes
-    flagged = _flag_arg(args)
-    if flagged != ""
-        return ToolRes(f"`{flagged}` cannot start with `-`", true)
-    end
     spec = _prepare_read_cli(files, cfg, name, args)
     if spec.kind != "other"
         return run_spec_subproc(runner, cfg, spec)
@@ -1296,6 +1284,18 @@ end
 rule _fm_topic_cli_core() [Text]
     a = {"topics": json.Text("fs"), "core": json.Bool(true)}
     _prepare_read_cli(fs.fake({Text: Text}()), _test_cfg("/w"), "hua_fm", _core_args("hua_fm", a, true).args).cli
+end
+
+>> _refusal_of("hua_context", "{\"file\": \"a.hua\", \"rule_name\": \"f\"}") == "`rule_name` is not an argument of hua_context; use `name`"
+>> _refusal_of("hua_impact", "{\"entry\": \"a.hua\", \"symbol\": \"f\"}") == "`symbol` is not an argument of hua_impact; use `name`"
+>> _refusal_of("hua_impact", "{\"entry\": \"a.hua\", \"name\": \"f\", \"target\": \"f\"}") == "`target` is not an argument of hua_impact; use `name`"
+>> _refusal_of("hua_patch", "{\"file\": \"a.hua\", \"target\": \"f\", \"body\": \"\"}") == "`target` is not an argument of hua_patch; use `name`"
+>> _refusal_of("hua_patch", "{\"edits\": [{\"file\": \"a.hua\", \"target\": \"f\", \"body\": \"\"}]}") == "`target` is not an argument of hua_patch; use `name`"
+>> _refusal_of("hua_patch", "{\"edits\": [{\"rule_name\": \"f\", \"body\": \"\"}]}") == "`rule_name` is not an argument of hua_patch; use `name`"
+// the read tools run in the server's own process, so this is where a value that reads as a flag is refused
+>> _refusal_of("hua_context", "{\"file\": \"a.hua\", \"name\": \"--root\"}") == "`name` cannot start with `-`"
+rule _refusal_of(tool Text, src Text) Text
+    _prepare_read_cli(fs.fake({Text: Text}()), _test_cfg("/w"), tool, _parsed_args(src)).direct.text
 end
 
 >> _no_bom(f"{Bytes([239, 187, 191]).or(Bytes("")).as_text.or("")}x") == "x"
