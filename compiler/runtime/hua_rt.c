@@ -23779,17 +23779,22 @@ typedef struct {
     char* method; char* url; char* body; char* hdrs;
 #ifdef _WIN32
     HANDLE th;
-    CRITICAL_SECTION cs;
 #else
     void* hc;                  /* the HttpC client of this stream (see the http client above) */
 #endif
 } RtStream;
 
-static RtStream** g_streams = NULL;
+#ifdef _WIN32
+/* the lock lies beside the stream, not in it: a slot is cleared for its next stream while the thread of the last one may still be leaving */
+typedef struct { RtStream s; CRITICAL_SECTION cs; } RtStreamBox;
+#else
+typedef struct { RtStream s; } RtStreamBox;
+#endif
+static RtStream** g_streams = NULL;    /* each points to the `s` of an RtStreamBox */
 static int g_stream_cap = 0;
 static int64_t g_stream_seq = 0;
 #ifdef _WIN32
-#define RT_CS(s) (&(s)->cs)
+#define RT_CS(s) (&((RtStreamBox*)(s))->cs)
 #endif
 
 static char* rt_dup(const char* s) {
@@ -23890,23 +23895,19 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
         RtStream** more = (RtStream**)realloc(g_streams, (size_t)(g_stream_cap + 1) * sizeof(RtStream*));
         if (!more) return hua_int(0);
         g_streams = more;
-        RtStream* ns = (RtStream*)calloc(1, sizeof(RtStream));
+        RtStreamBox* ns = (RtStreamBox*)calloc(1, sizeof(RtStreamBox));
         if (!ns) return hua_int(0);
 #ifdef _WIN32
         InitializeCriticalSection(&ns->cs);
 #endif
-        g_streams[g_stream_cap] = ns;
+        g_streams[g_stream_cap] = &ns->s;
         slot = g_stream_cap++;
     }
     RtStream* s = g_streams[slot];
     const char* mstr = (method.tag == HUA_TEXT && method.as.t && method.as.t[0]) ? method.as.t : "GET";
     const char* ustr = (url.tag == HUA_TEXT && url.as.t) ? url.as.t : "";
     const char* bstr = (body.tag == HUA_TEXT && body.as.t) ? body.as.t : "";
-#ifdef _WIN32
-    { CRITICAL_SECTION saved_cs = s->cs; memset(s, 0, sizeof(*s)); s->cs = saved_cs; }
-#else
     memset(s, 0, sizeof(*s));
-#endif
     s->seq = ++g_stream_seq;
     s->most = http_cap_of(http_max_of(cap), true);
     s->stay = !http_follows(cap);
