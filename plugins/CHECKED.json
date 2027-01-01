@@ -67,7 +67,7 @@
     },
     "mqtt": {
       "version": "0.1.0",
-      "manifest": "sha256:e6b2c9054d78916d35437fe63027599036039dabf362b7e91d815f90e488f2ab"
+      "manifest": "sha256:816b976a27a07a02fa034dd3ad30d096b0d4bf2b43d7ba6c82f16c11e5e4850d"
     },
     "multipart": {
       "version": "0.1.0",
@@ -95,7 +95,7 @@
     },
     "redis": {
       "version": "0.1.0",
-      "manifest": "sha256:bc28b3ac8f11e08eeb0ec905777cdee0b5d5806b62b5c1d747045074d89faddf"
+      "manifest": "sha256:b2dd02796f42544f71795bef73e532587048dc6bd4d3ca4461781ee27aa2eb62"
     },
     "secrets": {
       "version": "0.2.0",
