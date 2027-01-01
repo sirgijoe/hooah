@@ -7,13 +7,15 @@
 # The Mac is named by -Mac or the environment variable HUA_PREPUSH_MAC (user@host); HUA_PREPUSH_MAC_KEYALIAS, if set, is
 # passed to ssh as HostKeyAlias. A system that cannot be tested is a FAIL unless it is left out with -SkipWindows,
 # -SkipLinux or -SkipMac (the result is then PARTIAL PASS).
+# -FullSanitize also runs every pass fixture with a sanitized runtime, and the whole manifest with a sanitized compiler, in a
+# second Linux copy next to the gate. It needs a few GB of memory and adds to the load.
 # The speed budgets are not timed when the systems run side by side (the load would fail them); -Serial times them.
 # Logs: build\prepush\. Exit 0 pass or partial pass, 1 fail, 2 not started.
 param(
     [string]$Mac = $env:HUA_PREPUSH_MAC,
     [string]$MacKeyAlias = $env:HUA_PREPUSH_MAC_KEYALIAS,
     [int]$WinJ = 0, [int]$LinuxJ = 8, [int]$MacJ = 4,
-    [switch]$Serial, [switch]$SkipWindows, [switch]$SkipLinux, [switch]$SkipMac,
+    [switch]$Serial, [switch]$FullSanitize, [switch]$SkipWindows, [switch]$SkipLinux, [switch]$SkipMac,
     [string[]]$Tests = @()
 )
 $ErrorActionPreference = "Continue"
@@ -94,6 +96,25 @@ function Start-Linux {
     Write-Script $wrap @('mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix && exec su - "$1" -c "bash ''$2''"')
     Start-Logged "wsl.exe" @("-u", "root", "--", "unshare", "-m", "--", "sh", "`"$(ConvertTo-WslPath $wrap)`"", $user, "`"$(ConvertTo-WslPath $sh)`"") "linux"
 }
+function Start-FullSanitize {
+    $sh = Join-Path $logs "sanitize.sh"
+    Write-Script $sh @(
+        "rm -rf `"`$HOME/hooah-sanitize`" && git clone -q '$(ConvertTo-WslPath $bundle)' `"`$HOME/hooah-sanitize`" && cd `"`$HOME/hooah-sanitize`" || { echo 'could not clone'; exit 1; }",
+        'export HUA_TOOLCHAIN_DIR="$PWD/build/no-toolchain" HUA_TEST_TIMEOUT=600',
+        'sh ./bootstrap.sh >build.log 2>&1 || { echo "bootstrap FAILED"; tail -n 5 build.log; exit 1; }',
+        'SAN_J=8 sh tools/proof/sanitize.sh all', 'echo "runtime exit: $?"',
+        'sh tools/proof/san_compiler.sh -j 8', 'echo "compiler exit: $?"')
+    Start-Logged "wsl.exe" @("--", "bash", "`"$(ConvertTo-WslPath $sh)`"") "sanitize"
+}
+function Wait-FullSanitize($job) {
+    $job.Process.WaitForExit()
+    $out = @(Get-Content -LiteralPath (Join-Path $logs "sanitize.log") -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace "`0", "" })
+    $secs = 0; try { $secs = [int]($job.Process.ExitTime - $job.Process.StartTime).TotalSeconds } catch { }
+    foreach ($part in @(@("runtime", "sanitize", "every pass fixture"), @("compiler", "san_compiler", "the compiler"))) {
+        $line = "$($out | Where-Object { $_ -match "^$($part[1]): (PASS|FAIL)" } | Select-Object -Last 1)"
+        Add-Result "sanitizers: $($part[2])" (($out -contains "$($part[0]) exit: 0") -and $line -match ': PASS') $secs $(if ($line) { $line } else { "no result; see build\prepush\sanitize.log and .err" })
+    }
+}
 function Start-Mac {
     $sh = Join-Path $logs "mac.sh"
     # ssh brings no language setting; GitHub's Mac has one, and there the shell counts characters, not bytes
@@ -122,7 +143,7 @@ function Wait-Posix($job, $title, $noSkip, [switch]$Sanitize) {
     if ($Sanitize) { Add-Result "$title sanitizers" ($out -contains "sanitize exit: 0") 0 "" }
 }
 
-$linux = $null; $macJob = $null
+$linux = $null; $macJob = $null; $sanJob = $null
 $linuxNoSkip = "ui_real|ui_keys|postgres_plugin"
 $notRun = @()
 if ($SkipLinux) { $notRun += "Linux NOT run" }
@@ -134,6 +155,7 @@ $doMac = -not $SkipMac -and [bool]$Mac
 if (-not $Serial) {
     if ($doLinux) { $linux = Start-Linux }
     if ($doMac) { $macJob = Start-Mac }
+    if ($FullSanitize -and $doLinux) { $sanJob = Start-FullSanitize }
 }
 
 # Windows: the steps of ci-windows.yml, in a clean clone.
@@ -192,10 +214,12 @@ else { $notRun += "Windows NOT run" }
 if ($Serial) {
     if ($doLinux) { $linux = Start-Linux; Wait-Posix $linux "Linux" $linuxNoSkip -Sanitize }
     if ($doMac) { $macJob = Start-Mac; Wait-Posix $macJob "Mac" "ui_keys" }
+    if ($FullSanitize -and $doLinux) { $sanJob = Start-FullSanitize; Wait-FullSanitize $sanJob }
 }
 else {
     if ($linux) { Wait-Posix $linux "Linux" $linuxNoSkip -Sanitize }
     if ($macJob) { Wait-Posix $macJob "Mac" "ui_keys" }
+    if ($sanJob) { Wait-FullSanitize $sanJob }
     $notRun += "speed budgets not timed (-Serial times them)"
 }
 
@@ -215,6 +239,7 @@ if (-not $bad.Count) {
     $copy = Join-Path $env:TEMP "hua-prepush-win"
     if (-not (Remove-Copy $copy)) { Write-Output "note: could not remove $copy" }
     if ($doLinux) { & wsl.exe -- bash -c 'rm -rf "$HOME/hooah-prepush"' }
+    if ($sanJob) { & wsl.exe -- bash -c 'rm -rf "$HOME/hooah-sanitize"' }
     if ($doMac) { $sshArgs = @("-o", "BatchMode=yes"); if ($MacKeyAlias) { $sshArgs += @("-o", "HostKeyAlias=$MacKeyAlias") }; & ssh @sshArgs $Mac "rm -rf hooah-test/prepush hooah-test/prepush.bundle hooah-test/prepush.sh" }
 }
 if ($bad.Count) { Write-Output "PREPUSH: FAIL at $head ($($bad.Count) of $($results.Count): $($bad -join ', ')); $tail"; exit 1 }
