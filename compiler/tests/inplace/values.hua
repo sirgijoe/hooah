@@ -1,0 +1,115 @@
+// The forms whose copies run.sh counts give the values they always gave: an argument read ahead of the call is read once, in its turn, and only
+// when the program gets there.
+data Box
+    items [Int]
+    n Int
+end
+
+rule items_of(b Box) [Int]
+    b.items
+end
+
+rule pack(xs [Int], n Int) Box
+    out = xs
+    out.add(n)
+    Box(out, n)
+end
+
+rule pack_ok(xs [Int], n Int) Box fails Text
+    if n > 2
+        return Fail("full")
+    end
+    Pass(pack(xs, n))
+end
+
+rule sibling() Text
+    b = Box([1], 1)
+    xs = items_of(b)
+    b = pack(xs, b.n + 1)
+    f"{b.items} {b.n}"
+end
+
+// `b` is read after `s` is made, so it keeps what it had
+rule held() Text
+    b = Box([1], 1)
+    xs = items_of(b)
+    s = pack(xs, b.n + 5)
+    old = b.items.len
+    b = s
+    f"{b.items} {old}"
+end
+
+// `xs` is read again, so the call works on a copy
+rule kept() Text
+    b = Box([1], 1)
+    xs = items_of(b)
+    b = pack(xs, b.n + 1)
+    f"{b.items} {xs}"
+end
+
+// the other argument is the list that moves: both see it as it was
+rule twice() Text
+    b = Box([1], 7)
+    xs = items_of(b)
+    b = pack(xs, b.items.len + b.n)
+    f"{b.items}"
+end
+
+rule own_field() Text
+    b = Box([1], 1)
+    each _ from 0..3
+        b = pack(b.items, b.n + 1)
+    end
+    f"{b.items} {b.n}"
+end
+
+rule or_kept(n Int) Text
+    b = Box([1], n)
+    xs = items_of(b)
+    b = pack_ok(xs, b.n).or(Box([9], b.n))
+    f"{b.items} {b.n}"
+end
+
+rule leaves(n Int) Box fails Text
+    b = Box([1], n)
+    xs = items_of(b)
+    b = pack_ok(xs, b.n)?
+    b = pack_ok(b.items, b.n + 1)?
+    Pass(b)
+end
+
+rule note_len(c Cell<Int>, b Box)
+    c.set(b.items.len)
+end
+
+// the call fails and the rule leaves: the deferred call still sees the whole record
+rule on_the_way(c Cell<Int>) Int fails Text
+    b = Box([1, 2], 5)
+    defer note_len(c, b)
+    b = pack_ok(b.items, b.n)?
+    Pass(b.n)
+end
+
+rule seen_on_the_way() Int
+    c = Cell(0)
+    _ = on_the_way(c)
+    c.get
+end
+
+rule nested() Text
+    a = [1]
+    b = pack(items_of(pack(a, 2)), 3)
+    f"{a} {b.items}"
+end
+
+>> sibling() == "[1, 2] 2"
+>> held() == "[1, 6] 1"
+>> kept() == "[1, 2] [1]"
+>> twice() == "[1, 8]"
+>> own_field() == "[1, 2, 3, 4] 4"
+>> or_kept(2) == "[1, 2] 2"
+>> or_kept(3) == "[9] 3"
+>> leaves(1).or(Box([0], 0)) == Box([1, 1, 2], 2)
+>> leaves(2).is_fail
+>> nested() == "[1] [1, 2, 3]"
+>> seen_on_the_way() == 2

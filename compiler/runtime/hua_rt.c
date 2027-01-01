@@ -1338,6 +1338,20 @@ HuaVal hua_take_field_arg(HuaVal* rec, const char* fname) {
     return hua_field_get(*rec, fname);
 }
 
+/* `f(g(x))`: the result of g is the newest temporary and nothing else reads it, so its reference goes to f (flagged like hua_move). Any other
+   value is passed on as it is. */
+HuaVal hua_give(HuaVal v) {
+    if (g_temp_len > 0 && !(v.flags & (HUA_IMMORTAL | HUA_MOVED)) &&
+        (v.tag == HUA_DATA || v.tag == HUA_LIST || v.tag == HUA_MAP || v.tag == HUA_TEXT || v.tag == HUA_BYTES)) {
+        HuaVal top = g_temps[g_temp_len - 1];
+        if (top.tag == v.tag && top.as.d == v.as.d) {
+            g_temp_len--;
+            v.flags |= HUA_MOVED;
+        }
+    }
+    return v;
+}
+
 /* The value in a place goes to a callee that will return its replacement: the place holds Nothing meanwhile (see _take_slot_arg). */
 HuaVal hua_take_slot(HuaVal* slot) {
     HuaVal v = *slot;

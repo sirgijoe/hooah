@@ -1855,6 +1855,15 @@ rule _call_arg(ctx EmitCtx, tmod Text, pdecl ast.RuleDecl?, ai Int, aid Int) Tex
                 end
             Absent => _ = 0
         end
+    else if not moved and not ctx.hoisted.contains(aid) and not _unknown_ty(ctx.prog.exprs[aid].ty) and _scalar_ty(ctx.prog.exprs[aid].ty) == ""
+        // `f(g(x))`: the result of `g` is a temporary that only this call reads, so its reference goes to `f`, which can change it in place
+        when ctx.prog.exprs[aid].kind
+            ast.ECall(ocallee, _, _) =>
+                if _user_rule_callee(ctx, ocallee) != ""
+                    return f"hua_give({ae})"
+                end
+            _ => _ = 0
+        end
     end
     when pdecl
         Hold(rd) =>
@@ -6401,11 +6410,12 @@ rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) 
                                 end
                             end
                         ast.EField(fb, ffn) =>
-                            // `f(sp.p)`: the field moves out of `sp` when nothing else reads `sp` or that field afterwards
+                            // `f(sp.p)`: the field moves out of `sp` when nothing else reads `sp` or that field afterwards, which also holds when the
+                            // statement assigns `sp` (`sp = f(sp.p, sp.n)`)
                             if fb >= 0 and not ctx.hoisted.contains(a) and not ctx.verify
                                 when ctx.prog.exprs[fb].kind
                                     ast.EIdent(bn) =>
-                                        if bn in ctx.locals and not _is_raw_local(ctx, bn) and bn != target and _has_data_field(ctx, ctx.prog.exprs[fb].ty, ffn) and not (bn in ctx.st_out) and not (f"{bn}.{ffn}" in ctx.st_out)
+                                        if bn in ctx.locals and not _is_raw_local(ctx, bn) and _has_data_field(ctx, ctx.prog.exprs[fb].ty, ffn) and (bn == target and not roots.any(rt4 => _runs_only_if(ctx.prog, rt4)) or (not (bn in ctx.st_out) and not (f"{bn}.{ffn}" in ctx.st_out)))
                                             seen = [Text]()
                                             each rt2 from roots
                                                 seen = seen.concat(_uses_of(ctx, rt2))
@@ -6547,25 +6557,97 @@ rule _take_slot_arg(ctx EmitCtx, target Int, op Text, val Int) Int
     -1
 end
 
-// `r = f(x, ..)` where the right side moves an argument and never reads `r`: the old `r` is dead, so it is released before the
-// call. It often still holds the very list being moved, and `f` would then copy it.
-rule _old_value_dead(ctx EmitCtx, val Int, target Text) Bool
-    if target == "_" or not (target in ctx.locals) or _is_raw_local(ctx, target)
-        return false
+// `r = f(x, ..)` where the right side moves an argument: the old `r` is dead, so it is released before the call. It often still holds the very
+// list being moved, and `f` would then copy it. Plain reads of `r` in the other arguments (`r = f(x, r.n)`) are taken into temporaries first.
+// The same for a variable that is not read again before a later line of the block assigns it (`s = f(x)`, then `r = s`).
+rule _release_old(ctx EmitCtx, val Int, target Text, rest [Int], indent Text) HoistRes
+    pre = ""
+    args = _moving_args(ctx, val)
+    if args.len == 0
+        return HoistRes(pre, ctx)
     end
-    if not _dead_in(_uses_of(ctx, val).to_set, target)
-        return false
+    names = [target]
+    if not ctx.verify
+        each sid from rest
+            when ctx.prog.stmts[sid].kind
+                ast.SAssign(t, op, _) =>
+                    when ctx.prog.exprs[t].kind
+                        ast.EIdent(nm) =>
+                            if op == "=" and not (nm in names) and _dead_in(ctx.st_out, nm)
+                                names.add(nm)
+                            end
+                        _ => _ = 0
+                    end
+                _ => _ = 0
+            end
+        end
     end
+    each nm from names
+        if nm == "_" or not (nm in ctx.locals) or _is_raw_local(ctx, nm)
+            continue
+        end
+        if not _dead_in(_uses_of(ctx, val).to_set, nm)
+            sibs = _plain_reads(ctx, val, args, nm)
+            if sibs.len == 0
+                continue
+            end
+            each sb from sibs
+                kid = _hoist_kid(ctx, sb, indent)
+                ctx = kid.ctx
+                pre += kid.pre
+            end
+        end
+        pre += f"{indent}hua_set(&v_{nm}, hua_nothing());\n"
+    end
+    HoistRes(pre, ctx)
+end
+
+// The arguments of the call `val` when one of them moves a variable into the rule; none otherwise.
+rule _moving_args(ctx EmitCtx, val Int) [Int]
     when ctx.prog.exprs[val].kind
         ast.ECall(_, args, _) =>
-            each a from args
-                if ctx.hoisted.contains(a) and ctx.hoisted[a].starts_with("hua_move(")
-                    return true
-                end
+            if args.any(a => ctx.hoisted.get(a).or("").starts_with("hua_move("))
+                return args
             end
-        _ => return false
+            return [Int]()
+        _ => return [Int]()
     end
-    false
+    [Int]()
+end
+
+// The arguments that read `nm` when every read of it in the call `val` is a plain one that can run ahead of the call; none otherwise.
+rule _plain_reads(ctx EmitCtx, val Int, args [Int], nm Text) [Int]
+    sibs = [Int]()
+    if ctx.verify or _runs_only_if(ctx.prog, val)
+        return sibs
+    end
+    covered = 0
+    faults = false
+    each a from args
+        n = _count_ident(ctx.prog, a, nm)
+        if n == 0
+            continue
+        end
+        covered += n
+        if ctx.hoisted.get(a).or("").starts_with("_mv_")
+            continue
+        end
+        if ctx.hoisted.contains(a) or _has_call(ctx.prog, a) or _has_hoistable(ctx, a) or _place_root(ctx.prog, a) == nm and _holds_all(ctx, a)
+            return [Int]()
+        end
+        faults = faults or _fault_classes(ctx.prog, a).len > 0
+        sibs.add(a)
+    end
+    if covered != _count_ident(ctx.prog, val, nm) or (faults and _risky_beside(ctx.prog, val, val, sibs))
+        return [Int]()
+    end
+    sibs
+end
+
+// Is this argument the variable itself, or a part of it that is no number, Bool or Text? A temporary that holds such a part may hold the very
+// value that moves, so nothing is gained.
+rule _holds_all(ctx EmitCtx, id Int) Bool
+    _scalar_ty(ctx.prog.exprs[id].ty) == "" and ctx.prog.exprs[id].ty != "Text"
 end
 
 // The fields of the record `ty` (this module's or a used one's `mod.Name`); none when the name is not a `data` type.
@@ -6728,9 +6810,9 @@ rule _emit_block(ctx EmitCtx, body [Int], indent Text, is_tail Bool) StmtEmit
                 out += ctx.mpre
                 ctx.mpre = ""
                 if mtarget != ""
-                    if _old_value_dead(ctx, val, mtarget)
-                        out += f"{indent}hua_set(&v_{mtarget}, hua_nothing());\n"
-                    end
+                    rel = _release_old(ctx, val, mtarget, body[idx + 1..body.len], indent)
+                    ctx = rel.ctx
+                    out += rel.pre
                     ctx = _plan_take_field(ctx, val, mtarget)
                 end
                 hrt = HoistRes("", ctx)

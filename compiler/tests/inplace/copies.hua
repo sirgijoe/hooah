@@ -86,6 +86,16 @@ rule cat_field(b Box, x Int) Box
     b
 end
 
+rule items_of(b Box) [Int]
+    b.items
+end
+
+rule pack(xs [Int], n Int) Box
+    out = xs
+    out.add(n)
+    Box(out, {Text: Int}(), {Int}(), n)
+end
+
 rule work(mode Text, n Int) Int
     b = new_box()
     o = Outer("t", new_box())
@@ -118,6 +128,26 @@ rule work(mode Text, n Int) Int
             m = step(m, i)
         else if mode == "second"
             s = push(b, i)
+            b = s
+        else if mode == "sibling"
+            got = items_of(b)
+            b = pack(got, b.n + 1)
+        else if mode == "held"
+            got = items_of(b)
+            s = pack(got, i)
+            b = s
+        else if mode == "held_sibling"
+            got = items_of(b)
+            s = pack(got, b.n + 1)
+            b = s
+        else if mode == "own_field"
+            b = pack(b.items, b.n + 1)
+        else if mode == "result"
+            b = push(push(b, i), i)
+        else if mode == "held_read"
+            got = items_of(b)
+            s = pack(got, i)
+            s.n += b.items.len
             b = s
         else if mode == "shared"
             old = b

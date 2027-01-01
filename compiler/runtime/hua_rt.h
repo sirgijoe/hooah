@@ -344,6 +344,7 @@ HuaVal hua_take_slot(HuaVal* slot);
 HuaVal hua_take_var(HuaVal* v);
 HuaVal hua_take_rest(HuaVal* v, int n, ...);
 HuaVal hua_take_field_arg(HuaVal* rec, const char* fname);
+HuaVal hua_give(HuaVal v);
 bool hua_or_test(HuaVal c);
 HuaVal hua_or_val(void);
 double hua_as_float(HuaVal v);

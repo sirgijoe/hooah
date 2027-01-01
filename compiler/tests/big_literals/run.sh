@@ -15,6 +15,7 @@ longest() { awk '{ c++ } /^}/ { if (c > m) m = c; c = 0 } END { print m + 0 }' "
 { printf 'rule table() {Text: Int}\n    {\n'; items 100000 '"\"k" i "\": " i'; printf '    }\nend\n\nrule main(sys)\n    t = table()\n    sys.print(f"{t.len} {t["k99999"]} {t["k0"]}")\nend\n'; } >"$T/map.hua"
 { printf 'rule rows() [[Int]]\n    [\n'; items 30000 '"[" i ", " i + 1 ", " i + 2 "]"'; printf '    ]\nend\n\nrule main(sys)\n    t = rows()\n    sys.print(f"{t.len} {t[29999]}")\nend\n'; } >"$T/nested.hua"
 { printf 'rule codes() {Int}\n    {\n'; items 30000 'i * 3'; printf '    }\nend\n\nrule main(sys)\n    c = codes()\n    sys.print(f"{c.len} {89997 in c} {4 in c}")\nend\n'; } >"$T/set.hua"
+{ printf 'data Row\n    id Int\n    name Text\nend\n\nrule rows() [Row]\n    [\n'; items 100000 '"Row(" i ", \"r" i "\")"'; printf '    ]\nend\n\nrule main(sys)\n    t = rows()\n    sys.print(f"{t.len} {t[99999]}")\nend\n'; } >"$T/records.hua"
 # the items read variables (an Int, a Float, a Text, a list), call rules, and one leaves the rule
 cat >"$T/vars.hua" <<'EOF'
 rule twice(n Int) Int
@@ -47,9 +48,9 @@ rule main(sys)
     sys.print(f"{t.len} {t[0..7].join(",")} {t[9001..t.len].join(",")} {texts(1, "!", -1)}")
 end
 EOF
-want_const="100000 4999950000 77777"; want_map="100000 99999 0"; want_nested="30000 [29999, 30000, 30001]"; want_set="30000 true false"
+want_const="100000 4999950000 77777"; want_map="100000 99999 0"; want_nested="30000 [29999, 30000, 30001]"; want_set="30000 true false"; want_records='100000 Row(id: 99999, name: "r99999")'
 want_vars='9007 z,3,y,3,2!,!,2 0.25 3 3001!,!,6000 0.25 3,5,x,3 Fail("negative")'
-for p in const map nested set vars; do
+for p in const map nested set records vars; do
   for v in typed boxed checked; do
     case $v in typed) set -- ;; boxed) set -- HUA_TYPED=0 ;; *) set -- HUA_VERIFY=1 ;; esac
     n=$((n+1)); env "$@" bin/hua build "$T/$p.hua" "$T/$p.c" >"$T/o" 2>&1 || bad "$p, $v: $(head -c 300 "$T/o")"
