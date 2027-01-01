@@ -1,7 +1,7 @@
 // ui_real/app.hua: the program run and driven by compiler/tests/ui_real/run.sh against a real X server (Linux). It opens a
 // window, draws, and prints one line per event; xinject.c plays the keyboard and mouse, reads the window's pixels back
 // and checks them. With the argument `dump` it draws on the fake window and prints the text and image pixels
-// (x y rrggbb) that the real window must show too (the half-clear image pixel is left out: the fake has nothing under it to mix with). The examples below run on any system (fake window only).
+// (x y rrggbb) that the real window must show too (the half-clear image pixel is left out: the fake has nothing under it to mix with). With `screens` it only prints u.screens(). The examples below run on any system (fake window only).
 use ui
 
 BG = 1056816
@@ -137,6 +137,8 @@ rule main(sys)
     args = sys.args
     if args.len > 0 and args[0] == "dump"
         _dump(sys.out)
+    else if args.len > 0 and args[0] == "screens"
+        sys.out.print(sys.ui.screens().join(","))
     else
         _real(sys.ui, sys.out)
     end

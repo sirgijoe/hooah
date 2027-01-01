@@ -1,7 +1,7 @@
 #!/bin/sh
 # Real-window test of ui on Linux: starts a virtual X server (Xvfb), runs app.hua in a real window, plays keys, mouse,
 # clipboard, resize and close at it (xinject.c) and reads the pixels back. Also checks the two ways ui can be missing:
-# no display, and no libX11. Prints "SKIP ui_real: <why>" (exit 0) when Xvfb, a C compiler or the X11 headers are not there.
+# no display, and no libX11; and u.screens() with two monitors (Xinerama), with one, and without libXinerama. Prints "SKIP ui_real: <why>" (exit 0) when Xvfb, a C compiler or the X11 headers are not there.
 # Run from anywhere after ./bootstrap.sh:  sh compiler/tests/ui_real/run.sh
 command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -11,8 +11,8 @@ command -v Xvfb >/dev/null 2>&1 || { echo "SKIP ui_real: Xvfb is not installed (
 CC=${CC:-cc}; command -v "$CC" >/dev/null 2>&1 || CC=gcc
 command -v "$CC" >/dev/null 2>&1 || { echo "SKIP ui_real: no C compiler for the test's event injector"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/ui_real.XXXXXX") || exit 1
-XPID=""
-cleanup() { [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
+XPID=""; SPID=""
+cleanup() { [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; [ -n "$SPID" ] && kill "$SPID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 "$CC" -O1 "$D/xinject.c" -o "$T/xinject" -lX11 >"$T/cc.out" 2>&1 || { echo "SKIP ui_real: cannot build the injector (X11 headers or libX11 missing): $(head -1 "$T/cc.out")"; exit 0; }
 bad=0
@@ -154,5 +154,65 @@ if "$CC" -shared -fPIC -O1 "$T/nox.c" -o "$T/nox.so" 2>"$T/nox.err"; then
   [ "$(cat "$T/nx.out")" = "open false" ] || fail "without libX11 the program printed: $(cat "$T/nx.out")"
   grep -q "libX11" "$T/nx.err" || fail "without libX11 the reason is missing from stderr: $(cat "$T/nx.err")"
 else echo "note ui_real: the no-libX11 check was skipped (cannot build the dlopen shim)"; fi
+# two monitors: Xvfb with two screens joined by Xinerama. Xvfb puts both at 0,0; only their sizes differ.
+# screens_server <Xvfb arguments>: (re)starts a second server on a free display $M
+screens_server() {
+  [ -n "$SPID" ] && { kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; SPID=""; }
+  for i in 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95; do
+    [ -e "/tmp/.X$i-lock" ] || [ -e "/tmp/.X11-unix/X$i" ] && continue
+    Xvfb ":$i" "$@" -nolisten tcp -noreset >"$T/xvfb2.log" 2>&1 &
+    SPID=$!
+    n=0; while [ $n -lt 300 ] && [ ! -e "/tmp/.X11-unix/X$i" ] && kill -0 "$SPID" 2>/dev/null; do sleep 0.1; n=$((n+1)); done
+    if [ -e "/tmp/.X11-unix/X$i" ] && kill -0 "$SPID" 2>/dev/null; then M=$i; return 0; fi
+    kill "$SPID" 2>/dev/null; SPID=""
+  done
+  fail "Xvfb would not start with $*: $(tail -3 "$T/xvfb2.log")"; return 1
+}
+# screens_are <what> <wanted> [library to preload]
+screens_are() {
+  got=$(timeout 30 env DISPLAY=":$M" LD_PRELOAD="$3" "$T/app" screens 2>&1)
+  [ "$got" = "$2" ] || fail "u.screens() $1: expected $2, got $got"
+}
+cat >"$T/noxin.c" <<'EOC'
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <string.h>
+void* dlopen(const char* f, int m) {
+    static void* (*real)(const char*, int);
+    if (!real) real = (void* (*)(const char*, int))dlsym(RTLD_NEXT, "dlopen");
+    if (f && strstr(f, "libXinerama")) return NULL;
+    return real(f, m);
+}
+EOC
+cat >"$T/hasxin.c" <<'EOC'
+#include <dlfcn.h>
+int main(void) { return !dlopen("libXinerama.so.1", RTLD_NOW); }
+EOC
+# a desktop's work area (_NET_WORKAREA: 0,30 1024x700), set as a panel would
+cat >"$T/workarea.c" <<'EOC'
+#include <X11/Xlib.h>
+#include <X11/Xatom.h>
+int main(void) {
+    Display* d = XOpenDisplay(0);
+    long a[4] = { 0, 30, 1024, 700 };
+    if (!d) return 1;
+    XChangeProperty(d, DefaultRootWindow(d), XInternAtom(d, "_NET_WORKAREA", False), XA_CARDINAL, 32, PropModeReplace, (unsigned char*)a, 4);
+    XCloseDisplay(d);
+    return 0;
+}
+EOC
+two="-screen 0 1024x768x24 -screen 1 800x600x24 +xinerama"
+if ! { "$CC" "$T/hasxin.c" -o "$T/hasxin" -ldl && "$T/hasxin"; } >/dev/null 2>&1; then
+  echo "note ui_real: the two-monitor checks were skipped (libXinerama.so.1 is not installed, package libxinerama1)"
+elif screens_server $two; then
+  screens_are "with two monitors" "0,0,1024,768,0,0,800,600"
+  if "$CC" -shared -fPIC -O1 "$T/noxin.c" -o "$T/noxin.so" -ldl 2>"$T/noxin.err"; then
+    screens_are "without libXinerama" "0,0,1024,768" "$T/noxin.so"
+  else fail "cannot build the libXinerama shim: $(cat "$T/noxin.err")"; fi
+  if "$CC" -O1 "$T/workarea.c" -o "$T/workarea" -lX11 >"$T/cc.out" 2>&1 && DISPLAY=":$M" "$T/workarea"; then
+    screens_are "with two monitors and a work area" "0,30,1024,700,0,30,800,570"
+  else fail "cannot set the work area: $(cat "$T/cc.out")"; fi
+  screens_server -screen 0 800x600x24 +xinerama && screens_are "with one Xinerama monitor" "0,0,800,600"
+fi
 [ $bad -eq 0 ] && echo "ok   ui_real"
 exit $bad

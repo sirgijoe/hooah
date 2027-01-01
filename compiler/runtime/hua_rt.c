@@ -11811,7 +11811,40 @@ static char* be_clip_get(void) {
     return r;
 }
 
-/* the work area: _NET_WORKAREA when the desktop says it, else the whole screen */
+typedef struct { int screen_number; short x_org, y_org, width, height; } XinScr;
+
+/* The monitors from libXinerama, in its order (the main one first), each cut to the work area a (x, y, w, h) where the two
+   overlap. Returns 0, and the caller answers one screen, without the library or with fewer than two monitors. */
+static int64_t x_monitors(int64_t* out, int64_t cap, const int64_t* a) {
+    static bool tried = false;
+    static int (*active)(void*) = NULL;
+    static XinScr* (*query)(void*, int*) = NULL;
+    if (!tried) {
+        tried = true;
+        void* h = dlopen("libXinerama.so.1", 2);
+        if (h) {
+            *(void**)(void*)&active = dlsym(h, "XineramaIsActive");
+            *(void**)(void*)&query = dlsym(h, "XineramaQueryScreens");
+        }
+    }
+    if (!active || !query || !active(g_xdpy)) return 0;
+    int count = 0;
+    XinScr* m = query(g_xdpy, &count);
+    if (!m) return 0;
+    int64_t n = 0;
+    for (int i = 0; count > 1 && i < count && n + 4 <= cap; i++, n += 4) {
+        int64_t x = m[i].x_org, y = m[i].y_org, r = x + m[i].width, b = y + m[i].height;
+        int64_t l = x > a[0] ? x : a[0], t = y > a[1] ? y : a[1];
+        int64_t rr = r < a[0] + a[2] ? r : a[0] + a[2], bb = b < a[1] + a[3] ? b : a[1] + a[3];
+        if (rr > l && bb > t) { x = l; y = t; r = rr; b = bb; }
+        out[n] = x; out[n + 1] = y; out[n + 2] = r - x; out[n + 3] = b - y;
+    }
+    X.Free(m);
+    return n;
+}
+
+/* the work areas: _NET_WORKAREA (one rectangle for the whole desktop) when the desktop says it, else the whole screen;
+   with two or more monitors, one rectangle each */
 static int64_t be_screens(int64_t* out, int64_t cap) {
     if (cap < 4) return 0;
     unsigned long type = 0, n = 0, after = 0;
@@ -11825,7 +11858,9 @@ static int64_t be_screens(int64_t* out, int64_t cap) {
         }
         X.Free(data);
     }
-    return 4;
+    int64_t area[4] = { out[0], out[1], out[2], out[3] };
+    int64_t got = x_monitors(out, cap, area);
+    return got ? got : 4;
 }
 
 static bool x_is_max(unsigned long win) {
