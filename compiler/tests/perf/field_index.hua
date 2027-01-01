@@ -1,0 +1,138 @@
+// An indexed record field (`im.px[i]`) must cost about what a local (`b[i]`) costs: typed code borrows the field and takes no reference.
+// Each line times the field loop against the local loop, best of 3, and fails above 3 times (a ratio, never a time). run: run.sh
+data Img
+    w Int
+    px Buffer
+    xs [Int]
+    bs Bytes
+end
+
+data Outer
+    b Img
+end
+
+rule check(name Text, field_ms Int, local_ms Int, field_sum Int, local_sum Int) Text
+    if field_sum != local_sum
+        return f"FAIL {name}: field loop gave {field_sum}, local loop {local_sum}"
+    end
+    if field_ms > 3 * local_ms
+        return f"FAIL {name}: field loop more than 3 times the local loop ({field_ms} ms against {local_ms} ms)"
+    end
+    f"ok {name}"
+end
+
+rule total(b Buffer) Int
+    t = 0
+    each i from 0..b.len
+        t += b[i]
+    end
+    t
+end
+
+rule main(sys)
+    xs = [Int]()
+    each i from 0..1000
+        xs.add(i % 7)
+    end
+    src = Buffer(1000)
+    each i from 0..1000
+        src[i] = i % 251
+    end
+    bs = src.to_bytes
+    im = Img(1000, Buffer(1000), xs, bs)
+    o = Outer(Img(1000, Buffer(1000), xs, bs))
+    px = Buffer(1000)
+    n = 40000000
+    // field read, local read, field write, local write, nested read, nested write, field `+=`, local `+=`, list, local list, bytes, local bytes
+    best = [999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999]
+    sums = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    each round from 0..3
+        each i from 0..1000
+            im.px[i] = i % 251
+            o.b.px[i] = i % 251
+            px[i] = i % 251
+        end
+        at = [sys.clock.now_ms]
+        s = 0
+        each i from 0..n
+            s = s + im.px[i % 1000]
+        end
+        sums[0] = s
+        at.add(sys.clock.now_ms)
+        s = 0
+        each i from 0..n
+            s = s + px[i % 1000]
+        end
+        sums[1] = s
+        at.add(sys.clock.now_ms)
+        each i from 0..n
+            im.px[i % 1000] = (i + round) % 256
+        end
+        at.add(sys.clock.now_ms)
+        each i from 0..n
+            px[i % 1000] = (i + round) % 256
+        end
+        at.add(sys.clock.now_ms)
+        sums[2] = total(im.px)
+        sums[3] = total(px)
+        s = 0
+        each i from 0..n
+            s = s + o.b.px[i % 1000]
+        end
+        sums[4] = s
+        at.add(sys.clock.now_ms)
+        each i from 0..n
+            o.b.px[i % 1000] = (i + round) % 256
+        end
+        at.add(sys.clock.now_ms)
+        sums[5] = total(o.b.px)
+        each i from 0..n
+            im.px[i % 1000] += 0
+        end
+        at.add(sys.clock.now_ms)
+        each i from 0..n
+            px[i % 1000] += 0
+        end
+        at.add(sys.clock.now_ms)
+        sums[6] = total(im.px)
+        sums[7] = total(px)
+        s = 0
+        each i from 0..n
+            s = s + im.xs[i % 1000]
+        end
+        sums[8] = s
+        at.add(sys.clock.now_ms)
+        s = 0
+        each i from 0..n
+            s = s + xs[i % 1000]
+        end
+        sums[9] = s
+        at.add(sys.clock.now_ms)
+        s = 0
+        each i from 0..n
+            s = s + im.bs[i % 1000]
+        end
+        sums[10] = s
+        at.add(sys.clock.now_ms)
+        s = 0
+        each i from 0..n
+            s = s + bs[i % 1000]
+        end
+        sums[11] = s
+        at.add(sys.clock.now_ms)
+        each k from 0..12
+            ms = at[k + 1] - at[k]
+            if ms < best[k]
+                best[k] = ms
+            end
+        end
+    end
+    // timed: 0 read, 1 local read, 2 write, 3 local write, 4 nested read, 5 nested write, 6 `+=`, 7 local `+=`, 8 list, 9 local, 10 bytes, 11 local
+    sys.print(check("field read", best[0], best[1], sums[0], sums[1]))
+    sys.print(check("field write", best[2], best[3], sums[2], sums[3]))
+    sys.print(check("field of a field read", best[4], best[1], sums[4], sums[1]))
+    sys.print(check("field of a field write", best[5], best[3], sums[5], sums[3]))
+    sys.print(check("field add-assign", best[6], best[7], sums[6], sums[7]))
+    sys.print(check("List field", best[8], best[9], sums[8], sums[9]))
+    sys.print(check("Bytes field", best[10], best[11], sums[10], sums[11]))
+end

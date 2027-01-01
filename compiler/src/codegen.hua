@@ -3512,14 +3512,34 @@ end
 
 // `buf[i] = x` and `buf[i] += x`: the value first, then the place, as for a list.
 rule _emit_buffer_store(ctx EmitCtx, base_id Int, idx_id Int, op Text, val Int, indent Text) Text
-    be = _emit_expr(ctx, base_id)
+    // `rec.px[i] = x` only indexes the field, so it is borrowed: no reference is taken and no temporary made. The index then goes first, into
+    // a local, so that nothing runs between the borrow and the write; an index that is not pure could replace the field, and keeps its own.
+    field = false
+    when ctx.prog.exprs[base_id].kind
+        ast.EField(_, _) => field = true
+        _ => _ = 0
+    end
+    borrow = field and not ctx.verify and _pure_expr(ctx, idx_id)
+    be = ""
+    if borrow
+        be = _emit_borrowed(ctx, base_id)
+    else
+        be = _emit_expr(ctx, base_id)
+    end
     ie = _int_arg(ctx, idx_id)
     ve = _int_arg(ctx, val)
     if op == "="
+        if borrow
+            return f"{indent}{{ int64_t _bx = {ve}; int64_t _bi = {ie}; huaT_buffer_put({be}, _bi, _bx); }}\n"
+        end
         return f"{indent}{{ int64_t _bx = {ve}; huaT_buffer_put({be}, {ie}, _bx); }}\n"
     end
     opfn = {"+=": "huaT_iadd", "-=": "huaT_isub", "*=": "huaT_imul"}.get(op).or("huaT_iadd")
-    f"{indent}{{ int64_t _bx = {ve}; HuaVal _bb = {be}; int64_t _bi = {ie}; huaT_buffer_put(_bb, _bi, {opfn}(huaT_buffer_at(_bb, _bi), _bx)); }}\n"
+    place = f"HuaVal _bb = {be}; int64_t _bi = {ie};"
+    if borrow
+        place = f"int64_t _bi = {ie}; HuaVal _bb = {be};"
+    end
+    f"{indent}{{ int64_t _bx = {ve}; {place} huaT_buffer_put(_bb, _bi, {opfn}(huaT_buffer_at(_bb, _bi), _bx)); }}\n"
 end
 
 // Does expression `id` have an unboxed form? Every case checks the exact scalar types of the node and of its operands.
