@@ -12,7 +12,9 @@
 # A suite fails when its run.sh exits non-zero or prints a line starting with FAIL (the rule of tools/run_winsuites.ps1). A suite
 # marked `must` in suites.txt also fails when it prints a line starting with SKIP (the program it needs is missing, so nothing was
 # tested). A suite marked `linux` runs only on Linux. A SKIP line of any other suite is shown on its line.
-# HUA_SUITES_FILE names another list and HUA_SUITES_DIR another folder of suites (tools/test_run_suites.sh uses both).
+# HUA_STRICT_SKIPS=1 (the local pre-push check): a suite also fails when it says it left something out that GitHub's runners do test, and
+# a program they have and this system lacks fails the run. tools/skips.txt lists both; --allow-skip then has no effect.
+# HUA_SUITES_FILE names another list and HUA_SUITES_DIR another folder of suites (tools/test_run_suites.sh uses both), HUA_SKIPS_FILE another skips.txt.
 # The output of a failing suite is printed in full under its line; every suite's output is also in build/suites/<name>.log.
 # Exit 0: no suite failed. 1: at least one failed. 2: usage error, an unknown group, or a listed suite with no run.sh.
 ROOT=$(cd "$(dirname "$0")/.." && pwd) || exit 2
@@ -41,6 +43,8 @@ for g in $WANT; do
   awk -v g="$g" '$1 == g { found = 1 } END { exit found ? 0 : 1 }' "$LIST" || { echo "run_suites: no group \`$g\` in $LIST" >&2; exit 2; }
 done
 OS=$(uname -s)
+STRICT=${HUA_STRICT_SKIPS:-}; SKIPS=${HUA_SKIPS_FILE:-tools/skips.txt}
+case "$OS" in Darwin) SYS=macos ;; Linux) SYS=linux ;; *) SYS=windows ;; esac
 OUT=build/suites; mkdir -p "$OUT"
 tr -d '\r' <"$LIST" >"$OUT/.list"   # a checkout with CRLF line ends reads the same
 ran=0; nfail=0; nskip=0; failed=""; skipped=""
@@ -56,6 +60,21 @@ while read -r group flags name desc; do
   case ",$flags," in *,alone,*) ;; *) echo "$name" >>"$OUT/.pool" ;; esac
 done <"$OUT/.list"
 [ $ONLYLIST -eq 1 ] && exit 0
+lacks=""
+if [ -n "$STRICT" ]; then
+  [ -f "$SKIPS" ] || { echo "run_suites: missing $SKIPS" >&2; exit 2; }
+  ALLOW=0; tr -d '\r' <"$SKIPS" >"$OUT/.skips"
+  for p in $(awk -v s="$SYS" '$1 == "need" && ($2 == s || $2 == "all") { print $3 }' "$OUT/.skips"); do command -v "$p" >/dev/null 2>&1 || lacks="$lacks $p"; done
+fi
+# the lines of log $2 in which suite $1 says it left something out: the first that tools/skips.txt does not allow, or with $3 = gap
+# those it calls a gap
+left_out() {
+  awk -v sys="$SYS" -v s="$1" -v gaps="$3" '
+    NR == FNR { if (($1 == "allow" || $1 == "gap") && ($2 == sys || $2 == "all") && ($3 == s || $3 == "*")) { k = $1; sub(/^[a-z]+ +[^ ]+ +[^ ]+ +/, ""); ok[++n] = $0; gap[n] = k == "gap" } next }
+    !(/^(SKIP|skip )/ || (/^note/ && /skipped|not installed|not available|NotAvailable|NOT tested|not run|left out|cannot be made|checked only/)) { next }
+    { for (i = 1; i <= n; i++) if (index($0, ok[i])) { if (gaps && gap[i]) print "SKIP " s ": tested on GitHub only: " $0; next }
+      if (!gaps) { print; exit } }' "$OUT/.skips" "$2"
+}
 # one suite: its output in <name>.log, its exit code and seconds in <name>.res
 cat >"$OUT/.one" <<'END'
 t0=$(date +%s)
@@ -78,7 +97,12 @@ while read -r flags name desc; do
     esac
   else state="ok"
   fi
+  if [ -n "$STRICT" ]; then
+    lo=$(left_out "$name" "$log" ""); gp=$(left_out "$name" "$log" gap)
+    case "$state" in FAILED*) ;; *) [ -n "$lo" ] && state="FAILED (left out here, and GitHub's runners test it: $lo)" ;; esac
+  fi
   printf '%-18s %-5s %s\n' "$name" "${secs}s" "$state${desc:+   [$desc]}"
+  [ -n "$STRICT" ] && [ -n "$gp" ] && { echo "$gp"; [ -n "$LOG" ] && echo "$gp" >>"$LOG"; }
   [ -n "$LOG" ] && { echo "== $name: ${state%%: SKIP*}"; cat "$log"; } >>"$LOG"
   case "$state" in
     FAILED*) nfail=$((nfail + 1)); failed="$failed $name"; [ $QUIET -eq 0 ] && sed 's/^/    /' "$log"
@@ -87,6 +111,7 @@ while read -r flags name desc; do
     *) [ $VERBOSE -eq 1 ] && sed 's/^/    /' "$log" ;;
   esac
 done <"$OUT/.todo"
+if [ -n "$lacks" ]; then nfail=$((nfail + 1)); failed="$failed programs-missing"; echo "FAILED: GitHub's runners have these programs and this system does not:$lacks"; fi
 if [ $nfail -gt 0 ]; then sum="SUITES: FAIL ($ran run, $nfail failed:$failed${skipped:+; skipped:$skipped})"; else sum="SUITES: PASS ($ran run, 0 failed${skipped:+; $nskip skipped:$skipped})"; fi
 echo "$sum"; [ -n "$LOG" ] && echo "$sum" >>"$LOG"
 [ $nfail -eq 0 ]

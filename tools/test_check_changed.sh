@@ -24,25 +24,45 @@ echo 'shift 2; echo "manifest got: $(cut -d" " -f2 "$1" | tr "\n" " ")"; [ ! -f 
 printf '%s\n' 'param([int]$j, [string]$Manifest)' 'Write-Output ("manifest got: " + ((Get-Content $Manifest | ForEach-Object { ($_ -split " ")[1] }) -join " ") + " ")' 'if (Test-Path red) { exit 1 }' >"$R/tools/run_manifest.ps1"
 echo x >"$R/compiler/runtime/hua_rt.c"
 echo build/ >"$R/.gitignore"
+# a stand-in compiler: its "C" is the source in capitals; the pin of a plugin is a copy of its source; the budget is over when `over` exists
+mkdir -p "$R/bin" "$R/compiler/bootstrap"
+echo "rule main" >"$R/compiler/src/main.hua"; echo "RULE MAIN" >"$R/compiler/bootstrap/hua.c"
+printf 'a\n' >"$R/plugins/foo/a.c"; printf 'a\n' >"$R/plugins/foo/pin"
+if [ $WIN -eq 1 ]; then X=bin/hua.exe; else X=bin/hua; fi
+printf '%s\n' '#!/bin/sh' '[ "$1" = build ] && tr a-z A-Z <"$2" >"$3"' >"$R/$X"; chmod +x "$R/$X"
+echo 'case "$2" in *ship*) cp "$4/plugins/foo/a.c" "$4/plugins/foo/pin" ;; *budget*) [ "$4" = --no-timing ] || exit 9; echo "budget ran"; [ ! -f over ] ;; esac' >"$R/hua.sh"
+printf '@sh hua.sh %%*\r\n@exit /b %%errorlevel%%\r\n' >"$R/hua.cmd"
 g() { git -C "$R" -c user.name=t -c user.email=t@t -c core.autocrlf=false "$@" >/dev/null 2>&1; }
 g init && g add -A && g commit -m base && g update-ref refs/remotes/origin/main HEAD || { echo "FAIL check_changed: no stand-in repository"; exit 1; }
 run() { sh "$R/tools/check_changed.sh" "$@" >"$T/o" 2>&1; rc=$?; }
 has() { grep -Fq -- "$1" "$T/o"; }
+ran() { grep -Eq "^(PASS )?$1( |\$)" "$T/o"; }   # its own output (Windows) or its line from run_suites.sh, which shows output only of a failing suite
 
 run; [ $rc -eq 0 ] && has 'CHANGED: PARTIAL, nothing ran' || bad "no change (exit $rc)"
 # a committed change and a new file, found through git; the suites and fixtures run
 echo y >"$R/compiler/tests/sha/a.hua"; g add -A; g commit -m one
 echo z >"$R/plugins/foo/new.hua"
-run; [ $rc -eq 0 ] && has 'suites (1): sha' && has 'PASS sha' && has 'manifest got: compiler/tests/sha/a.hua plugins/foo/t.hua ' || bad "git change (exit $rc)"
+run; [ $rc -eq 0 ] && has 'suites (1): sha' && ran sha && has 'manifest got: compiler/tests/sha/a.hua plugins/foo/t.hua ' || bad "git change (exit $rc)"
 has 'SUITES: PARTIAL, no failure' && has 'CHANGED: PARTIAL, no failure in what ran' || bad "no PARTIAL line"
 grep -Eq '^(WIN)?SUITES: PASS|CHANGED: PASS' "$T/o" && bad "a partial run says PASS"
-has 'PASS cell' && bad "an unrelated suite ran"
+ran cell && bad "an unrelated suite ran"
 # a failing fixture runner and a failing suite fail the run
 : >"$R/red"; run compiler/tests/cell/b.hua; [ $rc -eq 1 ] && has 'CHANGED: FAIL (failed: manifest)' || bad "failing fixtures (exit $rc)"
 rm "$R/red"
 echo 'echo FAIL sha: boom' >"$R/compiler/tests/sha/run.sh"; echo "Write-Output 'FAIL sha: boom'" >"$R/compiler/tests/sha/run.ps1"
 run compiler/tests/sha/a.hua; [ $rc -eq 1 ] && has 'CHANGED: FAIL (failed: suites)' || bad "failing suite (exit $rc)"
+echo 'echo PASS sha' >"$R/compiler/tests/sha/run.sh"; echo "Write-Output 'PASS sha'" >"$R/compiler/tests/sha/run.ps1"
+# a stale file fails any change: the seed, a plugin's pin, a size over its limit
+run docs/x.md; [ $rc -eq 0 ] && has 'ok   seed' && has 'ok   plugin pins' && has 'budget ran' || bad "nothing stale (exit $rc)"
+echo "rule other" >"$R/compiler/src/main.hua"; run docs/x.md; [ $rc -eq 1 ] && has 'CHANGED: FAIL (failed: seed)' || bad "a stale seed (exit $rc)"
+echo "rule main" >"$R/compiler/src/main.hua"
+echo b >"$R/plugins/foo/a.c"; run docs/x.md; [ $rc -eq 1 ] && has 'CHANGED: FAIL (failed: plugin-pins)' || bad "a stale pin (exit $rc)"
+[ "$(cat "$R/plugins/foo/pin")" = a ] || bad "the check changed the plugin"
+echo a >"$R/plugins/foo/a.c"
+: >"$R/over"; run docs/x.md; [ $rc -eq 1 ] && has 'CHANGED: FAIL (failed: budget)' || bad "over a size limit (exit $rc)"
+rm "$R/over"
 # the map
+run --list .github/workflows/ci.yml; has 'tool tests: tools/test_ci_cover.sh' || bad "a workflow does not run the coverage check"
 run --list compiler/src/mcp.hua compiler/bootstrap/hua.c
 [ $rc -eq 0 ] && has 'suites (2): mcp_confine mcp_parity' || bad "mcp.hua with its seed"
 has 'listed only' || bad "--list ran something"

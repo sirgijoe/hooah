@@ -1,20 +1,29 @@
 #!/bin/sh
 # One pass/fail for Hooah: seed fixpoint, manifest, runtime-fault probes, pending (expected-failing) fixtures.
-# Usage: sh tools/gate [-j N]   Prints only a short summary; full logs go to build/gate.log.
+# Usage: sh tools/gate [-j N] [--part checks|suites|manifest]   Prints only a short summary; full logs go to build/gate.log.
+# --part runs one of the three groups .github/workflows/ci.yml splits its jobs into; tools/prepush.ps1 runs them side by side.
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
-J=${2:-4}; LOG=build/gate.log; mkdir -p build; : > "$LOG"; FAIL=0
+J=4; PART=all
+while [ $# -gt 0 ]; do
+  case "$1" in -j) J=$2; shift ;; --part) PART=$2; shift ;; *) echo "usage: sh tools/gate [-j N] [--part checks|suites|manifest]" >&2; exit 2 ;; esac; shift
+done
+case "$PART" in checks|suites|manifest|all) ;; *) echo "gate: no part \`$PART\`" >&2; exit 2 ;; esac
+part() { [ "$PART" = all ] || [ "$PART" = "$1" ]; }
+LOG=build/gate.log; mkdir -p build; : > "$LOG"; FAIL=0
 step() { printf '%-28s' "$1"; shift; t=$(date +%s); if "$@" >>"$LOG" 2>&1; then r=ok; else r=FAILED; FAIL=1; fi; echo "$r $(($(date +%s) - t))s"; }
 step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
 # The manifest runs beside the checks below, which write nothing it reads; its log and line are added after them.
 # Not beside the suites: the suite list check writes build/suites, and a suite marked `alone` needs the machine.
-M=build/gate.manifest
-( LOG=$M.log; : >"$LOG"; FAIL=0; step "run_manifest" sh tools/run_manifest.sh -j "$J"; exit $FAIL ) >"$M.line" 2>&1 &
-MPID=$!
-# every script a GitHub workflow runs must be run here too (ci-windows.yml's by tools/prepush.ps1)
-step "covers what GitHub runs"  sh -c 'r=0; pat="(compiler/tests|tools)/[A-Za-z0-9_/]+[.](sh|ps1|hua)"; for s in $(grep -oE "$pat" .github/workflows/ci.yml | sort -u); do cat tools/gate tools/prepush.ps1 | grep -qF "$s" || { echo "NOT CHECKED here, ci.yml runs $s"; r=1; }; done; for s in $(grep -oE "$pat" .github/workflows/ci-windows.yml | sort -u); do tr "\\\\" "/" <tools/prepush.ps1 | grep -qF "$s" || { echo "NOT CHECKED here, ci-windows.yml runs $s"; r=1; }; done; exit $r'
+M=build/gate.manifest; MPID=""
+part manifest && { ( LOG=$M.log; : >"$LOG"; FAIL=0; step "run_manifest" sh tools/run_manifest.sh -j "$J"; exit $FAIL ) >"$M.line" 2>&1 & MPID=$!; }
+if part checks; then
+# every command .github/workflows/ci.yml runs must be run here too, with the same flags and environment
+step "covers what GitHub runs"  sh tools/ci_cover.sh
+step "that check itself"        sh tools/test_ci_cover.sh
 step "launcher checks"         sh tools/test_hua_sh.sh
 step "suite list is complete"   sh tools/test_run_suites.sh
+step "check of a change"        sh tools/test_check_changed.sh
 # a Mac without `timeout` uses a shell function of that name, and there VAR=x in front of it stays set afterwards
 step "no VAR=x before timeout"  sh -c '! grep -nE "(^|[;&|])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^ ;]* +)+timeout " $(grep -lF "|| timeout()" compiler/tests/*/run.sh)'
 step "repo language policy"    sh hua.sh run tools/check_lang_policy.hua
@@ -22,18 +31,18 @@ step "compiler strict check"   sh hua.sh check --strict compiler/src/main.hua
 step "compiler sources formatted" sh -c 'for f in compiler/src/*.hua; do sh hua.sh fmt "$f" --check || exit 1; done'
 step "strict check, every .hua file" sh hua.sh run tools/check_repo_hua.hua
 step "unicode data byte-identical" sh -c 'sh hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_gate.bin 17.0.0 && cmp -s plugins/unicode/data/unidata.bin build/unidata_gate.bin && rm -f build/unidata_gate.bin'
-wait $MPID || FAIL=1
-cat "$M.log" >>"$LOG"; cat "$M.line"
+fi
+if [ -n "$MPID" ]; then wait $MPID || FAIL=1; cat "$M.log" >>"$LOG"; cat "$M.line"; fi
 # every suite in tools/suites.txt, the same list and script CI runs; prints a line each and logs their output
 P=$J; [ "$P" -gt 8 ] && P=8
-sh tools/run_suites.sh -q --allow-skip --log "$LOG" -j "$P" || FAIL=1
+part suites && { sh tools/run_suites.sh -q --allow-skip --log "$LOG" -j "$P" || FAIL=1; }
 # Sizes and speed against the fixed start, Dec 23 (tools/budgets.tsv). Last, so nothing else runs while it times.
 # Timing is skipped when CI is set; by hand: sh hua.sh run tools/budget.hua -- --no-timing
-step "size and speed budgets"   sh hua.sh run tools/budget.hua
+part checks && step "size and speed budgets"   sh hua.sh run tools/budget.hua
 grep -E '^(over:|note: NOT CHECKED)' "$LOG"
-if [ -f compiler/pending/PENDING.txt ]; then
+if part manifest && [ -f compiler/pending/PENDING.txt ]; then
   r=$(sh tools/run_manifest.sh -j "$J" compiler/pending/PENDING.txt 2>&1 | tail -n 1); echo "$r" >>"$LOG"
   echo "pending (expected to fail)  $r"
 fi
 tail -n 1 "$LOG" >/dev/null
-[ $FAIL -eq 0 ] && echo "GATE: PASS" || { echo "GATE: FAIL (see build/gate.log)"; exit 1; }
+[ $FAIL -eq 0 ] && echo "GATE: PASS$([ "$PART" = all ] || echo " (part $PART)")" || { echo "GATE: FAIL (see build/gate.log)"; exit 1; }

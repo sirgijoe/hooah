@@ -1,0 +1,55 @@
+# What the local pre-push check (tools/prepush.ps1) may leave out, because GitHub's runners leave it out too. With HUA_STRICT_SKIPS set,
+# tools/run_suites.sh and tools/run_winsuites.ps1 fail a suite that says it skipped something (a line starting with SKIP or `skip`, or a
+# `note` line that says skipped, not installed, NOT tested, ...), unless a line here allows it. Without the variable this file is unused.
+#   allow <system> <suite> <text>    the line may be printed when it contains <text>
+#   need  <system> <program>         GitHub's runner has it, so its absence here fails the run (some suites leave parts out silently)
+#   gap   <system> <suite> <text>    as `allow`, but GitHub does test it: the pre-push check names it among what was skipped
+# <system> is linux, macos, windows or all; <suite> may be *.
+
+need linux openssl
+need linux python3
+need macos openssl
+need macos python3
+need windows python
+need linux cc
+need linux clang
+need linux nm
+need linux tar
+need linux base64
+need linux nc
+need linux perl
+need linux setfacl
+need linux Xvfb
+need linux setxkbmap
+need macos cc
+need macos nm
+need macos tar
+need macos base64
+need macos nc
+need macos perl
+need windows tar
+
+# no runner has the bundled compiler (zig); the Linux size budgets are checked with it in a step of their own
+allow all * the bundled compiler is not installed
+allow all toolchain_select real bundled compiler not installed
+# not on GitHub's runners
+allow all * strace is not installed
+allow all * strace not installed
+allow macos events the window part (Linux only)
+allow macos events ring_race (no thread sanitizer here)
+allow macos plugin_window Linux only
+allow macos sound_caps the audit part (Linux with nm)
+# the suites use the sanitizers on Linux only
+allow macos crypto_plugin sanitizers not available here
+# a Python package no runner installs
+allow all image_plugin Pillow is not installed
+# over ssh the keychain stays locked
+gap macos secrets_plugin the real store was NOT tested here
+# no runner has a running secret store (no desktop session)
+allow linux secrets_plugin NotAvailable:
+# GitHub has gcc, this PC does not: prepush.ps1 runs the suite once more with the bundled compiler in gcc's place
+allow windows rtcache behaviour: no gcc, clang or bundled zig cc
+# GitHub's runner may make symbolic links; a Windows user may only with Developer Mode on (Settings, System, For developers)
+gap windows reparse_win symbolic links cannot be made here
+gap windows apps_bugs1 no right to make a symbolic link here
+gap windows mcp_confine this user cannot make links to files

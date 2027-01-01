@@ -7,6 +7,8 @@
 #   --base REF  compare with REF instead of origin/main
 #   file ...    use these paths as the changed files instead of asking git
 # On Windows (Git Bash) it runs the run.ps1 suites of tools/run_winsuites.ps1, elsewhere the run.sh suites of tools/suites.txt.
+# Any change also gets the cheap checks that a stale file fails: the C seed is what the compiler sources give, the plugins' pins and
+# plugins/CHECKED.json match their files, and nothing is over its size limit (tools/budget.hua --no-timing).
 # A compiler or runtime file with no entry in the map below means everything runs. bin/hua is not rebuilt: rebuild first.
 # Exit 0: nothing that ran failed. 1: something failed. 2: usage error, or git could not say what changed.
 ROOT=$(cd "$(dirname "$0")/.." && pwd) || exit 2
@@ -82,6 +84,9 @@ while IFS= read -r f; do
       fixtures "compiler/tests/${p}_plugin/" && got=0
       naming "plugins/$p" && got=0
       [ $got -eq 0 ] || none "$f" ;;
+    .github/workflows/*) echo tools/test_ci_cover.sh >>"$W/self" ;;
+    tools/ci_cover.*|tools/gate|tools/prepush.ps1) echo tools/test_ci_cover.sh >>"$W/self" ;;
+    tools/skips.txt) echo tools/test_run_suites.sh >>"$W/self" ;;
     examples/*) fixtures "$f" || fixtures "${f%/*}/" || none "$f" ;;
     tools/suites.txt|tools/run_suites.sh) echo tools/test_run_suites.sh >>"$W/self" ;;
     tools/*)
@@ -121,6 +126,7 @@ fi
 [ -s "$W/self" ] && echo "tool tests: $(tr '\n' ' ' <"$W/self")"
 [ -s "$W/elsewhere" ] && echo "NOT run on this system (no such suite here): $(tr '\n' ' ' <"$W/elsewhere")"
 [ -s "$W/uncovered" ] && echo "NOT covered by any test known here: $(tr '\n' ' ' <"$W/uncovered")"
+[ -s "$W/files" ] && echo "stale files: seed, plugin pins, size budgets"
 [ $LIST -eq 1 ] && { echo "CHANGED: PARTIAL (listed only, nothing ran)"; exit 0; }
 
 if [ $WIN -eq 1 ]; then BIN=bin/hua.exe; else BIN=bin/hua; fi
@@ -138,7 +144,25 @@ step() {
   { "$@" 2>&1; echo $? >"$W/rc"; } | sed 's/^\(WIN\)\{0,1\}SUITES: PASS/\1SUITES: PARTIAL, no failure/'
   [ "$(cat "$W/rc")" -eq 0 ] || bad="$bad $name"
 }
+hua() { if [ $WIN -eq 1 ]; then ./hua.cmd "$@"; else sh hua.sh "$@"; fi; }
+seed() {
+  rm -f "$W/seed.c"
+  "./$BIN" build compiler/src/main.hua "$W/seed.c" && cmp "$W/seed.c" compiler/bootstrap/hua.c && { echo "ok   seed"; return 0; }
+  echo "FAIL seed: compiler/bootstrap/hua.c is not what $BIN makes of compiler/src (rebuild, then update the seed)"; return 1
+}
+# the pins are made anew in a copy
+pins() {
+  rm -rf "$W/ship"; mkdir -p "$W/ship" && cp -r bin plugins "$W/ship/" && hua run tools/ship_plugins.hua -- "$W/ship" && diff -rq plugins "$W/ship/plugins"; r=$?
+  rm -rf "$W/ship"
+  [ $r -eq 0 ] && echo "ok   plugin pins" || echo "FAIL plugin pins: stale (sh tools/ship_plugins.sh . makes them anew)"
+  return $r
+}
 ps() { powershell -NoProfile -ExecutionPolicy Bypass -File "$@"; }
+if [ -s "$W/files" ]; then
+  step seed seed
+  step plugin-pins pins
+  step budget hua run tools/budget.hua -- --no-timing
+fi
 while read -r t; do step "$t" sh "$t"; done <"$W/self"
 if [ $EVERY -eq 1 ]; then
   if [ $WIN -eq 1 ]; then

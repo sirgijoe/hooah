@@ -53,6 +53,7 @@ PERM_PYTHON_SCRIPTS = [
     "compiler/tests/toolchain_select/run.sh",
     "score_models.ps1",
     "tools/bench_typed.sh",
+    "tools/prepush.ps1",                       // prints the version the tests will find
     "tools/run_manifest.ps1",
     "tools/run_manifest.sh",
     "tools/test_hua_sh.sh",

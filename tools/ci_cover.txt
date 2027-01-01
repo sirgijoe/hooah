@@ -1,0 +1,31 @@
+# Every command that .github/workflows/ci.yml runs, and where the local check runs the same one. tools/ci_cover.sh (a step of
+# tools/gate) fails when ci.yml has a command, an environment variable or a system that is not here word for word, or when the local
+# text is no longer in its file. So a changed flag on either side has to be looked at. (ci-windows.yml needs no list:
+# tools/prepush.ps1 reads its steps from the file and runs them as they are.)
+# Three fields between ` => `: the line of ci.yml, the local file, text in that file. Several lines for one command: all must hold.
+os: [ubuntu-latest, macos-latest] => tools/prepush.ps1 => $linux = @(Start-Linux "checks" 0; Start-Linux "suites" 1; Start-Linux "manifest" 2)
+os: [ubuntu-latest, macos-latest] => tools/prepush.ps1 => $macJob = Start-Mac
+group: [checks, suites, manifest] => tools/gate => checks|suites|manifest|all) ;;
+runs-on: ${{ matrix.os }} => tools/prepush.ps1 => $macJob = Start-Mac
+runs-on: ubuntu-latest => tools/prepush.ps1 => $linuxSan = Start-LinuxSanitize
+sh ./bootstrap.sh => tools/gate => sh bootstrap.sh
+sh ./bootstrap.sh => tools/prepush.ps1 => sh ./bootstrap.sh
+cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c => tools/gate => cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c
+sh ./tools/test_hua_sh.sh => tools/gate => sh tools/test_hua_sh.sh
+sh ./hua.sh run tools/check_lang_policy.hua => tools/gate => sh hua.sh run tools/check_lang_policy.hua
+sh tools/test_run_suites.sh => tools/gate => sh tools/test_run_suites.sh
+sh ./hua.sh check --strict compiler/src/main.hua => tools/gate => sh hua.sh check --strict compiler/src/main.hua
+for f in compiler/src/*.hua; do sh ./hua.sh fmt "$f" --check || exit 1; done => tools/gate => for f in compiler/src/*.hua; do sh hua.sh fmt "$f" --check || exit 1; done
+sh ./hua.sh run tools/check_repo_hua.hua => tools/gate => sh hua.sh run tools/check_repo_hua.hua
+sh ./hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_ci.bin 17.0.0 => tools/gate => sh hua.sh run plugins/unicode/tools/gen_data.hua -- plugins/unicode/tools/ucd build/unidata_gate.bin 17.0.0
+cmp -s plugins/unicode/data/unidata.bin build/unidata_ci.bin => tools/gate => cmp -s plugins/unicode/data/unidata.bin build/unidata_gate.bin
+rm -f build/unidata_ci.bin => tools/gate => rm -f build/unidata_gate.bin
+sh tools/run_suites.sh -j 4 main => tools/gate => sh tools/run_suites.sh -q --allow-skip --log "$LOG" -j "$P"
+sh tools/run_suites.sh -j 4 main => tools/prepush.ps1 => [int]$LinuxJ = 4, [int]$MacJ = 4
+sh tools/run_suites.sh -j 4 main => tools/prepush.ps1 => sh tools/run_suites.sh -j $MacJ main
+sudo apt-get update && sudo apt-get install -y xvfb libx11-dev libxtst6 postgresql => tools/prepush.ps1 => export HUA_STRICT_SKIPS=1
+sh tools/run_suites.sh window keys postgres => tools/gate => sh tools/run_suites.sh -q --allow-skip --log "$LOG" -j "$P"
+sh ./hua.sh run tools/budget.hua -- --no-timing => tools/gate => sh hua.sh run tools/budget.hua
+sh ./hua.sh run tools/budget.hua -- --no-timing => tools/prepush.ps1 => sh hua.sh run tools/budget.hua -- --no-timing
+sh ./tools/run_manifest.sh -j 4 => tools/gate => sh tools/run_manifest.sh -j "$J"
+sh ./tools/proof/sanitize.sh 12 => tools/prepush.ps1 => sh tools/proof/sanitize.sh 12

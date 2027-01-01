@@ -5,7 +5,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
 T=$(mktemp -d "${TMPDIR:-/tmp}/run_suites.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 # on GitHub this is set, and the stand-in suites' failures would print as annotations; case 1c sets it itself
-unset GITHUB_ACTIONS
+unset GITHUB_ACTIONS HUA_STRICT_SKIPS HUA_SKIPS_FILE
 fail=0
 bad() { echo "FAIL run_suites: $1"; fail=1; }
 mk() { mkdir -p "$T/s/$1"; printf '%s\n' "$2" >"$T/s/$1/run.sh"; }
@@ -59,6 +59,22 @@ run b
 [ $rc -eq 1 ] && grep -Eq '^skips +[0-9]+s +FAILED \(it skipped: SKIP skips: no such program\)' "$T/o" || bad "group b: a skipped \`must\` suite passed (exit $rc): $(tr '\n' '|' <"$T/o")"
 run --allow-skip b
 [ $rc -eq 0 ] && grep -Eq '^skips +[0-9]+s +SKIPPED' "$T/o" && grep -Fxq 'SUITES: PASS (1 run, 0 failed; 1 skipped: skips)' "$T/o" || bad "group b --allow-skip (exit $rc): $(tr '\n' '|' <"$T/o")"
+# 3b. with HUA_STRICT_SKIPS a part left out fails, unless skips.txt allows it on this system; so does a program GitHub has and this system lacks
+mk quiet 'echo "note quiet: thing is not installed; that check is skipped"; echo "PASS quiet"'
+mk plain 'echo "note plain: the picture takes 5 KiB"; echo "PASS plain"'
+printf '%s\n' 'q - quiet x' 'n - plain x' >"$T/list3"
+case "$(uname -s)" in Darwin) me=macos; other=linux ;; Linux) me=linux; other=macos ;; *) me=windows; other=linux ;; esac
+strict() { printf '%s\n' "$1" >"$T/skips"; HUA_STRICT_SKIPS=1 HUA_SKIPS_FILE="$T/skips" HUA_SUITES_FILE="$T/list3" HUA_SUITES_DIR="$T/s" sh tools/run_suites.sh --allow-skip $2 >"$T/o" 2>&1; rc=$?; }
+strict "need $me sh" q;                       [ $rc -eq 1 ] && grep -Eq '^quiet .*FAILED \(left out here' "$T/o" || bad "strict: a note about a part left out passed (exit $rc): $(tr '\n' '|' <"$T/o")"
+strict "allow $other quiet not installed" q;  [ $rc -eq 1 ] || bad "strict: a line for another system allowed it"
+strict "allow $me plain not installed" q;     [ $rc -eq 1 ] || bad "strict: a line for another suite allowed it"
+strict "allow $me quiet thing is not installed" q; [ $rc -eq 0 ] || bad "strict: an allowed note failed: $(tr '\n' '|' <"$T/o")"
+strict "allow all * not installed" q;         [ $rc -eq 0 ] || bad "strict: \`all *\` did not allow it: $(tr '\n' '|' <"$T/o")"
+strict "gap $me quiet thing is not installed" q; [ $rc -eq 0 ] && grep -q 'SKIP quiet: tested on GitHub only: note quiet' "$T/o" || bad "strict: a known gap is not named: $(tr '\n' '|' <"$T/o")"
+strict "need $me sh" n;                       [ $rc -eq 0 ] || bad "strict: a note that skips nothing failed: $(tr '\n' '|' <"$T/o")"
+strict "need $me no-such-program" n;          [ $rc -eq 1 ] && grep -q 'does not: no-such-program' "$T/o" || bad "strict: a missing program passed: $(tr '\n' '|' <"$T/o")"
+printf '%s\n' "allow $me quiet x" >"$T/skips"; HUA_STRICT_SKIPS=1 HUA_SKIPS_FILE="$T/skips" run --allow-skip b
+[ $rc -eq 1 ] || bad "strict: --allow-skip let a \`must\` suite skip"
 # 4. a passing group exits 0; an unknown group, a suite with no run.sh and an unknown flag are usage errors
 run c;        [ $rc -eq 0 ] && grep -Fxq 'SUITES: PASS (1 run, 0 failed)' "$T/o" || bad "group c (exit $rc): $(tr '\n' '|' <"$T/o")"
 run nogroup;  [ $rc -eq 2 ] || bad "an unknown group: exit $rc, want 2"
@@ -83,6 +99,8 @@ for f in compiler/tests/*/run.sh; do
   grep -qE '(^|[;&|(` ])timeout [0-9"$]' "$f" || continue
   grep -qE '^command -v timeout .*\|\| timeout\(\)' "$f" || bad "$f calls \`timeout\` and does not define it for a Mac without one"
 done
+# the stand-in is a shell function, which `env` cannot start
+e=$(grep -nE '(^|[;&|( ])env [^|;]*[^|;[:alnum:]_]timeout ' compiler/tests/*/run.sh); [ -z "$e" ] || bad "\`env ... timeout\` fails on a Mac without timeout (write \`timeout N env ...\`): $e"
 sh tools/run_suites.sh --list >"$T/names" 2>"$T/e" || bad "--list on the real list: $(tr '\n' '|' <"$T/e")"
 [ $fail -eq 0 ] && echo "PASS run_suites"
 exit $fail

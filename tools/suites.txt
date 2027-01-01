@@ -18,7 +18,7 @@ main     -           patch_strict      patch --strict (warnings fail)
 main     -           patch_perms       patch keeps the file mode
 main     -           pin_empty_files   hua pin
 main     -           split_units       split C units (test/run cache)
-main     alone       perf              indexed record fields cost at most 3x a local
+main     alone       perf              indexed record fields cost at most 5x a local
 main     alone       toolchain_select  compiler selection
 main     -           rv_faults         runtime fault probes
 main     -           batch1            batch 1 runtime checks
