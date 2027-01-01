@@ -14,6 +14,9 @@ run_pool() {
 }
 step "bootstrap + fixpoint"    sh bootstrap.sh
 step "seed is current"         sh -c 'cmp -s build/bootstrap/gen2.c compiler/bootstrap/hua.c'
+# every script a GitHub workflow runs must be run here too (ci-windows.yml's by tools/prepush.ps1)
+step "covers what GitHub runs"  sh -c 'r=0; pat="(compiler/tests|tools)/[A-Za-z0-9_/]+[.](sh|ps1|hua)"; for s in $(grep -oE "$pat" .github/workflows/ci.yml | sort -u); do cat tools/gate tools/prepush.ps1 | grep -qF "$s" || { echo "NOT CHECKED here, ci.yml runs $s"; r=1; }; done; for s in $(grep -oE "$pat" .github/workflows/ci-windows.yml | sort -u); do tr "\\\\" "/" <tools/prepush.ps1 | grep -qF "$s" || { echo "NOT CHECKED here, ci-windows.yml runs $s"; r=1; }; done; exit $r'
+step "launcher checks"         sh tools/test_hua_sh.sh
 step "repo language policy"    sh hua.sh run tools/check_lang_policy.hua
 step "compiler strict check"   sh hua.sh check --strict compiler/src/main.hua
 step "compiler sources formatted" sh -c 'for f in compiler/src/*.hua; do sh hua.sh fmt "$f" --check || exit 1; done'
@@ -67,6 +70,12 @@ pstep "audio plugin"              sh compiler/tests/audio_plugin/run.sh
 pstep "tls plugin"                sh compiler/tests/tls_plugin/run.sh
 pstep "postgres plugin"            sh compiler/tests/postgres_plugin/run.sh
 pstep "generics"                  sh compiler/tests/generics/run.sh
+pstep "core additions on a real disk" sh compiler/tests/additions/run.sh
+pstep "test <folder> checks every file" sh compiler/tests/folder_test/run.sh
+pstep "open_default"             sh compiler/tests/open_default/run.sh
+pstep "cold review runtime fixes"  sh compiler/tests/review_fixes/run.sh
+pstep "SHA-256, both routes"      sh compiler/tests/sha/run.sh
+pstep "names Windows refuses"     sh compiler/tests/win_names/run.sh
 pstep "M3 trust & plugin safety"  sh hua.sh test compiler/tests/m3_pinning_win/m3_trust_safety.hua
 pstep "FM discover10"             sh compiler/tests/discover10/run.sh
 pstep "FM fm16"                   sh compiler/tests/fm16/run.sh
@@ -78,6 +87,8 @@ step "programs that outlive ours" sh compiler/tests/detached/run.sh
 step "many examples compile fast" sh compiler/tests/big_tests/run.sh
 step "one event loop"            sh compiler/tests/events/run.sh
 step "a plugin and the window"   sh compiler/tests/plugin_window/run.sh
+step "crypto plugin"             sh compiler/tests/crypto_plugin/run.sh
+step "key table"                 sh compiler/tests/ui_keys/run.sh
 step "sound, microphone, MIDI"   sh compiler/tests/sound_caps/run.sh
 step "sockets, files, signals, pipes" sh compiler/tests/net_real/run.sh
 step "compiler selection"      sh compiler/tests/toolchain_select/run.sh

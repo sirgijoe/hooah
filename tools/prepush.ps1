@@ -80,7 +80,13 @@ function Start-Logged($exe, $arguments, $name) {
 function Start-Linux {
     $sh = Join-Path $logs "linux.sh"
     Write-Script $sh (Get-PosixScript "'$(ConvertTo-WslPath $bundle)'" '$HOME/hooah-prepush' $LinuxJ -Sanitize)
-    Start-Logged "wsl.exe" @("--", "bash", "`"$(ConvertTo-WslPath $sh)`"") "linux"
+    # Under WSLg /tmp/.X11-unix is read-only and the window tests would skip: give this run its own, in a private mount namespace.
+    & wsl.exe -- bash -c 'test ! -d /tmp/.X11-unix || test -w /tmp/.X11-unix'
+    if ($LASTEXITCODE -eq 0) { return Start-Logged "wsl.exe" @("--", "bash", "`"$(ConvertTo-WslPath $sh)`"") "linux" }
+    $user = "$(& wsl.exe -- id -un)".Trim()
+    $wrap = Join-Path $logs "linux-x11.sh"
+    Write-Script $wrap @('mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix && exec su - "$1" -c "bash ''$2''"')
+    Start-Logged "wsl.exe" @("-u", "root", "--", "unshare", "-m", "--", "sh", "`"$(ConvertTo-WslPath $wrap)`"", $user, "`"$(ConvertTo-WslPath $sh)`"") "linux"
 }
 function Start-Mac {
     $sh = Join-Path $logs "mac.sh"
@@ -95,7 +101,7 @@ function Start-Mac {
             "ssh $opts $Mac `"sh hooah-test/prepush.sh`""))
     Start-Logged "cmd.exe" @("/d", "/c", "`"$cmd`"") "mac"
 }
-function Wait-Posix($job, $title, [switch]$Sanitize) {
+function Wait-Posix($job, $title, $noSkip, [switch]$Sanitize) {
     $job.Process.WaitForExit()
     $out = @(Get-Content -LiteralPath (Join-Path $logs "$($job.Name).log") -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace "`0", "" })
     $gate = "$($out | Where-Object { $_ -match '^GATE: ' } | Select-Object -Last 1)"
@@ -103,11 +109,14 @@ function Wait-Posix($job, $title, [switch]$Sanitize) {
     $out | Where-Object { $_ -match 'FAILED|^over:|NOT CHECKED' } | ForEach-Object { Write-Output "    $($job.Name): $_" }
     $script:skips += @($out | Where-Object { $_ -match '^skipped: ' } | ForEach-Object { "$($job.Name): $($_.Substring(9))" })
     $secs = 0; try { $secs = [int]($job.Process.ExitTime - $job.Process.StartTime).TotalSeconds } catch { }   # a time never costs a result
+    $refused = @($out | Where-Object { $_ -match "^skipped: SKIP ($noSkip)\b" })   # ci.yml fails these when skipped
+    if ($refused.Count) { $ok = $false; $refused | ForEach-Object { Write-Output "    $($job.Name): GitHub fails on this: $($_.Substring(9))" } }
     Add-Result "$title gate" $ok $secs $(if ($gate) { $gate } else { "no result; see build\prepush\$($job.Name).log and .err" })
     if ($Sanitize) { Add-Result "$title sanitizers" ($out -contains "sanitize exit: 0") 0 "" }
 }
 
 $linux = $null; $macJob = $null
+$linuxNoSkip = "ui_real|ui_keys|postgres_plugin"
 $notRun = @()
 if ($SkipLinux) { $notRun += "Linux NOT run" }
 elseif (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) { Add-Result "Linux gate" $false 0 "no wsl.exe (-SkipLinux leaves it out)" }
@@ -170,12 +179,12 @@ if (-not $SkipWindows) {
 else { $notRun += "Windows NOT run" }
 
 if ($Serial) {
-    if ($doLinux) { $linux = Start-Linux; Wait-Posix $linux "Linux" -Sanitize }
-    if ($doMac) { $macJob = Start-Mac; Wait-Posix $macJob "Mac" }
+    if ($doLinux) { $linux = Start-Linux; Wait-Posix $linux "Linux" $linuxNoSkip -Sanitize }
+    if ($doMac) { $macJob = Start-Mac; Wait-Posix $macJob "Mac" "ui_keys" }
 }
 else {
-    if ($linux) { Wait-Posix $linux "Linux" -Sanitize }
-    if ($macJob) { Wait-Posix $macJob "Mac" }
+    if ($linux) { Wait-Posix $linux "Linux" $linuxNoSkip -Sanitize }
+    if ($macJob) { Wait-Posix $macJob "Mac" "ui_keys" }
     $notRun += "speed budgets not timed (-Serial times them)"
 }
 
