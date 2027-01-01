@@ -9,6 +9,7 @@ All notable changes to Hooah are documented in this file.
 - A very large written list, set or map (100,000 items) compiles in seconds: the C compiler gets it in pieces. A written set of more than 64 items did not compile; it does.
 - Fewer copies: `r = f(x, r.n)` and `s = f(x)` with a later `r = s` change `x` in place when the old `r` still holds it; so do `r = f(r.items, r.n)` and `f(g(x))`.
 - The recursion limit (R815) is worked out from the source: a rule of more than 24 expressions counts for one call per 8 of them (128 at most), so a program stops at the same call with every C compiler. Large rules stop earlier than before; up to 24 expressions the limit stays 400,000 calls. The stack is looked at on every call of a large rule.
+- Faster: `contains`, `starts_with`, `ends_with`, `index_of`, `max` and `min` are no longer read into temporaries to keep the order, where they can neither fault nor have an effect.
 - `match`, and an `elif` after a finished `if`, report one error: the whole block is skipped, not only its first line.
 - `regex.replace` takes capture group references: `$1` to `$9`, `$0` for the whole match and `$$` for a `$`.
 - A regex class range may end in `\n`, `\r` or `\t`.

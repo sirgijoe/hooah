@@ -1,0 +1,11 @@
+// A built-in call that cannot fault by itself keeps its place when an argument can: the index (R803) stands left of the division (R802).
+rule bad(n Int) Text
+    Text(1 div n)
+end
+
+rule main(sys)
+    xs = ["a"]
+    n = sys.args.len
+    t = "abc"
+    sys.print(f"{t.contains(xs[n + 4]) == t.starts_with(bad(n))}")
+end

@@ -1,0 +1,23 @@
+// Built-in calls that have no effect and cannot fault stand where they are written in the C, also beside each other and beside a call of a rule
+// (run.sh looks for the temporaries). The answers are the ones the order left to right gives.
+rule pick(n Int) Int
+    n % 7
+end
+
+rule both(t Text) Bool
+    t.starts_with("the") == t.contains("fox")
+end
+
+rule beside(t Text, n Int) Int
+    n.max(3) + pick(n)
+end
+
+rule lists(xs [Text], m {Text: Int}) Bool
+    xs.contains("b") == m.contains("b")
+end
+
+>> both("the fox")
+>> not both("the dog")
+>> beside("x", 10) == 13
+>> lists(["a", "b"], {"b": 1})
+>> not lists(["a"], {"b": 1})

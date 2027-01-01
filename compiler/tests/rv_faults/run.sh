@@ -120,6 +120,7 @@ for tmode in 0 1; do
     HUA_TYPED=$tmode chk_cc order_range "fault[R802]: division by zero"
     HUA_TYPED=$tmode chk_cc order_range_plain "fault[R802]: division by zero"
     HUA_TYPED=$tmode chk_cc order_receiver "fault[R803]: list index out of range"
+    HUA_TYPED=$tmode chk_cc order_quiet_arg "fault[R803]: list index out of range"
     HUA_TYPED=$tmode chk_cc order_target_index "fault[R802]: division by zero"
     HUA_TYPED=$tmode chk_cc order_place_late "fault[R802]: division by zero"
     HUA_TYPED=$tmode chk_cc order_text_then_list "fault[R803]: text index out of range"

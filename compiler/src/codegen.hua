@@ -974,6 +974,50 @@ rule _has_call_in(prog ast.ProgramAst, id Int) Bool
     false
 end
 
+// Like _has_call, without the built-in calls of _quiet_call: where such a call stands between other operands makes no difference.
+rule _has_open_call(prog ast.ProgramAst, id Int) Bool
+    if not _has_call(prog, id)
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            if _quiet_call(prog, callee, args)
+                when prog.exprs[callee].kind
+                    ast.EField(cb, _) =>
+                        if _has_open_call(prog, cb)
+                            return true
+                        end
+                    _ => _ = 0
+                end
+            else if not _is_type_ctor_call(prog, callee, args)
+                return true
+            end
+        _ => _ = 0
+    end
+    _all_kids(prog, id).any(k => _has_open_call(prog, k))
+end
+
+// Built-in calls that only look at their receiver and arguments and cannot fault: they have no effect and no order. Only calls on types whose
+// comparison cannot fault either (Int, Bool, Text) are here; anything else counts as a call that may do something.
+rule _quiet_call(prog ast.ProgramAst, callee Int, args [Int]) Bool
+    if callee < 0 or args.len != 1 or args[0] < 0
+        return false
+    end
+    aty = prog.exprs[args[0]].ty
+    when prog.exprs[callee].kind
+        ast.EField(cb, mn) =>
+            ty = prog.exprs[cb].ty
+            if ty == "Text"
+                return aty == "Text" and mn in ["contains", "starts_with", "ends_with", "index_of"]
+            else if ty == "Int"
+                return aty == "Int" and mn in ["max", "min"]
+            end
+            return mn == "contains" and aty in ["Int", "Bool", "Text"] and (ty == f"[{aty}]" or ty.starts_with("{" + aty + ":"))
+        _ => return false
+    end
+    false
+end
+
 rule _is_literal(prog ast.ProgramAst, id Int) Bool
     when prog.exprs[id].kind
         ast.EInt(_) => return true
@@ -1066,7 +1110,7 @@ end
 rule _order_last(prog ast.ProgramAst, okids [Int]) Int
     last = 0
     each i from 0..okids.len
-        if _has_call(prog, okids[i]) or _fault_classes(prog, okids[i]).len > 0
+        if _has_open_call(prog, okids[i]) or _fault_classes(prog, okids[i]).len > 0
             last = i
         end
     end
@@ -1090,7 +1134,7 @@ rule _kids_need_order(prog ast.ProgramAst, oks [Int]) Bool
     nf = 0
     kinds = [Text]()
     each k from oks
-        if _has_call(prog, k)
+        if _has_open_call(prog, k)
             n += 1
         else
             fcs = _fault_classes(prog, k)

@@ -1,0 +1,15 @@
+// What still runs left to right: a call of a rule inside such a built-in call, and a call that changes something.
+rule say(log Cell<Text>, s Text) Text
+    log.set(log.get + s)
+    s
+end
+
+rule order() Text
+    log = Cell("")
+    a = "abc".contains(say(log, "1")) == "abc".starts_with(say(log, "2"))
+    b = say(log, "3").contains("3") == say(log, "4").ends_with("4")
+    c = [say(log, "5")].contains("5") == ("x" in [say(log, "6")])
+    f"{log.get} {a} {b} {c}"
+end
+
+>> order() == "123456 true true false"
