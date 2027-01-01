@@ -436,7 +436,7 @@ try {
     # keyed runtime object: one compile per (runtime sources + flags); dev (`test` / `patch`) uses -O0 / /Od for fast turnaround
     $OptGnu = if ($Command -eq "test" -or $Command -eq "patch") { "-O0" } else { "-O2" }
     $OptMsvc = if ($Command -eq "test" -or $Command -eq "patch") { "/Od" } else { "/O2" }
-    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 $OptGnu -ffp-contract=off -ffunction-sections -fdata-sections -falign-functions=32 -w $CcId" } else { "/nologo /W3 $OptMsvc /Gy /Gw /std:c11" }
+    $Flags = if ($CcKind -eq "gnu") { "-std=gnu11 $OptGnu -ffp-contract=off -ffunction-sections -fdata-sections -falign-functions=32 -w $CcId" } else { "/nologo /W3 $OptMsvc /bigobj /Gy /Gw /std:c11" }
     $sb = New-Object System.Text.StringBuilder
     foreach ($n in "hua_rt.c", "hua_rt.h", "hua_plugin.h", "hua_font_data.h", "stb_truetype.h", "hua_case_table.h", "hua_observe.h", "hua_math.h") {
         [void]$sb.Append([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Join-Path $RtDir $n)))).Replace("-", ""))
@@ -595,7 +595,7 @@ try {
             if (-not $ClCmd) { [Console]::Error.WriteLine("hua: cl.exe not found after vcvars64"); $code = 1; break }
         }
         $ClExe = $ClCmd.Source
-        $MsvcBase = @("/nologo", "/W3", $OptMsvc, "/Gy", "/Gw", "/std:c11")
+        $MsvcBase = @("/nologo", "/W3", $OptMsvc, "/bigobj", "/Gy", "/Gw", "/std:c11")
         $QuietCl = ($Command -eq "run" -or $Command -eq "test" -or $Command -eq "patch")
         if ($NeedRt) {
             if ($QuietCl) {
