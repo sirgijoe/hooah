@@ -49,6 +49,9 @@ grep -Fq '::error title=failline::FAIL failline: one check' "$T/o" || bad "no er
 run -q --log "$T/log" a
 grep -Fq 'boom: the reason' "$T/o" && bad "-q still prints suite output"
 grep -Fq 'boom: the reason' "$T/log" || bad "--log lacks the suite output"
+# the gate lists what was skipped by reading the log for `SKIP` lines: each reason must be in it once, not again in a header
+run -q --log "$T/log2" a
+n=$(grep -cE '^SKIP|: SKIP' "$T/log2"); [ "$n" -eq 1 ] || bad "--log names one skip $n times: $(grep -E '^SKIP|: SKIP' "$T/log2" | tr '\n' '|')"
 # 3. a `must` suite that skips fails; --allow-skip reports it and passes
 run b
 [ $rc -eq 1 ] && grep -Eq '^skips +[0-9]+s +FAILED \(it skipped: SKIP skips: no such program\)' "$T/o" || bad "group b: a skipped \`must\` suite passed (exit $rc): $(tr '\n' '|' <"$T/o")"

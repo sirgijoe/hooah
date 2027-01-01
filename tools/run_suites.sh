@@ -79,7 +79,7 @@ while read -r flags name desc; do
   else state="ok"
   fi
   printf '%-18s %-5s %s\n' "$name" "${secs}s" "$state${desc:+   [$desc]}"
-  [ -n "$LOG" ] && { echo "== $name: $state"; cat "$log"; } >>"$LOG"
+  [ -n "$LOG" ] && { echo "== $name: ${state%%: SKIP*}"; cat "$log"; } >>"$LOG"
   case "$state" in
     FAILED*) nfail=$((nfail + 1)); failed="$failed $name"; [ $QUIET -eq 0 ] && sed 's/^/    /' "$log"
       [ -n "$GITHUB_ACTIONS" ] && echo "::error title=$name::$({ grep -m 5 '^FAIL' "$log" || tail -n 5 "$log"; } | tr '\n' ' ')" ;;
