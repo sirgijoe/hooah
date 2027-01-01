@@ -66,7 +66,13 @@ function Write-Script($path, $lines) { [System.IO.File]::WriteAllText($path, (($
 function Get-PosixScript($bundlePath, $dir, $jobs, [switch]$Sanitize) {
     $lines = @("rm -rf $dir && git clone -q $bundlePath $dir && cd $dir || { echo 'could not clone'; exit 1; }")
     if (-not $Serial) { $lines += "export CI=1" }   # tools/budget.hua then does not time
-    $lines += @("sh tools/gate -j $jobs", 'echo "gate exit: $?"', "grep -hE '^(SKIP|skip )|: SKIP' build/gate.log | sort -u | sed 's/^/skipped: /'")
+    # GitHub's runners have no bundled zig, so they build with the installed cc (gcc, Apple clang): hide ours the same way.
+    $lines += @('export HUA_TOOLCHAIN_DIR="$PWD/build/no-toolchain"',
+        'HUA_TOOLS=tools; . tools/cc.sh; hua_cc_select && echo "C compiler: $HUA_CC_ID"')
+    $lines += @("sh tools/gate -j $jobs", 'gate=$?', "grep -hE '^(SKIP|skip )|: SKIP' build/gate.log | sort -u | sed 's/^/skipped: /'")
+    # the program size limits are for the bundled zig, so they are checked with it in a step of their own (Linux)
+    if ($Sanitize) { $lines += 'env -u HUA_TOOLCHAIN_DIR sh hua.sh run tools/budget.hua -- --no-timing || gate=1' }
+    $lines += 'echo "gate exit: $gate"'
     if ($Sanitize) { $lines += @("sh tools/proof/sanitize.sh 12", 'echo "sanitize exit: $?"') }
     $lines
 }
