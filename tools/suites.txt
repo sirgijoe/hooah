@@ -1,0 +1,101 @@
+# The test suites of Linux and macOS: one line per compiler/tests/<name>/run.sh. tools/run_suites.sh reads this file; tools/gate and
+# .github/workflows/ci.yml both call that script, so the gate and CI run the same suites. (Windows: tools/run_winsuites.ps1.)
+# Columns, separated by spaces: group, flags, suite, what it checks.
+#   group  a CI step runs one or more groups (`sh tools/run_suites.sh <group>...`); the gate runs every group.
+#   flags  `-` for none, or these joined by commas:
+#     linux  runs on Linux only
+#     must   a line starting with SKIP fails it (what it needs has to be installed: Xvfb, PostgreSQL)
+#     alone  never shares the machine: it times something, watches a window or changes the toolchain
+# A suite that is not listed here runs nowhere; tools/test_run_suites.sh fails when one is missing.
+# Not listed (another suite runs it): cold2_patch (cold2 calls it).
+
+main     -           agent_cmds        impact used-by, patch --line and users, test <folder>
+main     -           dev_tools         fmt, outline, fm, fm_audit, ship_plugins
+main     -           fm_loader         fm loader (chunks)
+main     -           folder_test       hua test <folder>
+main     -           impact_project    impact and context over the project
+main     -           patch_strict      patch --strict (warnings fail)
+main     -           patch_perms       patch keeps the file mode
+main     -           pin_empty_files   hua pin
+main     -           split_units       split C units (test/run cache)
+main     alone       toolchain_select  compiler selection
+main     -           rv_faults         runtime fault probes
+main     -           batch1            batch 1 runtime checks
+main     -           defer             defer and the leak warning
+main     -           rulevalues        rules as values
+main     -           inline            inline rules
+main     -           eachrule          each over a rule value
+main     -           nested_patterns   nested patterns
+main     -           cell              cells
+main     alone       events            one event loop
+main     -           plugin_threads    plugins with threads
+main     alone       sound_caps        sound, microphone, MIDI
+main     -           plugin_action     plugins that take actions
+main     -           local_socks       local sockets
+main     -           stream_plugin     stream plugin
+main     alone       plugin_window     a plugin and the window
+main     -           read_bytes        raw bytes of streams
+main     -           buffer            buffers
+main     -           batch2            batch 2, files and numbers
+main     -           l4                known-bug fixes
+main     -           apps_bugs1        app builders' bugs
+main     -           fs_confined       files inside one folder
+main     -           http_same         http rules on every system
+main     -           http_reply        http replies and limits
+main     -           child_procs       child programs
+main     alone       detached          programs that outlive ours
+main     -           sha               SHA-256, processor instructions and plain C
+main     -           mcp_confine       mcp stays inside its root
+main     -           win_names         names Windows refuses are ordinary files here
+main     -           additions         core additions of Dec 2026 on a real disk
+main     -           review_fixes      runtime fixes from the cold reviews
+main     -           open_default      open_default hands a file to the system's opener
+main     -           inplace           records changed in place
+main     alone       net_real          sockets, files, signals, pipes
+main     -           http_real         http (local server, no curl)
+main     -           http_tls          https, no curl (throwaway CA, strace)
+main     -           native_plugin     native plugin route
+main     -           sqlite_plugin     sqlite plugin
+main     -           secrets_plugin    secrets plugin
+main     -           image_plugin      image plugin
+main     -           audio_plugin      audio plugin
+main     -           tls_plugin        tls plugin
+main     alone       crypto_plugin     crypto plugin
+main     -           os_plugins        OS plugins
+main     -           mcp_parity        mcp parity and refusals
+main     alone       big_tests         many examples compile fast
+main     -           cold2             cold review 2 (discovery commands), calls cold2_patch
+main     -           silent_wrong      wrong answers with no error
+main     -           verify            checked run mode
+main     -           diag_lines        an error inside an f-string names its line
+main     -           diagnose15        hua diagnose
+main     -           g18_misc          patch FAIL lines, runaway recursion
+main     -           grammar7          when arms, range arms, digit separators
+main     -           limits21          patch and diagnose on a project the walk cut short
+main     -           lookup15          fm --topic aliases
+main     -           modroot           module roots
+main     -           paramcopy15       by-value parameter warning
+main     -           patch_compact     compact hua patch output
+main     -           recv13            exact receiver checks
+main     -           rename9           hua rename for fields, types and variants
+main     -           rtcache           runtime cache key
+main     -           runtime8          in-place appends and typed list reads
+main     -           silent14          silent no-ops get a warning
+main     -           silent20          input that was accepted and then ignored
+main     -           silent22          .print on a value, a dropped Pass/Fail/Hold
+main     -           silent23          repeated use, repeated map key, a line after return
+main     -           silent24          check --strict and the wording with warnings
+main     -           silent25          a // comment after a value
+main     -           silent26          stray punctuation after a header
+main     -           testhint15        the last line of a failing hua test
+main     -           cache_keep        build caches stay usable
+main     -           generics          generics
+main     -           m3_pinning_win    plugin trust and pinning
+main     -           discover10        fm discovery
+main     -           fm16              fm brief
+main     -           hints11           hints
+main     -           temp17            temp files and fm
+
+window   linux,must,alone ui_real           real window (Xvfb)
+keys     must,alone  ui_keys           key table (rules everywhere, a real window on Linux)
+postgres linux,must  postgres_plugin   postgres plugin against a live server

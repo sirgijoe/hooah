@@ -1,0 +1,78 @@
+#!/bin/sh
+# Checks tools/run_suites.sh on stand-in suites, and tools/suites.txt against the suites that exist.
+# Run: sh tools/test_run_suites.sh     Prints `PASS run_suites` or one FAIL line per broken check; exit 1 when any failed.
+ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT" || exit 1
+T=$(mktemp -d "${TMPDIR:-/tmp}/run_suites.XXXXXX") || exit 1
+trap 'rm -rf "$T"' EXIT
+fail=0
+bad() { echo "FAIL run_suites: $1"; fail=1; }
+mk() { mkdir -p "$T/s/$1"; printf '%s\n' "$2" >"$T/s/$1/run.sh"; }
+mk first    'echo "PASS first"'
+mk broken   'echo "boom: the reason"; exit 3'
+mk failline 'echo "FAIL failline: one check"; exit 0'
+mk skips    'echo "SKIP skips: no such program"; exit 0'
+mk last     'echo "PASS last"'
+cat >"$T/list" <<'END'
+# a comment, then a blank line
+
+a    -          first      runs first
+a    -          broken     exits 3
+a    -          failline   prints FAIL and exits 0
+a    -          skips      a skip that is allowed
+a    -          last       runs after the failures
+b    must       skips      a skip that is not allowed
+c    -          first      a group that passes
+d    -          nosuch     has no run.sh
+END
+run() { HUA_SUITES_FILE="$T/list" HUA_SUITES_DIR="$T/s" sh tools/run_suites.sh "$@" >"$T/o" 2>&1; rc=$?; }
+# 1. a failing suite does not stop the ones after it, and its output is shown
+run a
+[ $rc -eq 1 ] || bad "group a: exit $rc, want 1"
+grep -Eq '^last +[0-9]+s +ok' "$T/o" || bad "group a: \`last\` did not run after the failures: $(tr '\n' '|' <"$T/o")"
+grep -Eq '^broken +[0-9]+s +FAILED \(exit 3\)' "$T/o" || bad "group a: no FAILED line for \`broken\`"
+grep -Fq '    boom: the reason' "$T/o" || bad "group a: the output of the failing suite is not shown"
+grep -Eq '^failline +[0-9]+s +FAILED \(exit 0, but 1 FAIL line' "$T/o" || bad "group a: a FAIL line with exit 0 passed"
+grep -Eq '^skips +[0-9]+s +ok, but 1 SKIP line\(s\): SKIP skips: no such program' "$T/o" || bad "group a: the SKIP line is not shown"
+grep -Fxq 'SUITES: FAIL (5 run, 2 failed: broken failline)' "$T/o" || bad "group a: summary is \`$(tail -n 1 "$T/o")\`"
+# 1b. -j runs suites side by side and reports them in list order; one marked `alone` runs after the others have finished
+mk slowa 'sleep 2; echo "PASS slowa"; : >"$MARK.done"'
+mk solo  '[ -f "$MARK.done" ] || { echo "FAIL solo: started before the pool finished"; exit 1; }'
+printf '%s\n' 'p - slowa x' 'p alone solo x' 'p - broken x' 'p - first x' >"$T/list2"
+MARK="$T/mark" HUA_SUITES_FILE="$T/list2" HUA_SUITES_DIR="$T/s" sh tools/run_suites.sh -j 4 p >"$T/o" 2>&1; rc=$?
+[ $rc -eq 1 ] && grep -Fxq 'SUITES: FAIL (4 run, 1 failed: broken)' "$T/o" || bad "-j 4: exit $rc: $(tr '\n' '|' <"$T/o")"
+[ "$(awk '/^(slowa|solo|broken|first) /{printf "%s ", $1}' "$T/o")" = "slowa solo broken first " ] || bad "-j 4: lines out of list order: $(tr '\n' '|' <"$T/o")"
+run -j 0 a; [ $rc -eq 2 ] || bad "-j 0: exit $rc, want 2"
+# 1c. on GitHub a failing suite is also an error annotation, which its public API shows without a sign-in
+GITHUB_ACTIONS=true HUA_SUITES_FILE="$T/list" HUA_SUITES_DIR="$T/s" sh tools/run_suites.sh -q a >"$T/o" 2>&1
+grep -Fq '::error title=failline::FAIL failline: one check' "$T/o" || bad "no error annotation for a FAIL line: $(tr '\n' '|' <"$T/o")"
+# 2. -q hides the output of a failing suite, --log keeps it
+run -q --log "$T/log" a
+grep -Fq 'boom: the reason' "$T/o" && bad "-q still prints suite output"
+grep -Fq 'boom: the reason' "$T/log" || bad "--log lacks the suite output"
+# 3. a `must` suite that skips fails; --allow-skip reports it and passes
+run b
+[ $rc -eq 1 ] && grep -Eq '^skips +[0-9]+s +FAILED \(it skipped: SKIP skips: no such program\)' "$T/o" || bad "group b: a skipped \`must\` suite passed (exit $rc): $(tr '\n' '|' <"$T/o")"
+run --allow-skip b
+[ $rc -eq 0 ] && grep -Eq '^skips +[0-9]+s +SKIPPED' "$T/o" && grep -Fxq 'SUITES: PASS (1 run, 0 failed; 1 skipped: skips)' "$T/o" || bad "group b --allow-skip (exit $rc): $(tr '\n' '|' <"$T/o")"
+# 4. a passing group exits 0; an unknown group, a suite with no run.sh and an unknown flag are usage errors
+run c;        [ $rc -eq 0 ] && grep -Fxq 'SUITES: PASS (1 run, 0 failed)' "$T/o" || bad "group c (exit $rc): $(tr '\n' '|' <"$T/o")"
+run nogroup;  [ $rc -eq 2 ] || bad "an unknown group: exit $rc, want 2"
+run d;        [ $rc -eq 2 ] || bad "a listed suite with no run.sh: exit $rc, want 2"
+run --what a; [ $rc -eq 2 ] || bad "an unknown flag: exit $rc, want 2"
+# 5. the real list: every line is well formed and names a suite once, and every suite that exists is listed or named as left out
+L=tools/suites.txt
+awk '!/^#/ && NF > 0 && (NF < 3 || $2 !~ /^(-|((linux|must|alone),)*(linux|must|alone))$/) { print "FAIL run_suites: bad line in tools/suites.txt: " $0; b = 1 } END { exit b }' "$L" || fail=1
+d=$(awk '!/^#/ && NF >= 3 { print $3 }' "$L" | sort | uniq -d | tr '\n' ' '); [ -z "$d" ] || bad "listed twice in $L: $d"
+for f in compiler/tests/*/run.sh; do
+  s=$(basename "$(dirname "$f")")
+  awk -v s="$s" '!/^#/ && $3 == s { f = 1 } END { exit f ? 0 : 1 }' "$L" && continue
+  grep -Eq "^# Not listed.*[ ,:(]$s([ ,.)]|\$)" "$L" || bad "compiler/tests/$s/run.sh is in no group of $L and not named on a \`# Not listed\` line"
+done
+# 6. Windows: every run.ps1 is named in tools/run_winsuites.ps1, or on its `# Not listed` line
+for f in compiler/tests/*/run.ps1; do
+  s=$(basename "$(dirname "$f")")
+  grep -Eq "\"$s\"|^# Not listed.*[ ,:(]$s([ ,.)]|\$)" tools/run_winsuites.ps1 || bad "compiler/tests/$s/run.ps1 is not run by tools/run_winsuites.ps1"
+done
+sh tools/run_suites.sh --list >"$T/names" 2>"$T/e" || bad "--list on the real list: $(tr '\n' '|' <"$T/e")"
+[ $fail -eq 0 ] && echo "PASS run_suites"
+exit $fail

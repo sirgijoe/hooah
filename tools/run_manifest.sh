@@ -100,5 +100,7 @@ fi
 fails=$(grep -c '^FAIL' "$T/out"); total=$(wc -l <"$T/list" | tr -d ' ')
 got=$(grep -Ec '^(ok|FAIL)' "$T/out")
 if [ "$got" -ne "$total" ]; then echo "FAIL $((total - got)) fixture(s) produced no result (a worker died)"; fails=$((fails + total - got)); fi
+# on GitHub the failing lines are annotations too: its public API shows those without a sign-in (10 a step at most)
+if [ -n "$GITHUB_ACTIONS" ]; then grep '^FAIL' "$T/out" | head -n 10 | sed 's/^/::error title=manifest::/'; fi
 echo "run_manifest: $total fixtures, $fails failed"
 [ "$total" -gt 0 ] && [ "$fails" -eq 0 ]

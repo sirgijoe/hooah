@@ -1,6 +1,7 @@
 # Windows only: runs the run.ps1 of each Windows suite and prints one PASS/FAIL line per suite, then a summary line.
 # A suite fails when its run.ps1 exits non-zero or prints a line starting with FAIL. The full output is in build\winsuites.log.
 # Needs bin\hua.exe built first (tools\winverify.ps1 does that). First Windows run PASS Dec 20 2026 (7 suites, 0 failed).
+# Not listed (another suite runs it): cold2_patch (cold2 calls it).
 # -j N runs up to N suites at once (default 1). Suites in $alone never share the machine: they watch the console or a window,
 # time something, or change the toolchain or build folder. They run afterwards, one at a time, in list order.
 param([Alias("j")][ValidateRange(1, 32)][int]$Jobs = 1)
@@ -10,15 +11,18 @@ Set-Location -LiteralPath $root
 New-Item -ItemType Directory -Force -Path build | Out-Null
 $log = Join-Path $root "build\winsuites.log"
 "" | Set-Content -LiteralPath $log
-$suites = @("review_fixes", "run_bytes_win", "cache_keep", "silent20", "silent22", "silent23", "silent24", "silent25", "silent26", "modroot", "rtcache", "patch_compact", "frontflags", "patch_strict", "split_units", "build_locked_win", "mcp_parity", "ui_real", "bootstrap_win", "fs_copy_win", "fs_unzip_win", "fs_err_win", "proc_env_win", "proc_rw_win", "net_win", "http_win", "signal_win", "stack_limit_win", "diag_flags_win", "native_plugin_win", "toolchain_win", "cold2", "junction_win", "reparse_win", "batch1", "defer", "rulevalues", "inline", "eachrule", "nested_patterns", "cell", "buffer", "batch2", "l4", "apps_bugs1", "fs_confined", "http_same", "http_reply", "silent_wrong", "inplace", "verify", "big_tests", "link_long_win", "mcp_confine", "child_procs", "folder_test", "detached", "sha", "sqlite_plugin", "win_names", "additions", "open_default", "secrets_plugin", "crypto_plugin", "os_plugins", "events", "plugin_threads", "plugin_window", "read_bytes", "sound_caps", "local_socks", "stream_plugin", "plugin_action", "generics", "launcher_win", "m3_pinning_win", "m4_tools_win")
+$suites = @("review_fixes", "run_bytes_win", "cache_keep", "silent20", "silent22", "silent23", "silent24", "silent25", "silent26", "modroot", "rtcache", "patch_compact", "frontflags", "patch_strict", "split_units", "build_locked_win", "mcp_parity", "ui_real", "bootstrap_win", "fs_copy_win", "fs_unzip_win", "fs_err_win", "proc_env_win", "proc_rw_win", "net_win", "http_win", "signal_win", "stack_limit_win", "diag_flags_win", "native_plugin_win", "toolchain_win", "cold2", "junction_win", "reparse_win", "batch1", "defer", "rulevalues", "inline", "eachrule", "nested_patterns", "cell", "buffer", "batch2", "l4", "apps_bugs1", "fs_confined", "http_same", "http_reply", "silent_wrong", "inplace", "verify", "big_tests", "link_long_win", "mcp_confine", "child_procs", "folder_test", "detached", "sha", "sqlite_plugin", "win_names", "additions", "open_default", "secrets_plugin", "crypto_plugin", "os_plugins", "events", "plugin_threads", "plugin_window", "read_bytes", "sound_caps", "local_socks", "stream_plugin", "plugin_action", "generics", "launcher_win", "m3_pinning_win", "m4_tools_win", "ui_keys")
 $failed = 0
-$alone = @("rtcache", "build_locked_win", "bootstrap_win", "toolchain_win", "signal_win", "events", "ui_real", "plugin_window", "sound_caps", "launcher_win", "m4_tools_win")
+$alone = @("ui_keys", "rtcache", "build_locked_win", "bootstrap_win", "toolchain_win", "signal_win", "events", "ui_real", "plugin_window", "sound_caps", "launcher_win", "m4_tools_win")
 function Report($s, $out, $rc, $secs) {
     "=== $s (exit $rc, ${secs}s)" | Add-Content -LiteralPath $log
     $out | Add-Content -LiteralPath $log
     $bad = @($out | Where-Object { $_ -match '^FAIL' })
     $skips = @($out | Where-Object { $_ -match '^SKIP' })
-    if ($rc -ne 0 -or $bad.Count -gt 0) { Write-Output "FAIL $s (exit $rc, $($bad.Count) FAIL line(s), ${secs}s): $(($bad | Select-Object -First 1))"; $script:failed++ }
+    if ($rc -ne 0 -or $bad.Count -gt 0) {
+        Write-Output "FAIL $s (exit $rc, $($bad.Count) FAIL line(s), ${secs}s): $(($bad | Select-Object -First 1))"; $script:failed++
+        if ($env:GITHUB_ACTIONS) { Write-Output "::error title=$s::$(if ($bad.Count) { ($bad | Select-Object -First 5) -join ' | ' } else { ($out | Select-Object -Last 5) -join ' | ' })" }
+    }
     elseif ($skips.Count -gt 0 -and $s -ne "rtcache") { Write-Output "FAIL $s (unexpected skip, ${secs}s): $(($skips | Select-Object -First 1))"; $script:failed++ }
     elseif ($skips.Count -gt 0) { Write-Output "$(($skips | Select-Object -First 1)) (${secs}s)" }
     else { Write-Output "PASS $s (${secs}s)" }

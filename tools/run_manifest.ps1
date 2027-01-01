@@ -141,7 +141,7 @@ for ($i = 0; $i -lt $entries.Count; $i++) {
         } else { $r = [pscustomobject]@{ Failed = $true; Lines = @("FAIL $($e.Class) $($e.Path) (no result: a worker died)") } }
     }
     $r.Lines | ForEach-Object { Write-Host $_ }
-    if ($r.Failed) { $fails++ }
+    if ($r.Failed) { $fails++; if ($env:GITHUB_ACTIONS -and $fails -le 10) { Write-Host "::error title=manifest::$(@($r.Lines)[0])" } }
 }
 }
 finally {
