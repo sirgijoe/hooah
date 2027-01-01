@@ -1,0 +1,6 @@
+rule main(sys)
+    xs = [1, 2]
+    ys = xs.filter(
+        x => x > 1)
+    sys.print(ys)
+end

@@ -357,6 +357,17 @@ rule _drop_untyped_param_errors(errors [Text], ln Int) [Text]
     errors.keep(e => not (e.starts_with(head) and e.contains("is not known here; write it")))
 end
 
+// The same for an inline rule that starts on a later line than the call: its message carries its own line.
+rule _drop_untyped_arg_errors(prog ast.ProgramAst, args [Int]) [Text]
+    errors = prog.errors
+    each a from args
+        if _is_inline(prog, a)
+            errors = _drop_untyped_param_errors(errors, prog.exprs[a].line)
+        end
+    end
+    errors
+end
+
 rule _foreign_hint(name Text) Text
     when name
         "Ok" => "use `Pass(...)` in Hooah"
@@ -7975,6 +7986,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             prog.errors.add(f"line {ln}: {phint}")
                         else if mhint != ""
                             prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)` ({mhint}){_hidden_mod_hint(prog, env, base_id)}")
+                            prog.errors = _drop_untyped_arg_errors(prog, args)
                         else
                             prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`{_field_call_hint(env, bt, mname)}{_hidden_mod_hint(prog, env, base_id)}")
                         end
@@ -12245,6 +12257,7 @@ rule _check_set_method(prog ast.ProgramAst, ln Int, bt Text, mname Text, args [I
         prog.errors.add(f"line {ln}: {phint}")
     else if mhint != ""
         prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)` ({mhint})")
+        prog.errors = _drop_untyped_arg_errors(prog, args)
     else
         prog.errors.add(f"line {ln}: `{bt}` has no method `.{mname}(..)`")
     end

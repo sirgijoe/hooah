@@ -2931,5 +2931,8 @@ reject	compiler/tests/messages/msg_typed_inline.hua	write the parameter as `x Ty
 probe	compiler/tests/messages/words_ok.hua
 reject	compiler/tests/messages/is_present_call.hua	use `.is_hold` on an Option
 reject	compiler/tests/messages/tuple_type_message.hua	Hooah has no tuples; declare a record
+reject	compiler/tests/messages/filter_lines_list.hua	1 error(s)
+reject	compiler/tests/messages/filter_lines_map.hua	1 error(s)
+reject	compiler/tests/messages/filter_lines_var.hua	1 error(s)
 pass	compiler/tests/l4/glyphs_missing.hua
 probe	plugins/pdf/tests/append_time.hua

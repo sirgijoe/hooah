@@ -1,0 +1,5 @@
+rule main(sys)
+    m = {"a": 1}
+    sys.print(m.filter(
+        x => x > 1))
+end
