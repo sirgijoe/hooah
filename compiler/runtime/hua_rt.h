@@ -1006,10 +1006,14 @@ HuaVal hua_list_any_rv(HuaVal l, HuaVal f);
 HuaVal hua_list_all_rv(HuaVal l, HuaVal f);
 HuaVal hua_list_fold_rv(HuaVal l, HuaVal start, HuaVal f);
 HuaVal hua_list_fold_ii(HuaVal l, HuaVal start, HuaVal f, int64_t (*fn)(const HuaVal*, int64_t, int64_t));
+/* HUA_PART: one piece of a very large written list, set or map (codegen.hua, _eb_lits). Put back together by inlining, the pieces would be the
+   one huge function again. (Not `cold`: clang then looks for code to share between all of them, which takes longer than compiling them.) */
 #if defined(__GNUC__) || defined(__clang__)
 #define HUA_UNUSED __attribute__((unused))
+#define HUA_PART static __attribute__((noinline))
 #else
 #define HUA_UNUSED
+#define HUA_PART static __declspec(noinline)
 #endif
 HuaVal hua_list_reversed(HuaVal l);
 HuaVal hua_list_first(HuaVal l);

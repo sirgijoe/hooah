@@ -65,6 +65,7 @@ main     alone       crypto_plugin     crypto plugin
 main     -           os_plugins        OS plugins
 main     -           mcp_parity        mcp parity and refusals
 main     alone       big_tests         many examples compile fast
+main     alone       big_literals      lists and maps of 100,000 written items
 main     -           cold2             cold review 2 (discovery commands), calls cold2_patch
 main     -           silent_wrong      wrong answers with no error
 main     -           verify            checked run mode

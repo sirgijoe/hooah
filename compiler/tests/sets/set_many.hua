@@ -1,0 +1,46 @@
+// A written set of more than 64 items is built one item at a time; that form did not compile.
+rule twice(n Int) Int
+    n * 2
+end
+
+rule numbers() {Int}
+    {
+        0, 3, 6, 9, 12, 15, 18, 21, 24, 27,
+        30, 33, 36, 39, 42, 45, 48, 51, 54, 57,
+        60, 63, 66, 69, 72, 75, 78, 81, 84, 87,
+        90, 93, 96, 99, 102, 105, 108, 111, 114, 117,
+        120, 123, 126, 129, 132, 135, 138, 141, 144, 147,
+        150, 153, 156, 159, 162, 165, 168, 171, 174, 177,
+        180, 183, 186, 189, 192, 195, 198, 201, 204, 207,
+    }
+end
+
+rule words(a Text) {Text}
+    {
+        "w0", f"{a}1", "w2", f"{a}3", "w4", f"{a}5", "w6", f"{a}7", "w8", f"{a}9",
+        "w10", f"{a}11", "w12", f"{a}13", "w14", f"{a}15", "w16", f"{a}17", "w18", f"{a}19",
+        "w20", f"{a}21", "w22", f"{a}23", "w24", f"{a}25", "w26", f"{a}27", "w28", f"{a}29",
+        "w30", f"{a}31", "w32", f"{a}33", "w34", f"{a}35", "w36", f"{a}37", "w38", f"{a}39",
+        "w40", f"{a}41", "w42", f"{a}43", "w44", f"{a}45", "w46", f"{a}47", "w48", f"{a}49",
+        "w50", f"{a}51", "w52", f"{a}53", "w54", f"{a}55", "w56", f"{a}57", "w58", f"{a}59",
+        "w60", f"{a}61", "w62", f"{a}63", "w64", f"{a}65", "w66", f"{a}67", "w68", f"{a}69",
+    }
+end
+
+rule called() {Int}
+    {
+        twice(0), twice(1), twice(2), twice(3), twice(4), twice(5), twice(6), twice(7), twice(8), twice(9),
+        twice(10), twice(11), twice(12), twice(13), twice(14), twice(15), twice(16), twice(17), twice(18), twice(19),
+        twice(20), twice(21), twice(22), twice(23), twice(24), twice(25), twice(26), twice(27), twice(28), twice(29),
+        twice(30), twice(31), twice(32), twice(33), twice(34), twice(35), twice(36), twice(37), twice(38), twice(39),
+        twice(40), twice(41), twice(42), twice(43), twice(44), twice(45), twice(46), twice(47), twice(48), twice(49),
+        twice(50), twice(51), twice(52), twice(53), twice(54), twice(55), twice(56), twice(57), twice(58), twice(59),
+        twice(60), twice(61), twice(62), twice(63), twice(64), twice(65), twice(66), twice(67), twice(68), twice(69),
+    }
+end
+
+>> numbers().len == 70
+>> 207 in numbers() and not (208 in numbers())
+>> words("w").len == 70
+>> "x69" in words("x")
+>> 138 in called()

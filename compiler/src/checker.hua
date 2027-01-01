@@ -6111,11 +6111,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 end
             end
             // group 23 (F9): a literal key written twice; the last value won with no message
-            seen_keys = [Text]()
+            seen_keys = {Text}()
             each i from 0..ks.len
                 kt = _lit_key(prog, ks[i])
                 if kt != ""
-                    if seen_keys.contains(kt)
+                    if kt in seen_keys
                         shown_k = "this key"
                         if kt.len <= 40 and not kt.contains("\n")
                             shown_k = "`" + kt + "`"

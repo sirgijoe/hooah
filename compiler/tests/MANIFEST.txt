@@ -815,6 +815,7 @@ reject	compiler/tests/miscompile-tests/json_value/jv_join.hua	`.join` cannot joi
 reject	compiler/tests/miscompile-tests/json_value/jv_when_result.hua	so this `when` is over a Result
 pass	compiler/tests/sets/set_basic.hua
 pass	compiler/tests/sets/set_order.hua
+pass	compiler/tests/sets/set_many.hua
 pass	compiler/tests/sets/set_ops.hua
 pass	compiler/tests/sets/set_eq.hua
 pass	compiler/tests/sets/set_json.hua

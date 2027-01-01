@@ -6,6 +6,7 @@ All notable changes to Hooah are documented in this file.
 
 ### Language and runtime
 - The bounds of a range, what a method is called on, and the index of an assignment target run left to right with the rest of the expression, so the leftmost fault or `?` wins with every C compiler. In `g[f()].add(h())` the call `f()` ran twice; it runs once.
+- A very large written list, set or map (100,000 items) compiles in seconds: the C compiler gets it in pieces. A written set of more than 64 items did not compile; it does.
 - `match`, and an `elif` after a finished `if`, report one error: the whole block is skipped, not only its first line.
 - `regex.replace` takes capture group references: `$1` to `$9`, `$0` for the whole match and `$$` for a `$`.
 - A regex class range may end in `\n`, `\r` or `\t`.

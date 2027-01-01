@@ -1250,9 +1250,333 @@ rule _range_parts(prog ast.ProgramAst, id Int) [Int]
     [Int]()
 end
 
+// ---- Very large written lists, sets and maps ----
+// One C function with a statement (or an argument) for each of 100,000 items takes a C compiler minutes, or crashes it. A literal of more than
+// BIG_NODES expressions is therefore built by several small C functions of about PART_NODES each (`_eb_lits` writes them), called in order from the
+// place where the literal stands. The variables its items read are passed in by value.
+BIG_NODES = 4096
+PART_NODES = 512
+PART_NAMES = 40
+
+// Items `lo` up to `hi` of a large literal: `fn` = they stand in a C function of their own, which takes `names`.
+data LitPart
+    fn Bool
+    lo Int
+    hi Int
+    names [Text]
+end
+
+data LitScan
+    ok Bool
+    names [Text]
+end
+
+// The number of expressions in `id`, counted up to `most`.
+rule _weight(prog ast.ProgramAst, id Int, most Int) Int
+    n = 1
+    each k from _all_kids(prog, id)
+        if n >= most
+            return n
+        end
+        n += _weight(prog, k, most - n)
+    end
+    n
+end
+
+rule _is_big_lit(prog ast.ProgramAst, id Int) Bool
+    if id < 0 or id >= prog.exprs.len or prog.exprs.len <= BIG_NODES
+        return false
+    end
+    when prog.exprs[id].kind
+        ast.EList(_) => _weight(prog, id, BIG_NODES + 1) > BIG_NODES
+        ast.ESet(_) => _weight(prog, id, BIG_NODES + 1) > BIG_NODES
+        ast.EMap(_, _) => _weight(prog, id, BIG_NODES + 1) > BIG_NODES
+        _ => false
+    end
+end
+
+// The expressions of item `i` of a literal: one, or a key and its value.
+rule _lit_item(prog ast.ProgramAst, id Int, i Int) [Int]
+    when prog.exprs[id].kind
+        ast.EList(items) => [items[i]]
+        ast.ESet(items) => [items[i]]
+        ast.EMap(ks, vs) => [ks[i], vs[i]]
+        _ => [Int]()
+    end
+end
+
+rule _lit_len(prog ast.ProgramAst, id Int) Int
+    when prog.exprs[id].kind
+        ast.EList(items) => items.len
+        ast.ESet(items) => items.len
+        ast.EMap(ks, _) => ks.len
+        _ => 0
+    end
+end
+
+// The variables an item reads. Not `ok` when it has to stay in the rule: it can leave the rule (`?`), changes a variable in place, or reads a
+// variable that holds an Int and a Float in turn.
+rule _lit_names(prog ast.ProgramAst, id Int, wide [Text], sc LitScan) LitScan
+    if id < 0 or id >= prog.exprs.len or not sc.ok
+        return sc
+    end
+    node = prog.exprs[id]
+    when node.kind
+        ast.ETry(_) => sc.ok = false
+        ast.EIdent(nm) =>
+            if nm == "Absent" or nm == "sys" or nm in sc.names or node.ty.starts_with("StdMod:") or node.ty.starts_with("UserMod:")
+                return sc
+            end
+            if _is_choice_variant(prog, nm) or prog.consts.any(k => k.name == nm) or prog.rules.any(r => r.name == nm)
+                return sc
+            end
+            if nm in wide
+                sc.ok = false
+                return sc
+            end
+            sc.names.add(nm)
+        ast.ECall(callee, args, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(cb, mn) =>
+                    if _changes_place(prog, cb, mn)
+                        sc.ok = false
+                        return sc
+                    end
+                    sc = _lit_names(prog, cb, wide, sc)
+                ast.EIdent(_) =>
+                    if ast.is_rule_ty(prog.exprs[callee].ty)
+                        sc = _lit_names(prog, callee, wide, sc)
+                    end
+                _ => sc = _lit_names(prog, callee, wide, sc)
+            end
+            each a from args
+                sc = _lit_names(prog, a, wide, sc)
+            end
+        _ =>
+            each k from _all_kids(prog, id)
+                sc = _lit_names(prog, k, wide, sc)
+            end
+    end
+    sc
+end
+
+// How a large literal is cut up. The rule that holds it and `_eb_lits` both ask, so the answer depends on nothing else.
+rule _lit_parts(prog ast.ProgramAst, id Int, wide [Text]) [LitPart]
+    parts = [LitPart]()
+    lo = 0
+    size = 0
+    names = [Text]()
+    n = _lit_len(prog, id)
+    each i from 0..n
+        sc = LitScan(true, names)
+        w = 0
+        each e from _lit_item(prog, id, i)
+            sc = _lit_names(prog, e, wide, sc)
+            w += _weight(prog, e, PART_NODES)
+        end
+        alone = LitScan(true, [Text]())
+        if sc.ok and sc.names.len > PART_NAMES
+            each e from _lit_item(prog, id, i)
+                alone = _lit_names(prog, e, wide, alone)
+            end
+        end
+        if not sc.ok or alone.names.len > PART_NAMES
+            if i > lo
+                parts.add(LitPart(true, lo, i, names))
+            end
+            parts.add(LitPart(false, i, i + 1, [Text]()))
+            lo = i + 1
+            size = 0
+            names = [Text]()
+            continue
+        end
+        if i > lo and (size + w > PART_NODES or sc.names.len > PART_NAMES)
+            parts.add(LitPart(true, lo, i, names))
+            lo = i
+            size = 0
+            sc = LitScan(true, [Text]())
+            each e from _lit_item(prog, id, i)
+                sc = _lit_names(prog, e, wide, sc)
+            end
+        end
+        size += w
+        names = sc.names
+    end
+    if n > lo
+        parts.add(LitPart(true, lo, n, names))
+    end
+    parts
+end
+
+rule _lit_fn(mod_name Text, id Int, k Int) Text
+    f"{_cm(mod_name)}_lit_{id}_{k}"
+end
+
+// The statements that add the items of one part to the value `dst` points at, each worked out completely before the next.
+rule _lit_adds(ctx EmitCtx, id Int, part LitPart, dst Text, indent Text, allow_return Bool) Text
+    out = [Text]()
+    each i from part.lo..part.hi
+        ids = _lit_item(ctx.prog, id, i)
+        ictx = ctx
+        sub = _hoist_expr_stmts(ictx, ids[0], indent, allow_return)
+        ictx = sub.ctx
+        out.add(sub.pre)
+        if ids.len == 2
+            if _kids_need_order(ctx.prog, ids) and not _is_literal(ctx.prog, ids[0]) and not ictx.hoisted.contains(ids[0])
+                kh = _hoist_kid(ictx, ids[0], indent)
+                ictx = kh.ctx
+                out.add(kh.pre)
+            end
+            subv = _hoist_expr_stmts(ictx, ids[1], indent, allow_return)
+            ictx = subv.ctx
+            out.add(subv.pre)
+            out.add(f"{indent}hua_map_set({dst}, {_emit_expr(ictx, ids[0])}, {_emit_expr(ictx, ids[1])});\n")
+            continue
+        end
+        when ctx.prog.exprs[id].kind
+            ast.ESet(_) => out.add(f"{indent}(void)(hua_pend_push({_emit_expr(ictx, ids[0])}), hua_set_add_pend({dst}));\n")
+            _ => out.add(f"{indent}hua_list_add({dst}, {_emit_expr(ictx, ids[0])});\n")
+        end
+    end
+    out.join("")
+end
+
+rule _hoist_big_lit(ctx EmitCtx, id Int, indent Text, allow_return Bool) HoistRes
+    nm = f"_hl_{id}"
+    maker = "hua_list_new"
+    when ctx.prog.exprs[id].kind
+        ast.ESet(_) => maker = "hua_set_new"
+        ast.EMap(_, _) => maker = "hua_map_new"
+        _ => _ = 0
+    end
+    out = [f"{indent}HuaVal {nm} = {maker}();\n", f"{indent}size_t _htm_{id} = hua_temp_mark();\n"]
+    parts = _lit_parts(ctx.prog, id, ctx.wide)
+    each k from 0..parts.len
+        part = parts[k]
+        if part.fn
+            args = [f"&{nm}"]
+            each v from part.names
+                args.add(_var_c(ctx, v))
+            end
+            out.add(f"{indent}{_lit_fn(ctx.mod_name, id, k)}({args.join(", ")});\n")
+        else
+            out.add(_lit_adds(ctx, id, part, f"&{nm}", indent, allow_return))
+        end
+        out.add(f"{indent}hua_temp_sweep(_htm_{id});\n")
+    end
+    ctx.hoisted[id] = nm
+    HoistRes(out.join(""), ctx)
+end
+
+// The boxed C value of a variable of the rule being written.
+rule _var_c(ctx EmitCtx, nm Text) Text
+    if ctx.typed and ctx.raw.contains(nm)
+        return _box_raw(ctx.raw[nm], f"r_{nm}")
+    end
+    if _is_flat_local(ctx, nm)
+        return _flat_box(ctx.mod_name, ctx.flat[nm], f"r_{nm}")
+    end
+    f"v_{nm}"
+end
+
+// The large literals in an expression, an inner one before the one that holds it.
+rule _big_lits_in(prog ast.ProgramAst, id Int) [Int]
+    found = [Int]()
+    if id < 0 or id >= prog.exprs.len
+        return found
+    end
+    when prog.exprs[id].kind
+        ast.ECall(callee, _, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(cb, _) => found = _big_lits_in(prog, cb)
+                _ => _ = 0
+            end
+        _ => _ = 0
+    end
+    each k from _all_kids(prog, id)
+        each b from _big_lits_in(prog, k)
+            if not (b in found)
+                found.add(b)
+            end
+        end
+    end
+    if _is_big_lit(prog, id)
+        found.add(id)
+    end
+    found
+end
+
+// The C functions that build the parts of the module's large literals.
+rule _eb_lits(m ast.LoadedModule, mods {Text: ast.ProgramAst}, typed Bool, verify Bool) Text
+    if m.prog.exprs.len <= BIG_NODES
+        return ""
+    end
+    protos = [Text]()
+    defs = [Text]()
+    each r from m.prog.rules
+        if r.tparams.len > 0
+            continue
+        end
+        ids = [Int]()
+        each root from _v_roots(m.prog, r.body)
+            ids = ids.concat(_big_lits_in(m.prog, root))
+        end
+        if ids.len > 0
+            wide = _wide_names(m.prog, r.body, _int_params(r))
+            each id from ids
+                lf = _lit_fns(m, mods, id, wide, typed, verify)
+                protos.add(lf.pre)
+                defs.add(lf.code)
+            end
+        end
+    end
+    closed = [Int]()
+    each k from m.prog.consts
+        closed = closed.concat(_big_lits_in(m.prog, k.expr_id))
+    end
+    each t from m.prog.tests
+        closed = closed.concat(_big_lits_in(m.prog, t.expr_id))
+    end
+    each id from closed
+        lf = _lit_fns(m, mods, id, [Text](), typed, verify)
+        protos.add(lf.pre)
+        defs.add(lf.code)
+    end
+    protos.join("") + defs.join("")
+end
+
+data LitFns
+    pre Text
+    code Text
+end
+
+rule _lit_fns(m ast.LoadedModule, mods {Text: ast.ProgramAst}, id Int, wide [Text], typed Bool, verify Bool) LitFns
+    pre = [Text]()
+    code = [Text]()
+    parts = _lit_parts(m.prog, id, wide)
+    each k from 0..parts.len
+        part = parts[k]
+        if not part.fn
+            continue
+        end
+        ps = ["HuaVal* _l"]
+        each v from part.names
+            ps.add(f"HuaVal v_{v}")
+        end
+        head = f"HUA_PART void {_lit_fn(m.name, id, k)}({ps.join(", ")})"
+        ctx = EmitCtx(m.name, m.prog, mods, part.names, false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), m.prog.exprs[id].line, "", {Text: Text}())
+        pre.add(head + ";\n")
+        code.add(f"{head} {{\n{_lit_adds(ctx, id, part, "_l", "    ", false)}}}\n\n")
+    end
+    LitFns(pre.join(""), code.join(""))
+end
+
 rule _has_hoistable(ctx EmitCtx, id Int) Bool
     if id < 0 or id >= ctx.prog.exprs.len
         return false
+    end
+    if _is_big_lit(ctx.prog, id)
+        return true
     end
     if _needs_order(ctx.prog, id)
         return true
@@ -2022,6 +2346,9 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
     if ctx.hoisted.contains(id) or not _has_hoistable(ctx, id)
         return HoistRes("", ctx)
     end
+    if _is_big_lit(ctx.prog, id)
+        return _hoist_big_lit(ctx, id, indent, allow_return)
+    end
     // H3 S8: `f(args).or(d)` on a rule with an out-parameter entry: the call writes the raw value, and `d` runs only when it failed
     oor = _oparam_or(ctx, id)
     when oor
@@ -2220,7 +2547,7 @@ rule _hoist_expr_stmts(ctx EmitCtx, id Int, indent Text, allow_return Bool) Hois
                     if sub.pre != ""
                         chunks.add(sub.pre)
                     end
-                    chunks.add(f"{indent}hua_set_add(&_hs_{id}, {_emit_expr(ctx, sit)});\n")
+                    chunks.add(f"{indent}(void)(hua_pend_push({_emit_expr(ctx, sit)}), hua_set_add_pend(&_hs_{id}));\n")
                     if si % 256 == 255
                         chunks.add(f"{indent}hua_temp_sweep(_htm_{id});\n")
                     end
@@ -6038,7 +6365,7 @@ rule _holds_expr(prog ast.ProgramAst, id Int, want Int) Bool
 end
 
 rule _plan_moves_in(ctx EmitCtx, id Int, roots [Int], target Text, indent Text) EmitCtx
-    if id < 0 or id >= ctx.prog.exprs.len
+    if id < 0 or id >= ctx.prog.exprs.len or _is_big_lit(ctx.prog, id)
         return ctx
     end
     when ctx.prog.exprs[id].kind
@@ -7923,6 +8250,7 @@ rule _emit_bundle(bundle ast.ModuleBundle, mode Text, typed Bool, verify Bool) T
 
     each m from bundle.modules
         out += _eb_bigs(m)
+        out += _eb_lits(m, mods, typed, verify)
     end
 
     each m from bundle.modules
@@ -8027,7 +8355,7 @@ rule emit_bundle_units(bundle ast.ModuleBundle, mode Text, typed Bool) [Text]
     tests = [Text]()
     each m from bundle.modules
         cmn = _cm(m.name)
-        body = _eb_globals(m, "") + _eb_bigs(m) + _eb_rules(m, mods, origins, mode, typed, "", false)
+        body = _eb_globals(m, "") + _eb_bigs(m) + _eb_lits(m, mods, typed, false) + _eb_rules(m, mods, origins, mode, typed, "", false)
         ini = _eb_init(m, mods, typed, false)
         if ini != ""
             body += f"void {cmn}_hua_init(void) {{\n{ini}}}\n\n"
