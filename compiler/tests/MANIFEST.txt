@@ -2812,6 +2812,7 @@ reject	compiler/tests/plugins/native_threads_abi1/entry.hua	native.threads is tr
 support	compiler/tests/plugins/native_threads_abi1/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_threads_abi1/plugins/cdemo/cdemo_raw.hua
 probe	compiler/tests/ui_real/pixels.hua
+probe	compiler/tests/ui_real/many_windows.hua
 # local sockets; the real ones in compiler/tests/local_socks/run.sh
 pass	compiler/tests/local_socks/fake.hua	7 examples: 7 passed
 pass	compiler/tests/local_socks/real.hua	1 examples: 1 passed

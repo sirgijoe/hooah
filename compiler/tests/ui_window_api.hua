@@ -174,7 +174,7 @@ end
 
 >> _rclick() == "rclick:30,40=2|rclick:-3,4=0|=0"
 
-// second windows (P3-25): ui.win_open(title, w, h) -> id (1, 2, 3 ...; 0 = could not open; at most 8 at a time),
+// second windows (P3-25): ui.win_open(title, w, h) -> id (1, 2, 3 ...; 0 = could not open),
 // ui.target(id) chooses the window the paint calls draw into (0 = main), ui.win_close(id). Events of a second
 // window come through ui.step as "w<id>:<event>" ("w2:click:10,20", "w2:close"); main events are unchanged.
 // Under ui.fake the windows are bookkeeping plus one fake_pixel buffer each.
@@ -211,19 +211,19 @@ end
 
 >> _wins() == "1,2,0,true,true,false,-1,true,-1,false,3|w1:click:5,6,w2:rclick:7,8,click:1,1,w1:close"
 
-rule _wins_limit() Text
+rule _wins_many() Text
     u = ui.fake([0, 0, 1920, 1040])
     ids = [Int]()
-    each i from 0..9
+    each i from 0..40
         ids.add(u.win_open("w", 100, 100))
     end
     u.win_close(ids[3])
     reuse = u.win_open("w", 100, 100)
     defer u.win_close(reuse)
-    ids.join(",") + f"|{reuse}"
+    f"{ids.unique.len} {reuse} {u.target(4)} {u.target(40)} {u.target(41)}"
 end
 
->> _wins_limit() == "1,2,3,4,5,6,7,8,0|9"
+>> _wins_many() == "40 41 false true true"
 
 // a target that was closed falls back to main, and ui.fake starts again from id 1
 rule _wins_closed_target() Text

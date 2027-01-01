@@ -41,6 +41,12 @@ if "$CC" -O1 "$D/pixels.c" -o "$T/pixels_c" -lX11 >"$T/cc.out" 2>&1 && "$ROOT/hu
   wait $APID || fail "pixels.hua second did not end by itself: $(cat "$T/second.txt")"
   grep -q "^sizes 2" "$T/show.txt" || fail "pixels.hua: $(cat "$T/show.txt")"
 else fail "pixels does not build: $(cat "$T/cc.out" "$T/build.out")"; fi
+# more windows than the 8 there once was room for, and the clipboard of a server where nothing was copied yet
+if "$ROOT/hua.sh" build "$D/many_windows.hua" -o "$T/many" >"$T/build.out" 2>&1; then
+  timeout 60 env DISPLAY=":$N" "$T/many" clip >"$T/many.txt" 2>&1
+  printf 'opened 12\nids 12, chosen 12\nclosed false, last true\nagain true\nclip true true true\n' >"$T/many.want"
+  cmp -s "$T/many.txt" "$T/many.want" || fail "many_windows.hua: $(cat "$T/many.txt")"
+else fail "many_windows.hua does not build: $(cat "$T/build.out")"; fi
 # the real window, driven from outside
 timeout 120 env DISPLAY=":$N" "$T/app" >"$T/out.txt" 2>"$T/err.txt" &
 APID=$!

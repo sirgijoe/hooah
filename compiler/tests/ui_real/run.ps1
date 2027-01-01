@@ -44,6 +44,13 @@ try {
     if ($prc -ne 0) { exit $prc }
     if (-not ((Get-Content "$Tmp\show.txt") -match "^sizes 2")) { Write-Host "FAIL ui_real: pixels.hua: $(Get-Content "$Tmp\show.txt")"; exit 1 }
 
+    # more windows than the 8 there once was room for
+    $ManyExe = Join-Path $Tmp "many.exe"
+    & (Join-Path $Root "hua.cmd") build (Join-Path $Here "many_windows.hua") -o $ManyExe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $many = (& $ManyExe) -join "|"
+    if ($many -ne "opened 12|ids 12, chosen 12|closed false, last true|again true") { Write-Host "FAIL ui_real: many_windows.hua: $many"; exit 1 }
+
     $proc = Start-Process -FilePath $AppExe -PassThru
     try {
         & $CheckExe

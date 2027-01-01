@@ -1,0 +1,43 @@
+// 13 real windows at once: each is drawn in its own colour, and closing one leaves the others. `clip` also asks for the clipboard of an
+// X server where no program has set it yet; without it the clipboard is not touched.
+rule main(sys)
+    u = sys.ui
+    if not u.open("main", 200, 100)
+        sys.print("no window")
+        return Nothing
+    end
+    ids = [Int]()
+    each i from 0..12
+        ids.add(u.win_open(f"w{i}", 120 + i, 80))
+    end
+    sys.print(f"opened {ids.keep(id => id > 0).len}")
+    each round from 0..3
+        _ = u.step(20)
+        each id from [0].concat(ids)
+            if u.target(id)
+                u.clear(id * 1000)
+                u.present()
+            end
+        end
+    end
+    chosen = 0
+    each id from ids
+        if u.target(id)
+            chosen += 1
+        end
+    end
+    sys.print(f"ids {ids.unique.len}, chosen {chosen}")
+    u.win_close(ids[4])
+    _ = u.step(20)
+    sys.print(f"closed {u.target(ids[4])}, last {u.target(ids[11])}")
+    again = u.win_open("again", 90, 90)
+    defer u.win_close(again)
+    sys.print(f"again {again > ids[11]}")
+    if sys.args.len > 0
+        empty = u.clip_get()
+        _ = u.clip_set("hÃ©llo")
+        text = u.clip_get()
+        _ = u.clip_set("")
+        sys.print(f"clip {empty == Hold("")} {text == Hold("hÃ©llo")} {u.clip_get() == Hold("")}")
+    end
+end
