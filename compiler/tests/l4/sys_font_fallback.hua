@@ -1,0 +1,79 @@
+// A character Inter has no glyph for is drawn from a font of the system; when no font has it, as an outlined box. What is installed
+// differs, so the examples only ask for "something is drawn". run.sh and run.ps1 install two fonts for one run (`make`) and then ask
+// (`draw`) for a private character that only one of them has: a solid square.
+FONT = "AAEAAAAHAEAAAgAwY21hcAAAAAAAAAB8AAAAKGdseWYAAAAAAAAApAAAACRoZWFkAAAAAAAAAMgAAAA2aGhlYQAAAAAAAAEAAAAAJGhtdHgAAAAAAAABJAAAAAhsb2NhAAAAAAAAASwAAAAGbWF4cAAAAAAAAAE0AAAAIAAAAAEAAwAKAAAADAAMAAAAAAAcAAAAAAAAAAEADwq8AA8KvAAAAAEAAQAAAAAD6APoAAMAAAEBAQEAAAAAA+gAAAAAA+gAAPwYAAAAAQAAAAEAAAAAAABfDzz1AAAD6AAAAAAAAAAAAAAAAAAAAAAAAAAAA+gD6AAAAAgAAgAAAAAAAAABAAAD6AAAAAAD6AAAAAAD6AABAAAAAAAAAAAAAAAAAAAAAgPoAAAD6AAAAAAAAAASAAAAAQAAAAIABAABAAAAAAABAAAAAAAAAAAAAAAAAAAAAA=="
+
+data Ink
+    all Int
+    inside Int     // more than 3 pixels from every edge of what is drawn: 0 for an outlined box
+end
+
+rule ink(t Text) Ink
+    u = ui.fake([0, 0, 800, 600])
+    u.clear(16777215)
+    u.draw_text(10, 10, 24, 0, 16777215, false, t)
+    at = [[Int]]()
+    each x from 0..80
+        each y from 0..60
+            if u.fake_pixel(x, y) != 16777215
+                at.add([x, y])
+            end
+        end
+    end
+    x0 = at.map(p => p[0]).min.or(0) + 3
+    x1 = at.map(p => p[0]).max.or(0) - 3
+    y0 = at.map(p => p[1]).min.or(0) + 3
+    y1 = at.map(p => p[1]).max.or(0) - 3
+    Ink(at.len, at.keep(p => p[0] >= x0 and p[0] <= x1 and p[1] >= y0 and p[1] <= y1).len)
+end
+
+>> ink("æ—¥").all > 20
+>> ink("\u{F0ABD}").all > 20
+>> ink("\u{F0ABD}").inside == 0
+>> ink("aæ—¥\u{F0ABD}b").all > ink("ab").all
+
+// the font with the square at U+F0ABC (`as_is`), or at U+F0ABE
+rule font(as_is Bool) Bytes
+    b = base64.decode_bytes(FONT).or(Bytes(""))
+    if as_is
+        return b
+    end
+    l = b.to_list
+    each i from 2..l.len
+        if l[i - 2] == 15 and l[i - 1] == 10 and l[i] == 188
+            l[i] = 190
+        end
+    end
+    Bytes(l).or(b)
+end
+
+>> font(true).len == 340 and font(false) != font(true)
+
+rule main(sys) fails fs.Error
+    if sys.args[0] == "make"
+        dir = sys.args[1]
+        sys.files.write_bytes(dir + "/b_square.ttf", font(true))?
+        // 80 MB that only its first page is needed of
+        sys.files.write_bytes(dir + "/a_big.ttf", font(false))?
+        pad = " ".repeat(1048576)
+        each _ from 0..80
+            sys.files.append(dir + "/a_big.ttf", pad)?
+        end
+        return Pass(Nothing)
+    end
+    has = ink("\u{F0ABC}")
+    none = ink("\u{F0ABD}")
+    sys.print(f"square {has.inside > 100}, missing {none.all > 20} {none.inside}")
+    when sys.files.read("/proc/self/status")
+        Pass(s) =>
+            each l from s.lines
+                if l.starts_with("RssAnon:")
+                    kb = Int(l.after(":").replace("kB", "").trim).or(0)
+                    sys.print(f"own memory below 40 MB: {kb < 40000}")
+                end
+            end
+        Fail(_) => _ = 0
+    end
+    _ = sys.read_line()     // run.ps1 looks at the memory of this process now
+    Pass(Nothing)
+end

@@ -116,5 +116,18 @@ Ok ($rc -eq 1 -and $all.Contains("2 files, 1 FAIL (b.hua)") -and $all.Contains("
 $out = @(& cmd /c "`"$Hua`" status `"$T\tf`" 2>&1" | ForEach-Object { "$_" }); $rc = $LASTEXITCODE; $all = $out -join "`n"
 Ok ($rc -eq 1 -and $all.Contains("tests: 2 files, 1 FAIL (b.hua)")) "status of a folder with a warning"
 
+# a character Inter lacks comes from a font of the system, and only the font files that are needed are read
+Build "sys_font_fallback"
+$fd = "$T\lad\Microsoft\Windows\Fonts"; New-Item -ItemType Directory -Force $fd | Out-Null
+RunIn $T "`"$T\sys_font_fallback.exe`" make `"$fd`""
+Ok ($rc -eq 0) "two fonts for the next check"
+$si = New-Object Diagnostics.ProcessStartInfo "$T\sys_font_fallback.exe", "draw"
+$si.UseShellExecute = $false; $si.RedirectStandardInput = $true; $si.RedirectStandardOutput = $true; $si.EnvironmentVariables["LOCALAPPDATA"] = "$T\lad"
+$p = [Diagnostics.Process]::Start($si); $all = $p.StandardOutput.ReadLine(); $p.Refresh(); $mb = [int]($p.PeakPagedMemorySize64 / 1MB)
+$p.StandardInput.Close(); if (-not $p.WaitForExit(20000)) { $p.Kill() }
+Ok ($all -eq "square true, missing true 0") "a font of the system: $all"
+Ok ($mb -gt 0 -and $mb -lt 40) "a font of the system: $mb MB of memory"
+Remove-Item -LiteralPath "$T\lad" -Recurse -Force
+
 if ($fail -eq 0) { Write-Host "l4 (Windows): ok ($n checks)" }
 exit $fail

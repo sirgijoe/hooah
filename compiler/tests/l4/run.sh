@@ -108,5 +108,15 @@ printf '>> two() == 3\nrule two() Int\n    2\nend\n' >"$T/tf/b.hua"
 sh "$HS" test "$T/tf" >"$T/o" 2>&1
 has "$T/o" "2 files, 1 FAIL (b.hua)" "test <folder> with a warning in its first file"
 
+# ---- a character Inter lacks comes from a font of the system, and only the font files that are needed are read
+if build sys_font_fallback; then
+  F="$T/home/.local/share/fonts"; [ "$(uname)" = Darwin ] && F="$T/home/Library/Fonts"
+  mkdir -p "$F"; "$T/sys_font_fallback" make "$F"
+  env -u XDG_DATA_HOME HOME="$T/home" timeout 60 "$T/sys_font_fallback" draw </dev/null >"$T/o" 2>&1
+  has "$T/o" "square true, missing true 0" "a font of the system"
+  [ "$(uname)" = Linux ] && has "$T/o" "own memory below 40 MB: true" "a font of the system"
+  rm -rf "$T/home"
+fi
+
 [ $fail -eq 0 ] && echo "l4: ok ($n checks)"
 exit $fail

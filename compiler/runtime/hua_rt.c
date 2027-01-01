@@ -55,6 +55,7 @@ BOOLEAN WINAPI SystemFunction036(PVOID RandomBuffer, ULONG RandomBufferLength);
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 #ifdef __APPLE__
 #include <sys/param.h>
@@ -9025,12 +9026,20 @@ static stbtt_fontinfo* ft_get(bool bold) {
     return &g_ft[k];
 }
 
-/* System fallback fonts loaded lazily when the built-in Inter font lacks a glyph (CJK, symbols, other scripts).
-   Each loaded face gets a font id >= 2 (0 = Inter regular, 1 = Inter bold). */
-typedef struct { unsigned char* data; bool owns; stbtt_fontinfo info; } FtSysFont;
+/* Fonts of the system, for characters Inter has no glyph for (CJK, symbols, other scripts). Font id 0 is Inter regular, 1 Inter
+   bold, 2 and up are g_ft_sys[id - 2]. First comes a short list of fonts that cover much, then the fonts this user installed and,
+   on Linux and macOS, all others: those folders are read only for a character the short list lacks. A file is opened when a
+   character gets as far as it, and mapped, not read: only the pages that are looked at take memory. */
+#ifdef _WIN32
+typedef wchar_t FtCh;
+#else
+#include <sys/mman.h>
+typedef char FtCh;
+#endif
+typedef struct { FtCh* path; unsigned char* data; size_t size; int state; /* 0 not opened, 1 open, 2 of no use */ stbtt_fontinfo info; } FtSysFont;
 static FtSysFont* g_ft_sys = NULL;
-static int g_ft_sys_n = 0, g_ft_sys_cap = 0;
-static bool g_ft_sys_loaded = false;
+static int g_ft_sys_n = 0, g_ft_sys_cap = 0, g_ft_sys_stage = 0;
+#define FT_SCAN_MAX 512               /* files looked through for one character */
 
 typedef struct { int cp; int fid; int gid; bool used; } FtFbEntry;
 #define FT_FB_CACHE 2048
@@ -9039,164 +9048,194 @@ static int g_ft_fb_n = 0;
 
 static void ft_cache_clear(void);
 
+static void ft_unmap(FtSysFont* s) {
+    if (!s->data) return;
+#ifdef _WIN32
+    UnmapViewOfFile(s->data);
+#else
+    munmap(s->data, s->size);
+#endif
+    s->data = NULL;
+}
+
 static void ft_sys_cleanup(void) {
     ft_cache_clear();
-    for (int i = 0; i < g_ft_sys_n; i++) {
-        if (g_ft_sys[i].owns) free(g_ft_sys[i].data);
-    }
+    for (int i = 0; i < g_ft_sys_n; i++) { ft_unmap(&g_ft_sys[i]); free(g_ft_sys[i].path); }
     free(g_ft_sys);
-    g_ft_sys = NULL; g_ft_sys_n = 0; g_ft_sys_cap = 0;
+    g_ft_sys = NULL; g_ft_sys_n = g_ft_sys_cap = g_ft_sys_stage = 0;
     memset(g_ft_fb, 0, sizeof(g_ft_fb));
     g_ft_fb_n = 0;
 }
 
-static bool ft_sys_add_file(const char* path) {
-    FILE* fp = fopen(path, "rb");
-    if (!fp) return false;
-    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return false; }
-    long sz = ftell(fp);
-    if (sz <= 0 || sz > 64L * 1024L * 1024L || fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return false; }
-    unsigned char* data = (unsigned char*)malloc((size_t)sz);
-    if (!data) { fclose(fp); return false; }
-    if (fread(data, 1, (size_t)sz, fp) != (size_t)sz) { free(data); fclose(fp); return false; }
-    fclose(fp);
-    int nf = stbtt_GetNumberOfFonts(data);
-    if (nf < 1) nf = 1;
-    if (nf > 4) nf = 4;
-    bool added = false;
-    for (int fi = 0; fi < nf; fi++) {
-        int off = stbtt_GetFontOffsetForIndex(data, fi);
-        stbtt_fontinfo info;
-        if (off < 0 || !stbtt_InitFont(&info, data, off)) continue;
-        if (g_ft_sys_n >= g_ft_sys_cap) {
-            int nc = g_ft_sys_cap ? g_ft_sys_cap * 2 : 16;
-            FtSysFont* more = (FtSysFont*)realloc(g_ft_sys, (size_t)nc * sizeof(FtSysFont));
-            if (!more) break;
-            g_ft_sys = more; g_ft_sys_cap = nc;
-        }
-        g_ft_sys[g_ft_sys_n].data = data;
-        g_ft_sys[g_ft_sys_n].owns = !added;
-        g_ft_sys[g_ft_sys_n].info = info;
-        g_ft_sys_n++;
-        added = true;
+/* dir/name joins the list; nothing is opened */
+static void ft_sys_note(const FtCh* dir, const FtCh* name) {
+    if (g_ft_sys_n >= g_ft_sys_cap) {
+        int nc = g_ft_sys_cap ? g_ft_sys_cap * 2 : 32;
+        FtSysFont* more = (FtSysFont*)realloc(g_ft_sys, (size_t)nc * sizeof(FtSysFont));
+        if (!more) return;
+        g_ft_sys = more; g_ft_sys_cap = nc;
     }
-    if (!added) free(data);
-    return added;
+#ifdef _WIN32
+    size_t a = wcslen(dir), n = a + wcslen(name) + 2;
+#else
+    size_t a = strlen(dir), n = a + strlen(name) + 2;
+#endif
+    FtCh* p = (FtCh*)malloc(n * sizeof(FtCh));
+    if (!p) return;
+    memcpy(p, dir, a * sizeof(FtCh));
+    p[a] = '/';
+    memcpy(p + a + 1, name, (n - a - 1) * sizeof(FtCh));
+    memset(&g_ft_sys[g_ft_sys_n], 0, sizeof(FtSysFont));
+    g_ft_sys[g_ft_sys_n++].path = p;
+}
+
+/* maps the file and checks that its tables lie inside it and that its character map is of a kind stb_truetype reads */
+static bool ft_sys_open(FtSysFont* s) {
+    if (s->state) return s->state == 1;
+    s->state = 2;
+#ifdef _WIN32
+    HANDLE f = CreateFileW(s->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz;
+    HANDLE m = GetFileSizeEx(f, &sz) && sz.QuadPart > 64 && sz.QuadPart < 0x40000000 ? CreateFileMappingW(f, NULL, PAGE_READONLY, 0, 0, NULL) : NULL;
+    CloseHandle(f);
+    if (!m) return false;
+    s->size = (size_t)sz.QuadPart;
+    s->data = (unsigned char*)MapViewOfFile(m, FILE_MAP_READ, 0, 0, 0);
+    CloseHandle(m);
+#else
+    struct stat st;
+    int fd = open(s->path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 64 && st.st_size < 0x40000000) {
+        s->size = (size_t)st.st_size;
+        void* p = mmap(NULL, s->size, PROT_READ, MAP_PRIVATE, fd, 0);
+        s->data = p == MAP_FAILED ? NULL : (unsigned char*)p;
+    }
+    close(fd);
+#endif
+    if (!s->data) return false;
+    int off = stbtt_GetFontOffsetForIndex(s->data, 0);
+    bool ok = off >= 0 && (size_t)off + 12 <= s->size;
+    int nt = ok ? ttUSHORT(s->data + off + 4) : 0;
+    if ((size_t)off + 12 + 16 * (size_t)nt > s->size) ok = false;
+    for (int i = 0; ok && i < nt; i++) {
+        const unsigned char* t = s->data + off + 12 + 16 * i;
+        if ((uint64_t)ttULONG((unsigned char*)t + 8) + ttULONG((unsigned char*)t + 12) > s->size) ok = false;
+    }
+    if (ok && stbtt_InitFont(&s->info, s->data, off)) {
+        int kind = ttUSHORT(s->data + s->info.index_map);
+        if (kind == 0 || kind == 4 || kind == 6 || kind == 12 || kind == 13) s->state = 1;
+    }
+    if (s->state != 1) ft_unmap(s);
+    return s->state == 1;
 }
 
 #ifndef _WIN32
-static void ft_sys_scan_dir(const char* dir, int depth, int max_fonts) {
-    if (depth > 4 || g_ft_sys_n >= max_fonts) return;
-    DIR* d = opendir(dir);
-    if (!d) return;
+static int ft_path_cmp(const void* a, const void* b) { return strcmp(((const FtSysFont*)a)->path, ((const FtSysFont*)b)->path); }
+#endif
+
+/* the .ttf and .ttc files of a folder (and, except on Windows, of the folders in it), by name */
+static void ft_sys_scan(const FtCh* dir, int depth) {
+#ifdef _WIN32
+    wchar_t pat[1100];
+    WIN32_FIND_DATAW fd;
+    (void)depth;
+    if (wcslen(dir) > 1000) return;
+    swprintf(pat, 1100, L"%ls/*.tt?", dir);
+    HANDLE h = FindFirstFileW(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do { if (g_ft_sys_n < FT_SCAN_MAX) ft_sys_note(dir, fd.cFileName); } while (FindNextFileW(h, &fd));
+    FindClose(h);
+#else
+    DIR* d = depth > 4 ? NULL : opendir(dir);
     struct dirent* e;
-    while ((e = readdir(d)) != NULL && g_ft_sys_n < max_fonts) {
-        if (e->d_name[0] == '.') continue;
-        char p[1024];
-        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+    int first = g_ft_sys_n;
+    if (!d) return;
+    while ((e = readdir(d)) != NULL && g_ft_sys_n < FT_SCAN_MAX) {
+        char p[1100];
         struct stat st;
-        if (stat(p, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) {
-            ft_sys_scan_dir(p, depth + 1, max_fonts);
-        } else if (S_ISREG(st.st_mode)) {
-            size_t len = strlen(e->d_name);
-            if (len > 4 && (strcmp(e->d_name + len - 4, ".ttf") == 0 || strcmp(e->d_name + len - 4, ".ttc") == 0
-                || strcmp(e->d_name + len - 4, ".TTF") == 0 || strcmp(e->d_name + len - 4, ".TTC") == 0)) {
-                ft_sys_add_file(p);
-            }
-        }
+        size_t n = strlen(e->d_name);
+        if (e->d_name[0] == '.' || snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= (int)sizeof p) continue;
+        if (n > 4 && (strcasecmp(e->d_name + n - 4, ".ttf") == 0 || strcasecmp(e->d_name + n - 4, ".ttc") == 0)) ft_sys_note(dir, e->d_name);
+        else if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) ft_sys_scan(p, depth + 1);
     }
     closedir(d);
+    if (depth == 0 && g_ft_sys_n > first) qsort(g_ft_sys + first, (size_t)(g_ft_sys_n - first), sizeof(FtSysFont), ft_path_cmp);
+#endif
+}
+
+#ifndef _WIN32
+static void ft_scan_in(const char* var, const char* sub) {
+    const char* base = getenv(var);
+    char p[1100];
+    if (base && base[0] == '/' && snprintf(p, sizeof p, "%s%s", base, sub) < (int)sizeof p) ft_sys_scan(p, 0);
 }
 #endif
 
-static void ft_sys_init(void) {
-    if (g_ft_sys_loaded) return;
-    g_ft_sys_loaded = true;
-    atexit(ft_sys_cleanup);
+/* the next fonts of the list; false when there are no more */
+static bool ft_sys_more(void) {
+    int stage = g_ft_sys_stage++;
+    if (stage > 1) { g_ft_sys_stage = 2; return false; }
+    if (stage == 0) atexit(ft_sys_cleanup);
 #ifdef _WIN32
-    char root[512];
-    DWORD rn = GetEnvironmentVariableA("SystemRoot", root, (DWORD)sizeof root);
-    if (rn == 0 || rn >= sizeof root) snprintf(root, sizeof root, "C:\\Windows");
-    static const char* const win_fonts[] = {
-        "msyh.ttc", "YuGothR.ttc", "malgun.ttf", "simsun.ttc", "msgothic.ttc", "meiryo.ttc",
-        "seguisym.ttf", "seguiemj.ttf", "segoeui.ttf", "Nirmala.ttf", "leelawui.ttf",
-        "ebrima.ttf", "gadugi.ttf", "arial.ttf", "tahoma.ttf", "sylfaen.ttf"
+    static const wchar_t* const known[] = {
+        L"msyh.ttc", L"YuGothR.ttc", L"malgun.ttf", L"simsun.ttc", L"msgothic.ttc", L"meiryo.ttc", L"seguisym.ttf", L"seguiemj.ttf",
+        L"segoeui.ttf", L"Nirmala.ttc", L"Nirmala.ttf", L"leelawui.ttf", L"ebrima.ttf", L"gadugi.ttf", L"arial.ttf", L"tahoma.ttf", L"sylfaen.ttf"
     };
-    for (size_t i = 0; i < sizeof(win_fonts) / sizeof(win_fonts[0]); i++) {
-        char p[768];
-        snprintf(p, sizeof p, "%s\\Fonts\\%s", root, win_fonts[i]);
-        ft_sys_add_file(p);
-    }
+    wchar_t dir[1000];
+    DWORD n = GetEnvironmentVariableW(stage ? L"LOCALAPPDATA" : L"SystemRoot", dir, 900);
+    if (n == 0 || n >= 900) { if (stage) return true; wcscpy(dir, L"C:\\Windows"); }
+    wcscat(dir, stage ? L"\\Microsoft\\Windows\\Fonts" : L"\\Fonts");
+    if (stage) ft_sys_scan(dir, 0);
+    else for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) ft_sys_note(dir, known[i]);
 #elif defined(__APPLE__)
-    static const char* const mac_fonts[] = {
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/AppleSDGothicNeo.ttc",
-        "/System/Library/Fonts/STHeiti Light.ttc",
-        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
-        "/System/Library/Fonts/Apple Symbols.ttf",
-        "/System/Library/Fonts/GeezaPro.ttc",
-        "/System/Library/Fonts/Kohinoor.ttc",
-        "/System/Library/Fonts/Thonburi.ttc",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/System/Library/Fonts/Supplemental/Arial.ttf"
+    static const char* const known[] = {
+        "PingFang.ttc", "Hiragino Sans GB.ttc", "AppleSDGothicNeo.ttc", "STHeiti Light.ttc", "Supplemental/Arial Unicode.ttf", "Apple Symbols.ttf",
+        "GeezaPro.ttc", "Kohinoor.ttc", "Supplemental/Arial.ttf"
     };
-    for (size_t i = 0; i < sizeof(mac_fonts) / sizeof(mac_fonts[0]); i++) ft_sys_add_file(mac_fonts[i]);
-    if (g_ft_sys_n < 3) ft_sys_scan_dir("/System/Library/Fonts", 0, 16);
+    if (stage) { ft_scan_in("HOME", "/Library/Fonts"); ft_sys_scan("/Library/Fonts", 0); ft_sys_scan("/System/Library/Fonts", 0); }
+    else for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) ft_sys_note("/System/Library/Fonts", known[i]);
 #else
-    static const char* const linux_fonts[] = {
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSansSymbols-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
-        "/usr/share/fonts/truetype/unifont/unifont.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
-        "/usr/share/fonts/truetype/arphic/uming.ttc"
+    static const char* const known[] = {
+        "opentype/noto/NotoSansCJK-Regular.ttc", "noto-cjk/NotoSansCJK-Regular.ttc", "google-noto-cjk/NotoSansCJK-Regular.ttc",
+        "truetype/noto/NotoSans-Regular.ttf", "truetype/noto/NotoSansSymbols2-Regular.ttf", "truetype/noto/NotoSansSymbols-Regular.ttf",
+        "truetype/dejavu/DejaVuSans.ttf", "TTF/DejaVuSans.ttf", "dejavu-sans-fonts/DejaVuSans.ttf", "truetype/freefont/FreeSans.ttf",
+        "truetype/unifont/unifont.ttf", "truetype/wqy/wqy-zenhei.ttc", "truetype/arphic/uming.ttc"
     };
-    for (size_t i = 0; i < sizeof(linux_fonts) / sizeof(linux_fonts[0]); i++) ft_sys_add_file(linux_fonts[i]);
-    if (g_ft_sys_n < 3) ft_sys_scan_dir("/usr/share/fonts", 0, 16);
+    if (stage) {
+        if (getenv("XDG_DATA_HOME")) ft_scan_in("XDG_DATA_HOME", "/fonts"); else ft_scan_in("HOME", "/.local/share/fonts");
+        ft_scan_in("HOME", "/.fonts");
+        ft_sys_scan("/usr/local/share/fonts", 0);
+        ft_sys_scan("/usr/share/fonts", 0);
+    } else for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++) ft_sys_note("/usr/share/fonts", known[i]);
 #endif
+    return true;
 }
 
 static stbtt_fontinfo* ft_font_by_id(int fid) {
     if (fid < 2) return ft_get(fid == 1);
-    if (fid - 2 < g_ft_sys_n) return &g_ft_sys[fid - 2].info;
-    return NULL;
+    return fid - 2 < g_ft_sys_n && ft_sys_open(&g_ft_sys[fid - 2]) ? &g_ft_sys[fid - 2].info : NULL;
 }
 
+/* the glyph of cp in the first font of the system that draws something for it, 0 when none does */
 static int ft_find_fallback(int cp, int* fid_out) {
     if (g_ft_fb_n * 4 >= FT_FB_CACHE * 3) { memset(g_ft_fb, 0, sizeof(g_ft_fb)); g_ft_fb_n = 0; }
     unsigned h = (unsigned)cp * 2654435761u;
-    for (unsigned i = 0; i < FT_FB_CACHE; i++) {
-        FtFbEntry* e = &g_ft_fb[(h + i) % FT_FB_CACHE];
-        if (!e->used) {
-            ft_sys_init();
-            int found_fid = -1, found_gid = 0;
-            for (int fi = 0; fi < g_ft_sys_n; fi++) {
-                int g = stbtt_FindGlyphIndex(&g_ft_sys[fi].info, cp);
-                if (g > 0 && !stbtt_IsGlyphEmpty(&g_ft_sys[fi].info, g)) {
-                    found_fid = fi + 2;
-                    found_gid = g;
-                    break;
-                }
-            }
-            e->used = true; e->cp = cp; e->fid = found_fid; e->gid = found_gid;
-            g_ft_fb_n++;
-            *fid_out = found_fid;
-            return found_gid;
+    FtFbEntry* e = &g_ft_fb[h % FT_FB_CACHE];
+    while (e->used && e->cp != cp) e = &g_ft_fb[++h % FT_FB_CACHE];
+    if (!e->used) {
+        e->used = true; e->cp = cp; e->fid = -1; e->gid = 0;
+        g_ft_fb_n++;
+        for (int i = 0; e->fid < 0 && (i < g_ft_sys_n || ft_sys_more()); i++) {
+            if (i >= g_ft_sys_n) { i--; continue; }      /* that step of the list was empty */
+            if (!ft_sys_open(&g_ft_sys[i])) continue;
+            int g = stbtt_FindGlyphIndex(&g_ft_sys[i].info, cp);
+            if (g > 0 && !stbtt_IsGlyphEmpty(&g_ft_sys[i].info, g)) { e->fid = i + 2; e->gid = g; }
         }
-        if (e->cp == cp) { *fid_out = e->fid; return e->gid; }
     }
-    *fid_out = -1;
-    return 0;
+    *fid_out = e->fid;
+    return e->gid;
 }
 
 /* A character neither the built-in font nor any system font has a glyph for is drawn as an outlined box, so that text

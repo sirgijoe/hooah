@@ -2961,6 +2961,7 @@ reject	compiler/tests/messages/filter_lines_var.hua	1 error(s)
 pass	compiler/tests/l4/glyphs_missing.hua
 probe	plugins/pdf/tests/append_time.hua
 pass	compiler/tests/l4/run_shell_clip_limits.hua
+pass	compiler/tests/l4/sys_font_fallback.hua
 reject	compiler/tests/messages/proc_run_removed.hua	use `.run_shell(cmd)`
 reject	compiler/tests/messages/unknown_eq_empty.hua	cannot compare values whose types are not known
 reject	compiler/tests/messages/unknown_index_empty.hua	cannot index a value whose type is not known
