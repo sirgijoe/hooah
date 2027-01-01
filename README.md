@@ -207,7 +207,7 @@ Every limit here is either a choice (it keeps programs easy to check and hard to
 <summary><b>Not built yet</b></summary>
 
 - **No generic `data` types and no traits.** Rules can be generic and the built-in types are (`[T]`, `{K: V}`, `{T}`, `T?`, `T fails E`, `json.parse<T>`, `csv.recs<T>`), but your own records and choices cannot take type parameters.
-- **Generic rules have rough edges.** The body of a generic rule that nothing calls is not checked, and a type parameter used only in the result type is rejected.
+- **A type parameter used only in the result type is rejected.** A generic rule's type has to be inferable from its parameters.
 - **No debugger, and editor support is basic.** A language server (`hua lsp` on Windows, `bin/hua lsp` on Linux and macOS) gives diagnostics, hover, go to definition and document symbols. The bundled VS Code extension does syntax highlighting as copied, and starts the language server after `npm install` in [`editors/vscode-hooah/`](./editors/vscode-hooah).
 - **Looping backwards over long text with invalid UTF-8 in it is slow.** Backward steps are exact only for valid text.
 - **Windows builds need a second bootstrap pass after a code generator change.**
