@@ -311,6 +311,9 @@ static void copy_stats(void);
 static void fr_cleanup(void);
 static char* g_fault_file = NULL;
 static HuaVal g_fault_cap, g_fault_path;   /* zeroed: tag HUA_NOTHING */
+/* Set with g_fault_cap. Every fault passes through fault_report, and a direct call there would put the file code into every program.
+   volatile, or the C compiler sees that only one function is ever stored and calls it directly again. */
+static HuaVal (*volatile g_fault_append)(HuaVal, HuaVal, HuaVal);
 static FILE* rt_fopen(const char* path, const char* mode);
 static void data_pool_drain(void);
 void hua_rt_check_leaks(void) {
@@ -535,6 +538,7 @@ HuaVal hua_cap_fault_report(HuaVal cap, HuaVal path) {
     if (r.tag == HUA_RES && r.as.res.ok && !hua_test_jmp && !hua_fuzz_jmp) {
         hua_set(&g_fault_cap, cap);
         hua_set(&g_fault_path, path);
+        g_fault_append = hua_cap_append;
     }
     return r;
 }
@@ -555,7 +559,7 @@ static void fault_report(const char* code, const char* msg) {
         else fprintf(stderr, "  (cannot write the fault report to HUA_FAULT_FILE)\n");
     }
     if (g_fault_cap.tag != HUA_NOTHING) {
-        HuaVal r = hua_cap_append(g_fault_cap, g_fault_path, hua_text(text));
+        HuaVal r = g_fault_append(g_fault_cap, g_fault_path, hua_text(text));
         if (r.tag == HUA_RES && !r.as.res.ok) fprintf(stderr, "  (cannot write the fault report to the file the program chose)\n");
     }
 }
