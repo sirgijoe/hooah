@@ -1505,6 +1505,8 @@ pass	plugins/textdiff/tests/all.hua	28 examples: 28 passed
 pass	plugins/textdiff/tests/fuzz.hua	5 examples: 5 passed
 pass	plugins/textdiff/tests/hostile.hua	24 examples: 24 passed
 pass	plugins/textdiff/tests/use_textdiff.hua	5 examples: 5 passed
+pass	plugins/textedit/tests/all.hua	74 examples: 74 passed
+pass	plugins/textedit/tests/hostile.hua	9 examples: 9 passed
 pass	plugins/totp/tests/all.hua	41 examples: 41 passed
 pass	plugins/totp/tests/fuzz.hua	15 examples: 15 passed
 pass	plugins/totp/tests/hostile.hua	32 examples: 32 passed

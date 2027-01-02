@@ -1,0 +1,1154 @@
+// textedit: a multi-line text editor widget drawn over `ui`.
+// The text is a list of lines; a column counts characters (code points), so a UTF-8 character is never split, and the
+// cursor also steps over combining marks, emoji modifiers, joined emoji and flags as one unit.
+// Only the visible rows are laid out, so the cost of an event or a frame does not grow with the number of lines.
+use ui
+
+PAD = 8
+BAR = 10
+CHUNK = 256
+LONG = 160
+TAB_AS = "    "
+HISTORY = 2000
+WHEEL_ROWS = 3
+
+data Pos
+    line Int
+    col Int
+end
+
+data Theme
+    background Int
+    text Int
+    border Int
+    focus Int
+    selection Int
+    selection_idle Int
+    caret Int
+    track Int
+    thumb Int
+end
+
+data Change
+    at Pos
+    removed Text
+    inserted Text
+    cursor Pos
+    anchor Pos
+    after Pos
+    kind Int
+end
+
+data Editor
+    x Int
+    y Int
+    w Int
+    h Int
+    px Int
+    wrap Bool
+    focused Bool
+    crlf Bool
+    theme Theme
+    lines [Text]
+    cursor Pos
+    anchor Pos
+    top Int
+    top_row Int
+    left Int
+    goal Int
+    dragging Bool
+    bar_drag Bool
+    hover Bool
+    sealed Bool
+    revision Int
+    undos [Change]
+    redos [Change]
+    layout {Int: [Int]}
+end
+
+rule light() Theme
+    Theme(0xffffff, 0x1f2328, 0xc4c9d1, 0x2563eb, 0xb6d2fd, 0xdde1e7, 0x111827, 0xf1f3f5, 0xb8bec7)
+end
+
+rule new(text Text, x Int, y Int, w Int, h Int) Editor
+    none = Pos(0, 0)
+    e = Editor(x, y, w, h, 15, true, true, false, light(), [""], none, none, 0, 0, 0, -1, false, false, false, true, 0, [Change](), [Change](), {Int: [Int]}())
+    set_text(e, text)
+end
+
+// Replaces the whole text and forgets the history.
+rule set_text(e Editor, text Text) Editor
+    e.crlf = text.contains("\r\n")
+    e.lines = _split(_clean(text))
+    e.cursor = Pos(0, 0)
+    e.anchor = Pos(0, 0)
+    e.top = 0
+    e.top_row = 0
+    e.left = 0
+    e.goal = -1
+    e.undos = [Change]()
+    e.redos = [Change]()
+    e.sealed = true
+    e.revision += 1
+    e.layout = {Int: [Int]}()
+    e
+end
+
+// The whole text, with CRLF line ends when the text given had them.
+rule text(e Editor) Text
+    if e.crlf
+        return e.lines.join("\r\n")
+    end
+    e.lines.join("\n")
+end
+
+rule place(e Editor, x Int, y Int, w Int, h Int) Editor
+    e.x = x
+    e.y = y
+    e.w = w
+    e.h = h
+    e.layout = {Int: [Int]}()
+    _show_cursor(e)
+end
+
+rule set_wrap(e Editor, wrap Bool) Editor
+    e.wrap = wrap
+    e.left = 0
+    e.top_row = 0
+    e.goal = -1
+    e.layout = {Int: [Int]}()
+    _show_cursor(e)
+end
+
+rule set_font(e Editor, px Int) Editor
+    e.px = px.max(8).min(96)
+    e.top_row = 0
+    e.goal = -1
+    e.layout = {Int: [Int]}()
+    _show_cursor(e)
+end
+
+rule _clean(s Text) Text
+    s.replace("\r\n", "\n").replace("\r", "\n")
+end
+
+rule _split(s Text) [Text]
+    parts = s.split("\n")
+    if parts.is_empty
+        parts = [""]
+    end
+    parts
+end
+
+// ---- characters
+
+rule _code(s Text, i Int) Int
+    s[i].codes[0]
+end
+
+rule _joins(c Int) Bool
+    if c < 0x300
+        return false
+    end
+    (c >= 0x300 and c <= 0x36f) or (c >= 0x483 and c <= 0x489) or (c >= 0x591 and c <= 0x5bd) or (c >= 0x610 and c <= 0x61a) or (c >= 0x64b and c <= 0x65f) or (c >= 0x1ab0 and c <= 0x1aff) or (c >= 0x1dc0 and c <= 0x1dff) or c == 0x200d or (c >= 0x20d0 and c <= 0x20ff) or c == 0x3099 or c == 0x309a or (c >= 0xfe00 and c <= 0xfe0f) or (c >= 0xfe20 and c <= 0xfe2f) or (c >= 0x1f3fb and c <= 0x1f3ff) or (c >= 0xe0020 and c <= 0xe007f) or (c >= 0xe0100 and c <= 0xe01ef)
+end
+
+rule _flag(c Int) Bool
+    c >= 0x1f1e6 and c <= 0x1f1ff
+end
+
+// May the cursor stand before character i of s?
+rule _stop(s Text, i Int, n Int) Bool
+    if i <= 0 or i >= n
+        return true
+    end
+    c = _code(s, i)
+    if c < 0x300
+        return _code(s, i - 1) != 0x200d
+    end
+    if _joins(c) or _code(s, i - 1) == 0x200d
+        return false
+    end
+    if _flag(c)
+        run = 0
+        j = i - 1
+        while j >= 0 and _flag(_code(s, j))
+            run += 1
+            j -= 1
+        end
+        return run % 2 == 0
+    end
+    true
+end
+
+rule _next(s Text, i Int) Int
+    n = s.len
+    j = i + 1
+    while j < n and not _stop(s, j, n)
+        j += 1
+    end
+    j.min(n)
+end
+
+rule _prev(s Text, i Int) Int
+    n = s.len
+    j = i - 1
+    while j > 0 and not _stop(s, j, n)
+        j -= 1
+    end
+    j.max(0)
+end
+
+// The nearest place at or before i where the cursor may stand.
+rule _snap(s Text, i Int) Int
+    n = s.len
+    j = i.max(0).min(n)
+    while j > 0 and not _stop(s, j, n)
+        j -= 1
+    end
+    j
+end
+
+// 0 space, 1 word, 2 punctuation
+rule _class(s Text, i Int) Int
+    c = _code(s, i)
+    if c == 32 or c == 9 or c == 0xa0 or c == 0x3000
+        return 0
+    end
+    if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+        return 1
+    end
+    if c < 128 or (c >= 0x2010 and c <= 0x206f) or (c >= 0x3001 and c <= 0x303f)
+        return 2
+    end
+    1
+end
+
+// ---- layout
+
+rule _wide(e Editor) Int
+    (e.w - 2 * PAD - BAR).max(16)
+end
+
+rule _row_h(e Editor) Int
+    m = ui.font_metrics(e.px, false)
+    m[2] + 2
+end
+
+rule _rows_shown(e Editor) Int
+    ((e.h - 2 * PAD) div _row_h(e)).max(1)
+end
+
+rule _tw(e Editor, s Text) Int
+    if "\t" in s
+        return ui.text_width(s.replace("\t", TAB_AS), e.px, false)
+    end
+    ui.text_width(s, e.px, false)
+end
+
+// How many of the first characters of s fit in `wide` pixels.
+rule _fit(e Editor, s Text, n Int, wide Int) Int
+    if not ("\t" in s)
+        return ui.text_fit(s, e.px, false, wide)
+    end
+    lo = 0
+    hi = n
+    while lo < hi
+        mid = (lo + hi + 1) div 2
+        if _tw(e, s[0..mid]) <= wide
+            lo = mid
+        else
+            hi = mid - 1
+        end
+    end
+    lo
+end
+
+// The columns where the rows of a wrapped line begin: after the last space that fits, else where the room ends.
+rule _wrap_starts(e Editor, s Text) [Int]
+    chars = s.chars
+    n = chars.len
+    wide = _wide(e)
+    starts = [0]
+    a = 0
+    take = 64
+    while a < n
+        end_ = (a + take).min(n)
+        piece = chars[a..end_].join("")
+        k = _fit(e, piece, end_ - a, wide)
+        if k >= end_ - a
+            if end_ == n
+                break
+            end
+            take *= 2
+            continue
+        end
+        cut = a + k.max(1)
+        j = cut
+        while j > a and chars[j - 1] != " " and chars[j - 1] != "\t"
+            j -= 1
+        end
+        if chars[cut] == " "
+            while cut < n and chars[cut] == " "
+                cut += 1
+            end
+        else if j > a
+            cut = j
+        else
+            while cut > a + 1 and (_joins(chars[cut].codes[0]) or chars[cut - 1].codes[0] == 0x200d)
+                cut -= 1
+            end
+        end
+        if cut >= n
+            break
+        end
+        starts.add(cut)
+        a = cut
+        take = 64.max(k * 2)
+    end
+    starts
+end
+
+// Without wrapping: the x of each CHUNK-th column of a long line, so that a place far right costs little to find.
+rule _marks(e Editor, s Text) [Int]
+    n = s.len
+    marks = [0]
+    at = 0
+    x = 0
+    while at + CHUNK < n
+        x += _tw(e, s[at..at + CHUNK])
+        marks.add(x)
+        at += CHUNK
+    end
+    marks
+end
+
+rule _laid(e Editor, line Int) [Int]
+    when e.layout.get(line)
+        Hold(found) => return found
+        Absent => Nothing
+    end
+    s = e.lines[line]
+    if e.wrap
+        return _wrap_starts(e, s)
+    end
+    _marks(e, s)
+end
+
+// Keeps the layout of a long line until the text or the size changes.
+rule _keep(e Editor, line Int) Editor
+    if e.lines[line].len > LONG and not e.layout.contains(line)
+        e.layout[line] = _laid(e, line)
+    end
+    e
+end
+
+rule _starts(e Editor, line Int) [Int]
+    if e.wrap
+        return _laid(e, line)
+    end
+    [0]
+end
+
+rule _row_of(starts [Int], col Int) Int
+    lo = 0
+    hi = starts.len - 1
+    while lo < hi
+        mid = (lo + hi + 1) div 2
+        if starts[mid] <= col
+            lo = mid
+        else
+            hi = mid - 1
+        end
+    end
+    lo
+end
+
+rule _row_end(e Editor, line Int, starts [Int], row Int) Int
+    if row + 1 < starts.len
+        return starts[row + 1]
+    end
+    e.lines[line].len
+end
+
+// Pixels from the left end of the row to column col.
+rule _x_of(e Editor, line Int, row Int, col Int) Int
+    s = e.lines[line]
+    if e.wrap
+        first = _starts(e, line)[row]
+        return _tw(e, s[first..col.max(first)])
+    end
+    marks = _laid(e, line)
+    k = (col div CHUNK).min(marks.len - 1)
+    marks[k] + _tw(e, s[k * CHUNK..col])
+end
+
+// The column of the row that is nearest to x pixels from its left end.
+rule _col_at(e Editor, line Int, row Int, x Int) Int
+    s = e.lines[line]
+    starts = _starts(e, line)
+    first = starts[row]
+    to = _row_end(e, line, starts, row)
+    if row + 1 < starts.len
+        to = _prev(s, to)
+    else if not e.wrap
+        marks = _laid(e, line)
+        k = 0
+        while k + 1 < marks.len and marks[k + 1] <= x
+            k += 1
+        end
+        first = k * CHUNK
+        to = s.len.min(first + CHUNK + 1)
+    end
+    lo = first
+    hi = to
+    while lo < hi
+        mid = (lo + hi + 1) div 2
+        if _x_of(e, line, row, mid) <= x
+            lo = mid
+        else
+            hi = mid - 1
+        end
+    end
+    a = _snap(s, lo)
+    if a >= to
+        return a
+    end
+    b = _next(s, a)
+    if _x_of(e, line, row, b) - x < x - _x_of(e, line, row, a)
+        return b
+    end
+    a
+end
+
+// `n` rows down (or up, when negative) from a row, stopping at the ends of the text. Pos(line, row).
+rule _walk(e Editor, line Int, row Int, n Int) Pos
+    l = line
+    r = row
+    left = n
+    if left > 0
+        count = _starts(e, l).len
+        while left > 0
+            if r + 1 < count
+                r += 1
+            else if l + 1 < e.lines.len
+                l += 1
+                r = 0
+                count = _starts(e, l).len
+            else
+                break
+            end
+            left -= 1
+        end
+    else
+        while left < 0
+            if r > 0
+                r -= 1
+            else if l > 0
+                l -= 1
+                r = _starts(e, l).len - 1
+            else
+                break
+            end
+            left += 1
+        end
+    end
+    Pos(l, r)
+end
+
+rule _before(a Pos, b Pos) Bool
+    a.line < b.line or (a.line == b.line and a.col < b.col)
+end
+
+// Scrolls so that the cursor is on screen.
+rule _show_cursor(e Editor) Editor
+    e = _keep(e, e.cursor.line)
+    e.top = e.top.min(e.lines.len - 1).max(0)
+    e = _keep(e, e.top)
+    e.top_row = e.top_row.min(_starts(e, e.top).len - 1).max(0)
+    row = _row_of(_starts(e, e.cursor.line), e.cursor.col)
+    shown = _rows_shown(e)
+    if _before(Pos(e.cursor.line, row), Pos(e.top, e.top_row))
+        e.top = e.cursor.line
+        e.top_row = row
+    else
+        low = _walk(e, e.cursor.line, row, 1 - shown)
+        if _before(Pos(e.top, e.top_row), low)
+            e.top = low.line
+            e.top_row = low.col
+        end
+    end
+    if e.wrap
+        e.left = 0
+    else
+        x = _x_of(e, e.cursor.line, 0, e.cursor.col)
+        wide = _wide(e) - 2
+        if x < e.left
+            e.left = (x - wide div 4).max(0)
+        else if x > e.left + wide
+            e.left = x - wide
+        end
+    end
+    _fill(e)
+end
+
+// Lays out the long lines that are on screen.
+rule _fill(e Editor) Editor
+    line = e.top
+    rows = _rows_shown(e) + e.top_row
+    while line < e.lines.len and rows > 0
+        e = _keep(e, line)
+        rows -= _starts(e, line).len
+        line += 1
+    end
+    e
+end
+
+// The view moves by n rows; the text never scrolls past its last row.
+rule scroll(e Editor, n Int) Editor
+    p = _walk(e, e.top, e.top_row, n)
+    e.top = p.line
+    e.top_row = p.col
+    last = e.lines.len - 1
+    low = _walk(e, last, _starts(e, last).len - 1, 1 - _rows_shown(e))
+    if _before(low, p)
+        e.top = low.line
+        e.top_row = low.col
+    end
+    _fill(e)
+end
+
+// ---- selection and editing
+
+rule has_selection(e Editor) Bool
+    e.cursor != e.anchor
+end
+
+rule _from(e Editor) Pos
+    if _before(e.anchor, e.cursor)
+        return e.anchor
+    end
+    e.cursor
+end
+
+rule _to(e Editor) Pos
+    if _before(e.anchor, e.cursor)
+        return e.cursor
+    end
+    e.anchor
+end
+
+rule _between(e Editor, a Pos, b Pos) Text
+    if a.line == b.line
+        return e.lines[a.line][a.col..b.col]
+    end
+    parts = [e.lines[a.line][a.col..]]
+    each i from a.line + 1..b.line
+        parts.add(e.lines[i])
+    end
+    parts.add(e.lines[b.line][0..b.col])
+    parts.join("\n")
+end
+
+rule selected(e Editor) Text
+    _between(e, _from(e), _to(e))
+end
+
+rule _end_of(at Pos, s Text) Pos
+    parts = _split(s)
+    if parts.len == 1
+        return Pos(at.line, at.col + s.len)
+    end
+    Pos(at.line + parts.len - 1, parts[parts.len - 1].len)
+end
+
+// Replaces the text between a and b by s, without history.
+rule _splice(e Editor, a Pos, b Pos, s Text) Editor
+    head = e.lines[a.line][0..a.col]
+    tail = e.lines[b.line][b.col..]
+    parts = _split(s)
+    parts[0] = head + parts[0]
+    parts[parts.len - 1] = parts[parts.len - 1] + tail
+    if parts.len == 1 and a.line == b.line
+        e.lines[a.line] = parts[0]
+    else
+        e.lines = e.lines[0..a.line].concat(parts).concat(e.lines[b.line + 1..])
+    end
+    e.layout = {Int: [Int]}()
+    e.revision += 1
+    e
+end
+
+rule _ends_blank(s Text) Bool
+    s.ends_with(" ") or s.ends_with("\t")
+end
+
+// Joins a change to the one before it when both are one run of typing, of Backspace or of Delete.
+rule _record(e Editor, c Change) Editor
+    e.redos = [Change]()
+    if not e.sealed and c.kind != 0 and not e.undos.is_empty
+        i = e.undos.len - 1
+        p = e.undos[i]
+        joined = false
+        if p.kind == c.kind
+            if c.kind == 1 and c.removed == "" and c.at == p.after and not (_ends_blank(c.inserted) and not _ends_blank(p.inserted))
+                p.inserted += c.inserted
+                joined = true
+            else if c.kind == 2 and _end_of(c.at, c.removed) == p.at
+                p.at = c.at
+                p.removed = c.removed + p.removed
+                joined = true
+            else if c.kind == 3 and c.at == p.at
+                p.removed += c.removed
+                joined = true
+            end
+        end
+        if joined
+            p.after = c.after
+            e.undos[i] = p
+            return e
+        end
+    end
+    e.undos.add(c)
+    if e.undos.len > HISTORY
+        _ = e.undos.remove_at(0)
+    end
+    e
+end
+
+// kind: 0 stands alone, 1 typing, 2 Backspace, 3 Delete
+rule _replace(e Editor, a Pos, b Pos, s Text, kind Int) Editor
+    old = _between(e, a, b)
+    if old == "" and s == ""
+        return e
+    end
+    after = _end_of(a, s)
+    c = Change(a, old, s, e.cursor, e.anchor, after, kind)
+    e = _splice(e, a, b, s)
+    e = _record(e, c)
+    e.cursor = after
+    e.anchor = after
+    e.sealed = false
+    e.goal = -1
+    e
+end
+
+// Puts s in place of the selection, as one step of the history.
+rule insert(e Editor, s Text) Editor
+    _show_cursor(_replace(e, _from(e), _to(e), _clean(s), 0))
+end
+
+rule undo(e Editor) Editor
+    if e.undos.is_empty
+        return e
+    end
+    c = e.undos[e.undos.len - 1]
+    _ = e.undos.pop()
+    e = _splice(e, c.at, _end_of(c.at, c.inserted), c.removed)
+    e.cursor = c.cursor
+    e.anchor = c.anchor
+    e.redos.add(c)
+    e.sealed = true
+    e.goal = -1
+    _show_cursor(e)
+end
+
+rule redo(e Editor) Editor
+    if e.redos.is_empty
+        return e
+    end
+    c = e.redos[e.redos.len - 1]
+    _ = e.redos.pop()
+    e = _splice(e, c.at, _end_of(c.at, c.removed), c.inserted)
+    e.cursor = c.after
+    e.anchor = c.after
+    e.undos.add(c)
+    e.sealed = true
+    e.goal = -1
+    _show_cursor(e)
+end
+
+// Moves the cursor; `extend` keeps the other end of the selection where it is.
+rule _go(e Editor, p Pos, extend Bool) Editor
+    e.cursor = p
+    if not extend
+        e.anchor = p
+    end
+    e.sealed = true
+    e.goal = -1
+    e
+end
+
+// The cursor at a line and column (counted from 0), brought inside the text.
+rule move_to(e Editor, line Int, col Int, extend Bool) Editor
+    l = line.max(0).min(e.lines.len - 1)
+    _show_cursor(_go(e, Pos(l, _snap(e.lines[l], col)), extend))
+end
+
+rule select_all(e Editor) Editor
+    last = e.lines.len - 1
+    e.anchor = Pos(0, 0)
+    e.cursor = Pos(last, e.lines[last].len)
+    e.sealed = true
+    e.goal = -1
+    _show_cursor(e)
+end
+
+rule _left(e Editor, p Pos, word Bool) Pos
+    if p.col == 0
+        if p.line == 0
+            return p
+        end
+        return Pos(p.line - 1, e.lines[p.line - 1].len)
+    end
+    s = e.lines[p.line]
+    if not word
+        return Pos(p.line, _prev(s, p.col))
+    end
+    i = p.col
+    while i > 0 and _class(s, i - 1) == 0
+        i -= 1
+    end
+    if i > 0
+        kind = _class(s, i - 1)
+        while i > 0 and _class(s, i - 1) == kind
+            i -= 1
+        end
+    end
+    Pos(p.line, _snap(s, i))
+end
+
+rule _right(e Editor, p Pos, word Bool) Pos
+    s = e.lines[p.line]
+    n = s.len
+    if p.col >= n
+        if p.line + 1 >= e.lines.len
+            return p
+        end
+        return Pos(p.line + 1, 0)
+    end
+    if not word
+        return Pos(p.line, _next(s, p.col))
+    end
+    i = p.col
+    kind = _class(s, i)
+    while i < n and _class(s, i) == kind
+        i += 1
+    end
+    while i < n and _class(s, i) == 0
+        i += 1
+    end
+    Pos(p.line, _snap(s, i))
+end
+
+// Up or down by n rows, keeping the x the run of vertical moves began with.
+rule _vertical(e Editor, n Int, extend Bool) Editor
+    e = _keep(e, e.cursor.line)
+    row = _row_of(_starts(e, e.cursor.line), e.cursor.col)
+    goal = e.goal
+    if goal < 0
+        goal = _x_of(e, e.cursor.line, row, e.cursor.col)
+    end
+    to = _walk(e, e.cursor.line, row, n)
+    e = _keep(e, to.line)
+    p = Pos(to.line, _col_at(e, to.line, to.col, goal))
+    if to.line == e.cursor.line and to.col == row
+        if n < 0
+            p = Pos(0, 0)
+        else
+            p = Pos(to.line, e.lines[to.line].len)
+        end
+    end
+    e = _go(e, p, extend)
+    e.goal = goal
+    e
+end
+
+rule _home_end(e Editor, to_end Bool, whole Bool, extend Bool) Editor
+    if whole
+        if not to_end
+            return _go(e, Pos(0, 0), extend)
+        end
+        last = e.lines.len - 1
+        return _go(e, Pos(last, e.lines[last].len), extend)
+    end
+    l = e.cursor.line
+    e = _keep(e, l)
+    starts = _starts(e, l)
+    row = _row_of(starts, e.cursor.col)
+    if not to_end
+        return _go(e, Pos(l, starts[row]), extend)
+    end
+    stop = _row_end(e, l, starts, row)
+    if row + 1 < starts.len
+        stop = _prev(e.lines[l], stop)
+    end
+    _go(e, Pos(l, stop), extend)
+end
+
+rule _erase(e Editor, forward Bool, word Bool) Editor
+    if has_selection(e)
+        return _replace(e, _from(e), _to(e), "", 0)
+    end
+    kind = 0
+    if forward
+        if not word
+            kind = 3
+        end
+        return _replace(e, e.cursor, _right(e, e.cursor, word), "", kind)
+    end
+    if not word
+        kind = 2
+    end
+    _replace(e, _left(e, e.cursor, word), e.cursor, "", kind)
+end
+
+rule _copy(u ui.Ui, e Editor) Bool
+    if not has_selection(e)
+        return false
+    end
+    s = selected(e)
+    if e.crlf
+        s = s.replace("\n", "\r\n")
+    end
+    u.clip_set(s)
+end
+
+rule _cut(u ui.Ui, e Editor) Editor
+    if _copy(u, e)
+        return _replace(e, _from(e), _to(e), "", 0)
+    end
+    e
+end
+
+rule _paste(u ui.Ui, e Editor) Editor
+    s = _clean(u.clip_get().or(""))
+    if s == ""
+        return e
+    end
+    _replace(e, _from(e), _to(e), s, 0)
+end
+
+rule _type(e Editor, typed Text) Editor
+    s = ""
+    each c from typed.chars
+        code = c.codes[0]
+        if code >= 32 and code != 127
+            s += c
+        end
+    end
+    if s == ""
+        return e
+    end
+    kind = 1
+    if has_selection(e)
+        kind = 0
+    end
+    _replace(e, _from(e), _to(e), s, kind)
+end
+
+// ---- events
+
+rule _key(u ui.Ui, e Editor, name Text) Editor
+    shift = u.mods() % 2 == 1
+    ctrl = (u.mods() div 2) % 2 == 1
+    sel = has_selection(e)
+    page = (_rows_shown(e) - 1).max(1)
+    if name == "LEFT"
+        if sel and not shift and not ctrl
+            return _go(e, _from(e), false)
+        end
+        return _go(e, _left(e, e.cursor, ctrl), shift)
+    else if name == "RIGHT"
+        if sel and not shift and not ctrl
+            return _go(e, _to(e), false)
+        end
+        return _go(e, _right(e, e.cursor, ctrl), shift)
+    else if name == "UP"
+        return _vertical(e, -1, shift)
+    else if name == "DOWN"
+        return _vertical(e, 1, shift)
+    else if name == "PGUP"
+        return _vertical(scroll(e, 0 - page), 0 - page, shift)
+    else if name == "PGDN"
+        return _vertical(scroll(e, page), page, shift)
+    else if name == "HOME"
+        return _home_end(e, false, ctrl, shift)
+    else if name == "END"
+        return _home_end(e, true, ctrl, shift)
+    else if name == "BACKSPACE"
+        return _erase(e, false, ctrl)
+    else if name == "DELETE"
+        if shift
+            return _cut(u, e)
+        end
+        return _erase(e, true, ctrl)
+    else if name == "INSERT"
+        if shift
+            return _paste(u, e)
+        else if ctrl
+            _ = _copy(u, e)
+        end
+        return e
+    else if name == "ENTER" or name == "SHIFT_ENTER"
+        return _replace(e, _from(e), _to(e), "\n", 0)
+    else if name == "TAB"
+        return _replace(e, _from(e), _to(e), "\t", 0)
+    else if name == "CTRL_A"
+        return select_all(e)
+    else if name == "CTRL_C"
+        _ = _copy(u, e)
+        return e
+    else if name == "CTRL_X"
+        return _cut(u, e)
+    else if name == "CTRL_V"
+        return _paste(u, e)
+    else if name == "CTRL_Z"
+        if shift
+            return redo(e)
+        end
+        return undo(e)
+    else if name == "CTRL_Y"
+        return redo(e)
+    end
+    e
+end
+
+rule _inside(e Editor, x Int, y Int) Bool
+    x >= e.x and x < e.x + e.w and y >= e.y and y < e.y + e.h
+end
+
+// The text position under a point of the window.
+rule pos_at(e Editor, x Int, y Int) Pos
+    rh = _row_h(e)
+    dy = y - e.y - PAD
+    n = dy div rh
+    if dy < 0
+        n = 0 - ((0 - dy + rh - 1) div rh)
+    end
+    p = _walk(e, e.top, e.top_row, n)
+    line = p.line
+    Pos(line, _col_at(e, line, p.col, x - e.x - PAD + e.left))
+end
+
+rule _jump(e Editor, y Int) Editor
+    at = (y - e.y).max(0).min(e.h - 1)
+    e.top = (at * e.lines.len) div e.h.max(1)
+    e.top_row = 0
+    scroll(e, 0)
+end
+
+rule _word_at(e Editor, p Pos) Editor
+    s = e.lines[p.line]
+    n = s.len
+    if n == 0
+        return e
+    end
+    i = p.col.min(n - 1)
+    kind = _class(s, i)
+    a = i
+    while a > 0 and _class(s, a - 1) == kind
+        a -= 1
+    end
+    b = i + 1
+    while b < n and _class(s, b) == kind
+        b += 1
+    end
+    e.anchor = Pos(p.line, _snap(s, a))
+    e.cursor = Pos(p.line, b)
+    e.sealed = true
+    e.goal = -1
+    e.dragging = false
+    e
+end
+
+rule _mouse(u ui.Ui, e Editor, kind Text, x Int, y Int) Editor
+    e.hover = _inside(e, x, y)
+    if kind == "click" or kind == "rclick" or kind == "dclick"
+        e.focused = e.hover
+        e.dragging = false
+        e.bar_drag = false
+        if not e.hover or kind == "rclick"
+            return e
+        end
+        if x >= e.x + e.w - BAR - 1
+            if kind == "click"
+                e.bar_drag = true
+                return _jump(e, y)
+            end
+            return e
+        end
+        if kind == "dclick"
+            return _show_cursor(_word_at(e, pos_at(e, x, y)))
+        end
+        e = _go(e, pos_at(e, x, y), u.mods() % 2 == 1)
+        e.dragging = true
+        return _show_cursor(e)
+    else if kind == "drag"
+        if e.bar_drag
+            return _jump(e, y)
+        else if e.dragging
+            return _show_cursor(_go(e, pos_at(e, x, y), true))
+        end
+    else if kind == "up"
+        e.dragging = false
+        e.bar_drag = false
+    end
+    e
+end
+
+// Feed every event of u.step to this; events that are not for the editor leave it as it is.
+rule handle(u ui.Ui, e Editor, event Text) Editor
+    colon = event.index_of(":")
+    when colon
+        Absent => return e
+        Hold(at) =>
+            kind = event[0..at]
+            rest = event[at + 1..]
+            if kind == "click" or kind == "dclick" or kind == "rclick" or kind == "drag" or kind == "up" or kind == "move"
+                xy = rest.split(",")
+                if xy.len != 2
+                    return e
+                end
+                return _mouse(u, e, kind, Int(xy[0]).or(0), Int(xy[1]).or(0))
+            end
+            if kind == "scroll" and (e.focused or e.hover)
+                return scroll(e, Int(rest).or(0) * WHEEL_ROWS)
+            end
+            if not e.focused
+                return e
+            end
+            // `paste:` is not read: Ctrl+V takes the whole clipboard at once, which is one undo step and is never cut short.
+            if kind == "text"
+                return _show_cursor(_type(e, rest))
+            end
+            if kind == "key"
+                if rest == "CTRL_C" or (rest == "INSERT" and u.mods() % 2 == 0)
+                    // copying changes nothing and must not move the view
+                    _ = _key(u, e, rest)
+                    return e
+                end
+                if not _is_ours(rest)
+                    return e
+                end
+                return _show_cursor(_key(u, e, rest))
+            end
+    end
+    e
+end
+
+rule _is_ours(name Text) Bool
+    name in ["LEFT", "RIGHT", "UP", "DOWN", "PGUP", "PGDN", "HOME", "END", "BACKSPACE", "DELETE", "INSERT", "ENTER", "SHIFT_ENTER", "TAB", "CTRL_A", "CTRL_X", "CTRL_V", "CTRL_Z", "CTRL_Y"]
+end
+
+// ---- drawing
+
+// One run of a row, from column a to b, on the given background.
+rule _draw_run(u ui.Ui, e Editor, line Int, row Int, a Int, b Int, y Int, bg Int)
+    if b <= a
+        return
+    end
+    x = e.x + PAD - e.left + _x_of(e, line, row, a)
+    s = e.lines[line][a..b].replace("\t", TAB_AS)
+    if bg != e.theme.background
+        u.rect(x, y, e.x + PAD - e.left + _x_of(e, line, row, b) - x, _row_h(e), bg)
+    end
+    u.draw_text(x, y + 1, e.px, e.theme.text, bg, false, s)
+end
+
+rule _draw_row(u ui.Ui, e Editor, line Int, row Int, y Int)
+    s = e.lines[line]
+    starts = _starts(e, line)
+    a = starts[row]
+    b = _row_end(e, line, starts, row)
+    if not e.wrap
+        // only the part of the line that can be seen is drawn
+        marks = _laid(e, line)
+        k = 0
+        while k + 1 < marks.len and marks[k + 1] <= e.left
+            k += 1
+        end
+        a = k * CHUNK
+        take = 128
+        while a + take < b and _tw(e, s[a..a + take]) < e.left - marks[k] + _wide(e)
+            take *= 2
+        end
+        b = b.min(a + take)
+    end
+    first = _from(e)
+    to = _to(e)
+    sel = e.theme.selection
+    if not e.focused
+        sel = e.theme.selection_idle
+    end
+    // the selected columns of this run
+    p = a
+    q = a
+    if has_selection(e) and line >= first.line and line <= to.line
+        p = a
+        q = b
+        if line == first.line
+            p = first.col.max(a).min(b)
+        end
+        if line == to.line
+            q = to.col.max(a).min(b)
+        end
+    end
+    _draw_run(u, e, line, row, a, p, y, e.theme.background)
+    _draw_run(u, e, line, row, p, q, y, sel)
+    _draw_run(u, e, line, row, q.max(a), b, y, e.theme.background)
+    // a selected line break shows as a short block after the line
+    if has_selection(e) and row == starts.len - 1 and line >= first.line and line < to.line
+        u.rect(e.x + PAD - e.left + _x_of(e, line, row, s.len), y, e.px div 3, _row_h(e), sel)
+    end
+    if e.focused and e.cursor.line == line and _row_of(starts, e.cursor.col) == row
+        cx = e.x + PAD - e.left + _x_of(e, line, row, e.cursor.col)
+        u.rect(cx.min(e.x + e.w - BAR - 3), y, 2, _row_h(e), e.theme.caret)
+    end
+end
+
+rule _draw_bar(u ui.Ui, e Editor)
+    shown = _rows_shown(e)
+    count = _starts(e, e.top).len
+    total = e.lines.len + count - 1
+    if total <= shown
+        return
+    end
+    x = e.x + e.w - BAR - 1
+    high = e.h - 2
+    u.rect(x, e.y + 1, BAR, high, e.theme.track)
+    thumb = ((high * shown) div total).max(24).min(high)
+    at = ((e.top + e.top_row) * high) div total
+    u.box(x + 2, e.y + 1 + at.min(high - thumb), BAR - 4, thumb, 3, e.theme.thumb)
+end
+
+rule draw(u ui.Ui, e Editor)
+    u.rect(e.x, e.y, e.w, e.h, e.theme.background)
+    u.clip(e.x + 1, e.y + 1, (e.w - BAR - 2).max(0), (e.h - 2).max(0))
+    rh = _row_h(e)
+    y = e.y + PAD
+    line = e.top
+    row = e.top_row
+    while line < e.lines.len and y < e.y + e.h
+        count = _starts(e, line).len
+        while row < count and y < e.y + e.h
+            _draw_row(u, e, line, row, y)
+            row += 1
+            y += rh
+        end
+        row = 0
+        line += 1
+    end
+    u.unclip()
+    _draw_bar(u, e)
+    edge = e.theme.border
+    thick = 1
+    if e.focused
+        edge = e.theme.focus
+        thick = 2
+    end
+    u.rect(e.x, e.y, e.w, thick, edge)
+    u.rect(e.x, e.y + e.h - thick, e.w, thick, edge)
+    u.rect(e.x, e.y, thick, e.h, edge)
+    u.rect(e.x + e.w - thick, e.y, thick, e.h, edge)
+end

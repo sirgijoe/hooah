@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "textedit",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "ui"
+  ],
+  "requires": [],
+  "modules": [
+    "textedit"
+  ],
+  "fm": "FM-textedit.md",
+  "fake": "",
+  "files": {
+    "textedit.hua": "sha256:38f17821fce60d9773ebdaea672a061a216c3043eaf78632301b4a43ea171718",
+    "FM-textedit.md": "sha256:bf17de645768404f2a847dc178637eccf692121a0ba6159b991d9e2af8c13598"
+  }
+}

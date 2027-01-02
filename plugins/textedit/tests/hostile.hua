@@ -1,0 +1,139 @@
+// textedit: very long lines, tens of thousands of lines, tiny sizes, and many random events checked against invariants.
+use textedit
+use ui
+
+rule _send(u ui.Ui, e textedit.Editor, mods Int, events [Text]) textedit.Editor
+    u.fake_mods(mods)
+    each ev from events
+        u.fake_event(ev)
+        got = u.step(0)
+        e = textedit.handle(u, e, got)
+        textedit.draw(u, e)
+    end
+    e
+end
+
+// ---- a line of 100 000 characters, wrapped and not
+rule _long(wrap Bool) Text
+    u = ui.fake([0, 0, 800, 600])
+    e = textedit.set_wrap(textedit.new("héllo wörld ".repeat(8000) + "END", 0, 0, 400, 200), wrap)
+    e = _send(u, e, 0, ["key:END"])
+    if wrap
+        e = _send(u, e, 2, ["key:END"])
+    end
+    e = _send(u, e, 0, ["text:!", "key:LEFT", "key:LEFT", "key:UP", "key:DOWN"])
+    e = _send(u, e, 0, ["click:100,12", "text:?", "key:CTRL_Z"])
+    s = textedit.text(e)
+    tail = s.ends_with("END!")
+    f"{s.len} {tail} {e.lines.len}"
+end
+
+>> _long(true) == "96004 true 1"
+>> _long(false) == "96004 true 1"
+
+// one word longer than many rows, of multi-byte characters
+rule _one_word() Text
+    u = ui.fake([0, 0, 800, 600])
+    e = textedit.new("日".repeat(3000), 0, 0, 200, 100)
+    e = _send(u, e, 2, ["key:END"])
+    e = _send(u, e, 0, ["key:UP", "key:HOME", "text:x"])
+    f"{e.lines[0].len} {e.top_row > 100} {e.cursor.col > 2900}"
+end
+
+>> _one_word() == "3001 true true"
+
+// ---- 50 000 lines
+rule _big() Text
+    rows = [Text]()
+    each i from 0..50000
+        rows.add(f"row {i} of a big text")
+    end
+    u = ui.fake([0, 0, 800, 600])
+    e = textedit.new(rows.join("\n"), 0, 0, 600, 400)
+    e = _send(u, e, 2, ["key:END"])
+    each i from 0..100
+        e = _send(u, e, 0, ["text:a", "key:ENTER", "key:UP", "key:DOWN", "scroll:-1"])
+    end
+    e = _send(u, e, 2, ["key:HOME"])
+    f"{e.lines.len} {e.top}"
+end
+
+>> _big() == "50100 0"
+
+// ---- a box too small for anything
+rule _tiny() Text
+    u = ui.fake([0, 0, 800, 600])
+    e = textedit.new("abc def\nghi", 0, 0, 1, 1)
+    e = _send(u, e, 0, ["key:DOWN", "key:END", "text:z", "click:0,0", "scroll:3", "key:PGUP"])
+    textedit.text(textedit.place(e, 0, 0, 0, 0))
+end
+
+>> _tiny().len == 12
+
+// ---- random events: the cursor stays inside the text and off the middle of a character, and undoing all gives the start back
+rule _stable(e textedit.Editor) Bool
+    each p from [e.cursor, e.anchor]
+        if p.line < 0 or p.line >= e.lines.len
+            return false
+        end
+        s = e.lines[p.line]
+        if p.col < 0 or p.col > s.len
+            return false
+        end
+        if p.col < s.len
+            c = s[p.col].codes[0]
+            if p.col > 0 and (c == 0x301 or c == 0x200d)
+                return false
+            end
+        end
+    end
+    e.top >= 0 and e.top < e.lines.len
+end
+
+rule _random(seed Int, wrap Bool) Bool
+    rng = rand.fake(seed)
+    u = ui.fake([0, 0, 800, 600])
+    start = "alpha beta\n\ne\u{301}e\u{301} 日本語 \u{1F468}\u{200D}\u{1F469}\tx\nlast"
+    e = textedit.set_wrap(textedit.new(start, 0, 0, 90, 70), wrap)
+    names = ["key:LEFT", "key:RIGHT", "key:UP", "key:DOWN", "key:HOME", "key:END", "key:PGUP", "key:PGDN", "key:BACKSPACE", "key:DELETE", "key:ENTER", "key:TAB", "key:CTRL_A", "key:CTRL_C", "key:CTRL_X", "key:CTRL_V", "key:CTRL_Z", "key:CTRL_Y", "text:q", "text:é ", "scroll:1", "scroll:-1"]
+    each n from 0..600
+        ev = names[rng.int(0, names.len - 1)]
+        if rng.int(0, 4) == 0
+            kinds = ["click", "drag", "up", "dclick"]
+            kind = kinds[rng.int(0, 3)]
+            ev = f"{kind}:{rng.int(0, 100)},{rng.int(-30, 100)}"
+        end
+        mods = 0
+        if rng.int(0, 3) == 0
+            mods = rng.int(1, 3)
+        end
+        if mods >= 2 and ev.starts_with("key:CTRL_")
+            mods = 2
+        end
+        e = _send(u, e, mods, [ev])
+        if not _stable(e)
+            return false
+        end
+    end
+    end_text = textedit.text(e)
+    steps = e.undos.len
+    each i from 0..steps
+        e = textedit.undo(e)
+    end
+    if textedit.text(e) != start
+        return false
+    end
+    each i from 0..steps
+        e = textedit.redo(e)
+    end
+    textedit.text(e) == end_text
+end
+
+>> _random(1, true)
+>> _random(2, false)
+>> _random(3, true)
+>> _random(4, false)
+
+rule main(sys)
+    sys.print("textedit hostile ok")
+end

@@ -137,6 +137,10 @@
       "version": "0.1.0",
       "manifest": "sha256:6e837631d064b57562230ff85e5c59f8b125e0667ce9bb33a527707e44b2bf13"
     },
+    "textedit": {
+      "version": "0.1.0",
+      "manifest": "sha256:9badeb8b2e30689eaff20132db5b81db6f2dd4fc864a743846fbfb7b53ac0575"
+    },
     "tls": {
       "version": "0.1.0",
       "manifest": "sha256:bc1aa905e0b6afe3ad12568b5b43a860ebeb4b4867e9e44fe258abe3c37d6905"

@@ -7,7 +7,7 @@
 <!-- desc: when pattern matching -->
 <!-- desc: use multi-file modules -->
 <!-- desc: result fails, Pass/Fail, ?, T? -->
-<!-- desc: defer close handles on every exit, leak warning -->
+<!-- desc: defer close handles on every exit -->
 <!-- desc: lists index, slice, add, pop, sort, copy -->
 <!-- desc: round Float rounding -->
 <!-- desc: peritem map, keep, any, all, fold -->
@@ -49,7 +49,7 @@
 <!-- desc: ui windows, drawing, events -->
 <!-- desc: commands hua commands, flags -->
 <!-- desc: tools outline, context, impact, patch -->
-<!-- desc: native native C plugins -->
+<!-- desc: native C plugins -->
 <!-- desc: history sqlite, older notes -->
 
 ## FM Core (Always Loaded)

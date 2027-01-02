@@ -1,0 +1,233 @@
+// textedit over ui.fake: keys, mouse, selection, clipboard, undo and redo, wrap and scrolling.
+use textedit
+use ui
+
+rule _ed(s Text) textedit.Editor
+    textedit.new(s, 0, 0, 400, 200)
+end
+
+rule _send(u ui.Ui, e textedit.Editor, mods Int, events [Text]) textedit.Editor
+    u.fake_mods(mods)
+    each ev from events
+        u.fake_event(ev)
+        got = u.step(0)
+        e = textedit.handle(u, e, got)
+    end
+    e
+end
+
+rule _run(s Text, events [Text]) textedit.Editor
+    u = ui.fake([0, 0, 800, 600])
+    _send(u, _ed(s), 0, events)
+end
+
+rule _at(e textedit.Editor) Text
+    f"{e.cursor.line}:{e.cursor.col}"
+end
+
+// ---- empty text
+>> textedit.text(_ed("")) == ""
+>> _ed("").lines == [""]
+>> textedit.text(_run("", ["key:LEFT", "key:RIGHT", "key:UP", "key:DOWN", "key:HOME", "key:END", "key:PGUP", "key:PGDN", "key:BACKSPACE", "key:DELETE", "key:CTRL_Z", "key:CTRL_Y", "key:CTRL_X", "key:CTRL_V", "click:50,50", "dclick:50,50", "drag:90,190", "up:90,190", "scroll:5"])) == ""
+
+// ---- typing, new lines, deleting
+>> textedit.text(_run("", ["text:hi", "key:ENTER", "text:there"])) == "hi\nthere"
+>> textedit.text(_run("ab\ncd", ["key:DOWN", "key:BACKSPACE"])) == "abcd"
+>> textedit.text(_run("ab\ncd", ["key:END", "key:DELETE"])) == "abcd"
+>> textedit.text(_run("ab", ["key:TAB"])) == "\tab"
+>> textedit.text(_run("ab", ["key:a", "key:F1", "key:ESC", "key:SHIFT_TAB", "key:CTRL_ENTER", "paste:zz", "w1:text:zz", "tick", "quit", ""])) == "ab"
+>> textedit.text(_run("a\r\nb", ["key:END", "text:!"])) == "a!\r\nb"
+
+// ---- keys that move
+rule _moved(s Text, mods Int, keys [Text]) Text
+    u = ui.fake([0, 0, 800, 600])
+    _at(_send(u, _ed(s), mods, keys))
+end
+
+>> _moved("one two\nthree", 0, ["key:END"]) == "0:7"
+>> _moved("one two\nthree", 0, ["key:END", "key:RIGHT"]) == "1:0"
+>> _moved("one two\nthree", 0, ["key:DOWN", "key:LEFT"]) == "0:7"
+>> _moved("one two\nthree", 2, ["key:RIGHT"]) == "0:4"
+>> _moved("one two\nthree", 2, ["key:END"]) == "1:5"
+>> _moved("one two\nthree", 2, ["key:END", "key:LEFT"]) == "1:0"
+// the x of the first vertical move is kept across a short line
+>> _moved("abcdefgh\n\nabcdefgh", 0, ["key:END", "key:DOWN", "key:DOWN"]) == "2:8"
+>> _moved("abc\ndef", 0, ["key:RIGHT", "key:UP"]) == "0:0"
+>> _moved("abc\ndef", 0, ["key:DOWN", "key:DOWN"]) == "1:3"
+
+// ---- multi-byte characters are never split
+>> textedit.text(_run("héllo 日本", ["key:END", "key:BACKSPACE"])) == "héllo 日"
+>> textedit.text(_run("é日", ["key:RIGHT", "text:ü"])) == "éü日"
+// e + combining acute, a family joined by ZWJ, a skin tone, two flags: one step each
+>> _moved("e\u{301}x", 0, ["key:RIGHT"]) == "0:2"
+>> textedit.text(_run("a\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", ["key:END", "key:BACKSPACE"])) == "a"
+>> textedit.text(_run("\u{1F44D}\u{1F3FD}b", ["key:DELETE"])) == "b"
+>> textedit.text(_run("\u{1F1EB}\u{1F1F7}\u{1F1E9}\u{1F1EA}", ["key:END", "key:BACKSPACE"])) == "\u{1F1EB}\u{1F1F7}"
+
+// ---- selection across lines, clipboard
+rule _clip(s Text, keys [Text]) Text
+    u = ui.fake([0, 0, 800, 600])
+    e = _send(u, _ed(s), 1, ["key:DOWN", "key:END"])
+    e = _send(u, e, 0, keys)
+    u.clip_get().or("?") + "|" + textedit.text(e)
+end
+
+>> _clip("one\ntwo\nthree", ["key:CTRL_C"]) == "one\ntwo|one\ntwo\nthree"
+>> _clip("one\ntwo\nthree", ["key:CTRL_X"]) == "one\ntwo|\nthree"
+>> _clip("one\ntwo\nthree", ["key:CTRL_X", "key:CTRL_V"]) == "one\ntwo|one\ntwo\nthree"
+>> _clip("one\ntwo\nthree", ["text:Z"]) == "|Z\nthree"
+>> _clip("one\ntwo\nthree", ["key:BACKSPACE", "key:CTRL_Z"]) == "|one\ntwo\nthree"
+>> _clip("one\ntwo\nthree", ["key:RIGHT", "text:!"]) == "|one\ntwo!\nthree"
+>> _clip("a\r\nb\r\nc", ["key:CTRL_C"]) == "a\r\nb|a\r\nb\r\nc"
+
+rule _pasted(s Text) Text
+    u = ui.fake([0, 0, 800, 600])
+    _ = u.clip_set(s)
+    textedit.text(_send(u, _ed("<>"), 0, ["key:RIGHT", "key:CTRL_V", "paste:twice?"]))
+end
+
+>> _pasted("x\r\ny\rz") == "<x\ny\nz>"
+>> _pasted("") == "<>"
+>> _pasted("é".repeat(5000)).len == 5002
+
+// Ctrl+Insert copies, Shift+Delete cuts, Shift+Insert pastes
+rule _insert_keys() Text
+    u = ui.fake([0, 0, 800, 600])
+    e = _send(u, _ed("abc"), 1, ["key:END"])
+    e = _send(u, e, 2, ["key:INSERT"])
+    e = _send(u, e, 1, ["key:DELETE"])
+    e = _send(u, e, 1, ["key:INSERT", "key:INSERT"])
+    textedit.text(e)
+end
+
+>> _insert_keys() == "abcabc"
+>> textedit.selected(textedit.select_all(_ed("ü\n日"))) == "ü\n日"
+
+// ---- undo and redo
+>> textedit.text(_run("", ["text:a", "text:b", "text:c", "key:CTRL_Z"])) == ""
+>> textedit.text(_run("", ["text:a", "text:b", "text: ", "text:c", "key:CTRL_Z"])) == "ab"
+>> textedit.text(_run("", ["text:a", "text:b", "key:LEFT", "text:c", "key:CTRL_Z"])) == "ab"
+>> textedit.text(_run("abcd", ["key:END", "key:BACKSPACE", "key:BACKSPACE", "key:CTRL_Z"])) == "abcd"
+>> textedit.text(_run("abcd", ["key:DELETE", "key:DELETE", "key:CTRL_Z"])) == "abcd"
+>> textedit.text(_run("", ["text:a", "key:ENTER", "text:b", "key:CTRL_Z", "key:CTRL_Z", "key:CTRL_Y"])) == "a\n"
+>> textedit.text(_run("", ["text:a", "key:CTRL_Z", "key:CTRL_Y"])) == "a"
+>> textedit.text(_run("", ["text:a", "key:CTRL_Z", "text:b", "key:CTRL_Y"])) == "b"
+
+rule _shift_redo() Text
+    u = ui.fake([0, 0, 800, 600])
+    e = _send(u, _ed(""), 0, ["text:a"])
+    e = _send(u, e, 2, ["key:CTRL_Z"])
+    e = _send(u, e, 3, ["key:CTRL_Z"])
+    textedit.text(e)
+end
+
+>> _shift_redo() == "a"
+>> textedit.text(textedit.undo(textedit.insert(_ed("ab"), "1\n2"))) == "ab"
+
+// ---- mouse
+>> _at(_run("hello\nworld", ["click:2,12"])) == "0:0"
+>> _at(_run("hello\nworld", ["click:300,12"])) == "0:5"
+>> _at(_run("hello\nworld", ["click:2,32"])) == "1:0"
+>> _at(_run("hello\nworld", ["click:300,190"])) == "1:5"
+>> textedit.selected(_run("hello\nworld", ["click:2,12", "drag:300,32", "up:300,32", "drag:2,12"])) == "hello\nworld"
+>> textedit.selected(_run("hello big world", ["click:60,12", "dclick:60,12"])) == "big"
+
+rule _shift_click() Text
+    u = ui.fake([0, 0, 800, 600])
+    e = _send(u, _ed("hello\nworld"), 0, ["click:2,12"])
+    textedit.selected(_send(u, e, 1, ["click:300,32"]))
+end
+
+>> _shift_click() == "hello\nworld"
+
+// a click outside takes the focus away; keys then do nothing
+>> textedit.text(_run("ab", ["click:900,900", "text:z", "key:DELETE"])) == "ab"
+>> textedit.text(_run("ab", ["click:900,900", "click:2,12", "text:z"])) == "zab"
+
+// ---- scrolling
+rule _many(n Int) Text
+    rows = [Text]()
+    each i from 0..n
+        rows.add(f"line {i}")
+    end
+    rows.join("\n")
+end
+
+>> _run(_many(100), ["scroll:2"]).top == 6
+>> _run(_many(100), ["scroll:2", "scroll:-1"]).top == 3
+>> _run(_many(100), ["scroll:-9"]).top == 0
+>> _at(_run(_many(100), ["key:PGDN"])) != "0:0"
+
+rule _bottom(e textedit.Editor) Bool
+    e.cursor.line == 99 and e.top > 80 and e.top < 99
+end
+
+rule _end_of_text() textedit.Editor
+    u = ui.fake([0, 0, 800, 600])
+    _send(u, _ed(_many(100)), 2, ["key:END"])
+end
+
+>> _bottom(_end_of_text())
+>> textedit.scroll(_end_of_text(), 500).top == _end_of_text().top
+>> _run(_many(100), ["click:395,199"]).top > 80
+
+// ---- word wrap
+rule _wrapped() textedit.Editor
+    textedit.new("alpha beta gamma delta epsilon zeta eta theta", 0, 0, 120, 200)
+end
+
+rule _wrap_moves() Text
+    u = ui.fake([0, 0, 800, 600])
+    e = _send(u, _wrapped(), 0, ["key:DOWN"])
+    a = e.cursor
+    e = _send(u, e, 0, ["key:END"])
+    b = e.cursor
+    e = _send(u, e, 0, ["key:HOME"])
+    f"{a.line} {a.col > 0} {b.col > a.col} {b.col < 45} {e.cursor == a}"
+end
+
+>> _wrap_moves() == "0 true true true true"
+// without wrapping the same text is one row, and the view follows the cursor sideways
+>> textedit.set_wrap(_wrapped(), false).left == 0
+>> textedit.move_to(textedit.set_wrap(_wrapped(), false), 0, 45, false).left > 100
+>> _at(textedit.move_to(_wrapped(), 99, 99, false)) == "0:45"
+>> textedit.move_to(textedit.move_to(textedit.set_wrap(_wrapped(), false), 0, 45, false), 0, 0, false).left == 0
+
+// ---- drawing
+rule _colour(e textedit.Editor, x Int, y Int) Int
+    u = ui.fake([0, 0, 800, 600])
+    textedit.draw(u, e)
+    u.fake_pixel(x, y)
+end
+
+rule _blurred(e textedit.Editor) textedit.Editor
+    e.focused = false
+    e
+end
+
+>> _colour(_ed("abc"), 0, 100) == textedit.light().focus
+>> _colour(_blurred(_ed("abc")), 0, 100) == textedit.light().border
+>> _colour(_ed("abc"), 200, 100) == textedit.light().background
+>> _colour(textedit.select_all(_ed("abc\ndef")), 9, 9) == textedit.light().selection
+>> _colour(_blurred(textedit.select_all(_ed("abc\ndef"))), 9, 9) == textedit.light().selection_idle
+>> _colour(_ed(_many(100)), 394, 3) == textedit.light().thumb
+
+// text leaves ink inside the box and none outside it
+rule _ink() Bool
+    u = ui.fake([0, 0, 800, 600])
+    u.clear(0)
+    textedit.draw(u, textedit.new("WWWW " + "W".repeat(500), 20, 20, 200, 100))
+    dark = 0
+    each x from 28..180
+        if u.fake_pixel(x, 38) != textedit.light().background
+            dark += 1
+        end
+    end
+    dark > 10 and u.fake_pixel(19, 40) == 0 and u.fake_pixel(221, 40) == 0 and u.fake_pixel(100, 121) == 0
+end
+
+>> _ink()
+
+rule main(sys)
+    sys.print("textedit ok")
+end
