@@ -1,0 +1,4 @@
+use embed
+rule main(sys)
+    sys.print(embed.file("assets/nope.txt"))
+end

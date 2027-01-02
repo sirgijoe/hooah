@@ -1,0 +1,408 @@
+// `hua pack`: one program as a Windows folder, a Linux folder and a macOS app, each with its licence files. hua.sh and hua.ps1 run it:
+//   pack.hua -- <hooah folder> <compiler kind> <compiler> <file.hua> [-o folder] [--target windows|linux|macos] [-Gui]
+// The bundled zig cc builds for all three from any system; another compiler builds only for the system it runs on.
+// The program is linked statically against Hooah's runtime and its plugins; only the system's own libraries are needed where it runs.
+
+USAGE = "usage: hua pack <file.hua> [-o folder] [--target windows|linux|macos] [-Gui]"
+SYSTEMS = ["windows", "linux", "macos"]
+// the glibc of 2012: the Linux program runs on any distribution since
+LINUX_TARGET = "x86_64-linux-gnu.2.17"
+MAC_TARGETS = ["aarch64-macos.11.0", "x86_64-macos.11.0"]
+MAC_CPUS = [16777228, 16777223]
+MAC_SUBS = [0, 3]
+// a slice of a universal program starts on a 16 KiB page
+PAGE = 16384
+
+data Opts
+    entry Text
+    out Text
+    systems [Text]
+    gui Bool
+end
+
+// `bundled` is zig cc; `root` is Hooah's own folder.
+data Tool
+    root Text
+    kind Text
+    cc Text
+    host Text
+end
+
+// What `bin/hua` wrote for one system: the C file and its plugin plan (the lines of main.hua's `_write_native`).
+data Gen
+    c Text
+    plan [[Text]]
+end
+
+rule parse_args(args [Text]) Opts fails Text
+    o = Opts("", "dist", [Text](), false)
+    i = 0
+    while i < args.len
+        a = args[i]
+        if a == "-o" or a.lower == "-outexe"
+            if i + 1 >= args.len
+                return Fail(f"hua pack: {a} needs a folder name\n{USAGE}")
+            end
+            o.out = args[i + 1]
+            i += 1
+        else if a == "--target"
+            want = args.get(i + 1).or("")
+            if not (want in SYSTEMS)
+                return Fail(f"hua pack: --target is windows, linux or macos, not `{want}`\n{USAGE}")
+            end
+            o.systems.add(want)
+            i += 1
+        else if a.lower == "-gui"
+            o.gui = true
+        else if a.starts_with("-")
+            return Fail(f"hua pack: unknown flag `{a}`\n{USAGE}")
+        else if o.entry != ""
+            return Fail(f"hua pack: one file at a time; `{a}` is an extra argument\n{USAGE}")
+        else
+            o.entry = a
+        end
+        i += 1
+    end
+    if o.entry == ""
+        return Fail(USAGE)
+    end
+    if o.systems.len == 0
+        o.systems = SYSTEMS
+    end
+    Pass(o)
+end
+
+>> parse_args(["a.hua"]).or(Opts("", "", [Text](), true)).systems == ["windows", "linux", "macos"]
+>> parse_args(["a.hua", "--target", "beos"]).is_fail
+>> parse_args([]).is_fail
+
+// Writes the C for one system: the shipped `tls` plugin is part of it where the system has no https of its own.
+rule generate(files fs.Files, runner proc.Runner, t Tool, o Opts, system Text, work Text, out io.Out) Gen fails Text
+    hua = path.join(t.root, "bin/hua")
+    if t.host == "windows"
+        hua += ".exe"
+    end
+    c = path.join(work, f"{system}.c")
+    os_var = ""
+    if system == "windows"
+        os_var = "Windows_NT"
+    end
+    p = runner.with_env({"OS": os_var}).run_args(hua, ["build", o.entry, c], 0)?
+    if not p.ok
+        said = (p.stderr + p.stdout).trim
+        return Fail(said)
+    end
+    if p.stderr != "" and system == o.systems[0]
+        out.warn(p.stderr.trim)
+    end
+    Pass(Gen(c, plan_of(files, c)?))
+end
+
+rule plan_of(files fs.Files, c Text) [[Text]] fails Text
+    out = [[Text]]()
+    if files.exists(c + ".plan")
+        txt = files.read(c + ".plan").or_err("cannot read the plugin plan")?
+        each line from txt.lines
+            out.add(line.split("\t"))
+        end
+    end
+    Pass(out)
+end
+
+rule run_cc(runner proc.Runner, t Tool, args [Text]) Nothing fails Text
+    all = args
+    if t.kind == "bundled"
+        all = ["cc"].concat(args)
+    end
+    p = runner.run_args(t.cc, all, 0)?
+    if not p.ok
+        said = (p.stderr + p.stdout).trim
+        return Fail(f"the C compiler failed:\n{said}")
+    end
+    Pass(Nothing)
+end
+
+// The entries of a `;` list of the plan, each after `flag`; "-" is an empty list.
+rule listed(cell Text, flag Text) [Text]
+    out = [Text]()
+    each one from cell.split(";")
+        if one != "-" and one != ""
+            out.add(flag + one)
+        end
+    end
+    out
+end
+
+>> listed("a;b", "-D") == ["-Da", "-Db"]
+>> listed("-", "-I") == [Text]()
+
+// The system libraries the plugins ask for on `system`.
+rule plan_libs(plan [[Text]], system Text) [Text]
+    out = [Text]()
+    each f from plan
+        if f.len >= 3 and f[0] == "lib" and f[1] == system
+            lib = f[2]
+            if system == "macos" and lib[0..1] != lib[0..1].lower
+                out.add("-framework")
+                out.add(lib)
+            else
+                out.add("-l" + lib)
+            end
+        end
+    end
+    out
+end
+
+>> plan_libs([["lib", "macos", "Security"], ["lib", "linux", "m"]], "macos") == ["-framework", "Security"]
+>> plan_libs([["lib", "linux", "m"]], "linux") == ["-lm"]
+
+rule link_flags(system Text, gui Bool, bundled Bool) [Text]
+    if system == "windows"
+        libs = ["-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-lshlwapi", "-Wl,--stack,268435456", "-Wl,--gc-sections"]
+        if bundled
+            libs.add("-s")
+        end
+        if gui
+            if bundled
+                libs.add("-Wl,--subsystem,windows")
+            else
+                libs.add("-mwindows")
+            end
+        end
+        return libs
+    end
+    if system == "macos"
+        return ["-lm", "-Wl,-stack_size,0x10000000", "-Wl,-dead_strip"]
+    end
+    ["-lm", "-ldl", "-lpthread", "-Wl,--gc-sections"]
+end
+
+// Compiles and links one program for `target` ("" = this system).
+rule compile(runner proc.Runner, t Tool, g Gen, system Text, target Text, gui Bool, out Text) Nothing fails Text
+    rt = path.join(t.root, "compiler/runtime")
+    flags = ["-std=gnu11", "-O2", "-ffp-contract=off", "-ffunction-sections", "-fdata-sections", "-w", "-I", rt]
+    if target != ""
+        flags = ["-target", target].concat(flags)
+    end
+    // Apple's frameworks (plugins `secrets`, `watch`) come with Xcode's SDK, which only a Mac has
+    if system == "macos" and "-framework" in plan_libs(g.plan, system)
+        if t.host != "macos"
+            return Fail("hua pack: the macOS app of this program needs Apple's frameworks (a plugin asks for them): pack it on a Mac, or leave macOS out with `--target windows --target linux`")
+        end
+        p = runner.run_args("xcrun", ["--show-sdk-path"], 0)?
+        sdk = p.stdout.trim
+        frameworks = sdk + "/System/Library/Frameworks"
+        flags = flags.concat(["-isysroot", sdk, "-iframework", frameworks, "-F", frameworks, "-L", sdk + "/usr/lib"])
+    end
+    objs = [Text]()
+    each f from g.plan
+        if f.len >= 6 and f[0] == "cc"
+            more = ["-include", f[3]].concat(listed(f[4], "-I")).concat(listed(f[5], "-D"))
+            if t.kind == "bundled" and f[4].contains("vendor")
+                more.add("-fno-sanitize=undefined")
+            end
+            obj = f"{out}.{objs.len}.o"
+            run_cc(runner, t, flags.concat(more).concat(["-c", f[2], "-o", obj]))?
+            objs.add(obj)
+        end
+    end
+    all = flags.concat([g.c, path.join(rt, "hua_rt.c")]).concat(objs).concat(link_flags(system, gui, t.kind == "bundled")).concat(plan_libs(g.plan, system))
+    run_cc(runner, t, all.concat(["-o", out]))
+end
+
+rule be32(n Int) Bytes
+    b = Buffer(4)
+    b.set_uint32_be(0, n)
+    b.to_bytes
+end
+
+// One macOS program for both processors: a table of the slices, then each slice on its own page.
+rule universal(slices [Bytes]) Bytes
+    head = [be32(3405691582), be32(slices.len)]
+    body = [Bytes]()
+    at = PAGE
+    each i from 0..slices.len
+        size = slices[i].len
+        head.add(be32(MAC_CPUS[i]))
+        head.add(be32(MAC_SUBS[i]))
+        head.add(be32(at))
+        head.add(be32(size))
+        head.add(be32(14))
+        pad = (PAGE - size % PAGE) % PAGE
+        body.add(slices[i])
+        body.add(Buffer(pad).to_bytes)
+        at += size + pad
+    end
+    top = head.join(Bytes(""))
+    [top, Buffer(PAGE - top.len).to_bytes].concat(body).join(Bytes(""))
+end
+
+>> universal([Bytes("a"), Bytes("bc")]).len == 3 * PAGE
+>> universal([Bytes("a"), Bytes("bc")]).uint32_be(36) == 2 * PAGE
+
+rule plist(name Text) Text
+    id = ""
+    each c from name.chars
+        if c.is_letters or c.is_digits or c == "-"
+            id += c
+        else
+            id += "-"
+        end
+    end
+    safe = name.replace("&", "&amp;").replace("<", "&lt;")
+    lines = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">", "<plist version=\"1.0\"><dict>"]
+    pairs = {"CFBundleExecutable": safe, "CFBundleIdentifier": f"hooah.{id}", "CFBundleName": safe, "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1", "LSMinimumSystemVersion": "11.0"}
+    each k from pairs.keys
+        lines.add(f"<key>{k}</key><string>{pairs[k]}</string>")
+    end
+    lines.add("<key>NSHighResolutionCapable</key><true/>")
+    lines.add("</dict></plist>")
+    lines.join("\n") + "\n"
+end
+
+>> plist("a_b").contains("<string>hooah.a-b</string>")
+
+rule is_licence(name Text) Bool
+    u = name.upper
+    u.starts_with("LICENSE") or u.starts_with("LICENCE") or u.starts_with("NOTICE") or u.starts_with("COPYING") or u.starts_with("OFL") or u == "SOURCE.TXT"
+end
+
+>> is_licence("LICENSE") == true
+>> is_licence("OFL-Inter.txt") == true
+>> is_licence("shim.c") == false
+
+rule copy_file(files fs.Files, src Text, dst Text) Nothing fails Text
+    data_ = files.read_bytes(src).or_err(f"cannot read {src}")?
+    files.make_dir(path.parent(dst)).or_err(f"cannot make {path.parent(dst)}")?
+    files.write_bytes(dst, data_).or_err(f"cannot write {dst}")?
+    Pass(Nothing)
+end
+
+// The licence files under `folder`, kept in their folders.
+rule copy_licences(files fs.Files, folder Text, dst Text, depth Int) Nothing fails Text
+    if depth > 8
+        return Pass(Nothing)
+    end
+    each nm from files.list(folder).or([Text]()).sorted
+        src = path.join(folder, nm)
+        when files.info(src)
+            Fail(_) => _ = 0
+            Pass(inf) =>
+                if inf.is_folder and not inf.is_link
+                    copy_licences(files, src, path.join(dst, nm), depth + 1)?
+                else if not inf.is_folder and is_licence(nm)
+                    copy_file(files, src, path.join(dst, nm))?
+                end
+        end
+    end
+    Pass(Nothing)
+end
+
+// Hooah's own licences, those of the native plugins the program uses (their staged sources), and the program's own.
+rule licences(files fs.Files, t Tool, o Opts, g Gen, dst Text) Nothing fails Text
+    copy_file(files, path.join(t.root, "LICENSE"), path.join(dst, "hooah/LICENSE"))?
+    copy_file(files, path.join(t.root, "NOTICE"), path.join(dst, "hooah/NOTICE"))?
+    copy_file(files, path.join(t.root, "compiler/runtime/fonts/OFL-Inter.txt"), path.join(dst, "hooah/OFL-Inter.txt"))?
+    copy_file(files, path.join(t.root, "plugins/unicode/tools/ucd/LICENSE"), path.join(dst, "hooah/LICENSE-unicode-data"))?
+    copy_licences(files, g.c + ".plug", path.join(dst, "plugins"), 0)?
+    own = path.parent(o.entry)
+    if own == ""
+        own = "."
+    end
+    each nm from files.list(own).or([Text]()).sorted
+        if is_licence(nm) and files.read_bytes(path.join(own, nm)).is_pass
+            copy_file(files, path.join(own, nm), path.join(dst, f"program/{nm}"))?
+        end
+    end
+    Pass(Nothing)
+end
+
+rule pack_one(files fs.Files, runner proc.Runner, t Tool, o Opts, system Text, work Text, out io.Out) Nothing fails Text
+    name = path.stem(o.entry)
+    g = generate(files, runner, t, o, system, work, out)?
+    cross = t.kind == "bundled"
+    gui = o.gui or files.read(o.entry).or("").lines.any(l => l.trim == "use ui")
+    place = path.join(o.out, f"{name}-{system}")
+    program = path.join(place, name)
+    notes = path.join(place, "licenses")
+    if system == "windows"
+        program += ".exe"
+    else if system == "macos"
+        place = path.join(o.out, f"{name}.app")
+        program = path.join(place, f"Contents/MacOS/{name}")
+        notes = path.join(place, "Contents/Resources/licenses")
+    end
+    files.make_dir(path.parent(program)).or_err(f"cannot make {path.parent(program)}")?
+    built = path.join(work, f"{system}.bin")
+    if system == "windows"
+        target = ""
+        if cross
+            target = "x86_64-windows-gnu"
+        end
+        compile(runner, t, g, system, target, gui, built)?
+        copy_file(files, built, program)?
+    else if system == "linux"
+        target = ""
+        if cross
+            target = LINUX_TARGET
+        end
+        compile(runner, t, g, system, target, gui, built)?
+        copy_file(files, built, program)?
+    else if cross
+        slices = [Bytes]()
+        each i from 0..MAC_TARGETS.len
+            one = f"{built}.{i}"
+            compile(runner, t, g, system, MAC_TARGETS[i], gui, one)?
+            slices.add(files.read_bytes(one).or_err(f"cannot read {one}")?)
+        end
+        files.write_bytes(program, universal(slices)).or_err(f"cannot write {program}")?
+    else
+        compile(runner, t, g, system, "", gui, built)?
+        copy_file(files, built, program)?
+    end
+    if system == "macos"
+        files.write(path.join(place, "Contents/Info.plist"), plist(name)).or_err("cannot write Info.plist")?
+    end
+    files.make_runnable(program).or_err(f"cannot make {program} runnable")?
+    licences(files, t, o, g, notes)?
+    out.print(f"packed {system}: {place}")
+    Pass(Nothing)
+end
+
+rule pack(files fs.Files, runner proc.Runner, t Tool, o Opts, out io.Out) Nothing fails Text
+    if t.kind != "bundled"
+        each s from o.systems
+            if s != t.host
+                return Fail(f"hua pack: this compiler builds only for {t.host}, not for {s}. Run `hua toolchain` once to fetch the bundled one, which builds for all three, or ask for `--target {t.host}`")
+            end
+        end
+    end
+    if not files.exists(o.entry)
+        return Fail(f"hua pack: no such file: {o.entry}")
+    end
+    work = files.temp_folder("hua_pack").or_err("cannot make a work folder")?
+    each s from o.systems
+        pack_one(files, runner, t, o, s, work, out)?
+    end
+    Pass(Nothing)
+end
+
+rule main(sys)
+    if sys.args.len < 3
+        sys.warn(USAGE)
+        sys.exit(2)
+    end
+    t = Tool(sys.args[0], sys.args[1], sys.args[2], sys.os())
+    when parse_args(sys.args[3..sys.args.len])
+        Fail(e) =>
+            sys.warn(e)
+            sys.exit(2)
+        Pass(o) =>
+            when pack(sys.files, sys.proc, t, o, sys.out)
+                Fail(e) =>
+                    sys.warn(e)
+                    sys.exit(1)
+                Pass(_) => _ = 0
+            end
+    end
+end

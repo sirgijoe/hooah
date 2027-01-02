@@ -1,0 +1,4 @@
+use embed
+rule main(sys)
+    sys.print(embed.file("../gzip/gzip_roundtrip.hua"))
+end

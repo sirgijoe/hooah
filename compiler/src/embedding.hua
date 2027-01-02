@@ -1,0 +1,127 @@
+// `embed.file("path")` and `embed.bytes("path")`: a file of the project compiled into the program. This module reads the files when a module
+// is loaded and puts their bytes where the path was; the checker then turns the whole call into that data (Text or Bytes).
+use ast
+
+// A larger file is refused: it becomes a C array, about five characters a byte.
+MAX_BYTES = 16777216
+
+data Loaded
+    prog ast.ProgramAst
+    errors [Text]
+end
+
+// The path `want`, written in the file `src_file`, as a path under the project root; Absent when it names something outside.
+>> under("main.hua", "a/b.txt") == Hold("a/b.txt")
+>> under("sub/mod.hua", "../a.txt") == Hold("a.txt")
+>> under("sub/mod.hua", "./n.txt") == Hold("sub/n.txt")
+>> under("main.hua", "../a.txt") == Absent
+>> under("sub/mod.hua", "x/../../../a.txt") == Absent
+>> under("main.hua", "/etc/passwd") == Absent
+>> under("main.hua", "c:/x") == Absent
+>> under("main.hua", "a\\b") == Absent
+rule under(src_file Text, want Text) Text?
+    if want.starts_with("/") or want.contains("\\") or want.contains(":")
+        return Absent
+    end
+    segs = [Text]()
+    folder = path.parent(src_file).replace("\\", "/")
+    each s from folder.split("/").concat(want.split("/"))
+        if s == ".."
+            if segs.len == 0
+                return Absent
+            end
+            segs = segs[0..segs.len - 1]
+        else if s != "" and s != "."
+            segs.add(s)
+        end
+    end
+    Hold(segs.join("/"))
+end
+
+// The paths a source text embeds (for the agent server's cache, which has no parsed program).
+>> named("a = embed.file(\"x.txt\")\nb = embed.bytes( \"d/y\" )") == ["x.txt", "d/y"]
+rule named(src Text) [Text]
+    out = [Text]()
+    each hit from regex.find_all("embed\\.(file|bytes)\\( *\"[^\"]*\"", src).or([Text]())
+        out.add(hit.after("\"").replace("\"", ""))
+    end
+    out
+end
+
+// The bytes of the file, or why not. Links are followed and must end inside the project.
+rule _read(files fs.Read, src_file Text, want Text) Bytes fails Text
+    outside = f"`{want}` is outside the project; only a file under the project folder can be compiled in"
+    rel = under(src_file, want).ok_or(outside)?
+    real = ""
+    when files.realpath(rel)
+        Pass(r) => real = r.replace("\\", "/")
+        // the capability refuses a link that leaves its folder
+        Fail(fs.Denied(_)) => return Fail(outside)
+        Fail(_) => return Fail(f"cannot embed `{want}`: there is no file {rel} in the project")
+    end
+    root = files.realpath(".").or("").replace("\\", "/")
+    if not root.ends_with("/")
+        root += "/"
+    end
+    if not real.starts_with(root)
+        return Fail(outside)
+    end
+    when files.info(rel)
+        Fail(_) => return Fail(f"cannot embed `{want}`: cannot read {rel}")
+        Pass(inf) =>
+            if inf.is_folder
+                return Fail(f"cannot embed `{want}`: {rel} is a folder, not a file")
+            end
+            if inf.size > MAX_BYTES
+                return Fail(f"cannot embed `{want}`: it has {inf.size} bytes and the limit is {MAX_BYTES}")
+            end
+    end
+    Pass(files.read_bytes(rel).or_err(f"cannot embed `{want}`: cannot read {rel}")?)
+end
+
+// Puts the file's bytes in place of the path in every `embed.file("..")` and `embed.bytes("..")` of a module that says `use embed`.
+rule load(files fs.Read, prog ast.ProgramAst, mod_name Text, file_path Text, origin Text) Loaded
+    res = Loaded(prog, [Text]())
+    if not ("embed" in prog.uses)
+        return res
+    end
+    each i from 0..prog.exprs.len
+        when res.prog.exprs[i].kind
+            ast.ECall(callee, args, _) =>
+                if args.len != 1
+                    continue
+                end
+                fname = ""
+                when res.prog.exprs[callee].kind
+                    ast.EField(b, m) =>
+                        when res.prog.exprs[b].kind
+                            ast.EIdent(nm) =>
+                                if nm == "embed" and (m == "file" or m == "bytes")
+                                    fname = m
+                                end
+                            _ => _ = 0
+                        end
+                    _ => _ = 0
+                end
+                if fname == ""
+                    continue
+                end
+                at = args[0]
+                ln = res.prog.exprs[at].line
+                when res.prog.exprs[at].kind
+                    ast.EStr(want) =>
+                        if origin != ""
+                            res.errors.add(f"plugin `{origin}`: `embed.{fname}` is for a program's own files; a plugin lists its files under `data` in plugin.json")
+                            continue
+                        end
+                        when _read(files, file_path, want)
+                            Pass(blob) => res.prog.exprs[at] = ast.ExprNode(ast.EBytesData(blob), ln, "")
+                            Fail(why) => res.errors.add(f"{mod_name}: line {ln}: {why}")
+                        end
+                    _ => _ = 0
+                end
+            _ => _ = 0
+        end
+    end
+    res
+end

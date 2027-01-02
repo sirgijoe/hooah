@@ -1,0 +1,12 @@
+// `embed.file` in a module reads beside the module's own file.
+use embed
+
+NOTE = embed.file("note.txt")
+
+rule note() Text
+    NOTE
+end
+
+rule hello() Text
+    embed.file("../assets/hello.txt")
+end

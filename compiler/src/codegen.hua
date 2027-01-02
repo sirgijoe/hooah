@@ -4807,7 +4807,11 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                 cs.add(_emit_expr(ctx, cp))
             end
             f"hua_closure((HuaRuleFn){_cm(ctx.mod_name)}_clo{fnm}, \"{_esc_c(ast.show_types(node.ty))}\", {caps.len}LL, {cs.join(", ")})"
-        ast.EBytesData(bd) => f"hua_bytes_n({_cm(ctx.mod_name)}_dat_{id}, {bd.len})"
+        ast.EBytesData(bd) =>
+            if node.ty == "Text"   // `embed.file`
+                return f"hua_text_n((const char*){_cm(ctx.mod_name)}_dat_{id}, {bd.len})"
+            end
+            f"hua_bytes_n({_cm(ctx.mod_name)}_dat_{id}, {bd.len})"
         ast.ETodo => "(hua_fault(\"R805\", \"reached todo\"), hua_nothing())"
         ast.EIdent(nm) =>
             if nm == "Absent"
@@ -8091,8 +8095,11 @@ rule _eb_globals(m ast.LoadedModule, sc Text) Text
     out = ""
     each k from m.prog.consts
         out += f"{sc}HuaVal {_cm(m.name)}_g_{k.name};\n"
-        when m.prog.exprs[k.expr_id].kind
-            ast.EBytesData(bd) => out += _emit_data_array(f"{_cm(m.name)}_dat_{k.expr_id}", bd)
+    end
+    // plugin data and embedded files, in constants or in rules
+    each i from 0..m.prog.exprs.len
+        when m.prog.exprs[i].kind
+            ast.EBytesData(bd) => out += _emit_data_array(f"{_cm(m.name)}_dat_{i}", bd)
             _ => _ = 0
         end
     end

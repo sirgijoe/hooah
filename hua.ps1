@@ -166,6 +166,20 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     exit $LASTEXITCODE
 }
 # source tools: hua fmt, outline, impact, context, fm, search, deps, slice, rename, new, diagnose; help, --help, -h print every command (search, deps, slice, rename, new, diagnose, help: UNTESTED-WIN)
+# hua.cmd pack: a Windows folder, a Linux folder and a macOS app (tools\pack.hua), as in hua.sh. UNTESTED-WIN
+if ($all.Count -ge 1 -and [string]$all[0] -eq "pack") {
+    $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
+    . (Join-Path $Root "tools\toolchain.lib.ps1")
+    $kind = "override"; $cc = $null
+    if (-not $env:HUA_CC -or $env:HUA_CC -ieq "zig") {
+        $cc = Get-HuaTcZig
+        if ($cc) { $kind = "bundled"; if (-not $env:ZIG_GLOBAL_CACHE_DIR) { $env:ZIG_GLOBAL_CACHE_DIR = Join-Path (Get-HuaTcDir) "zig-cache" } }
+    } else { $found = Get-Command $env:HUA_CC -ErrorAction SilentlyContinue; if ($found) { $cc = $found.Source } }
+    if (-not $cc) { [Console]::Error.WriteLine("hua pack: needs the bundled C compiler (run: hua.cmd toolchain) or HUA_CC naming a gcc-style one"); exit 1 }
+    $rest = @($all | Select-Object -Skip 1)
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $MyInvocation.MyCommand.Path run (Join-Path $Root "tools\pack.hua") $Root $kind $cc @rest
+    exit $LASTEXITCODE
+}
 if ($all.Count -ge 1 -and @("fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "new", "diagnose", "lsp", "help", "--help", "-h") -contains [string]$all[0]) {
     $HuaTool = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "bin\hua.exe"
     if (-not (Test-Path -LiteralPath $HuaTool)) { [Console]::Error.WriteLine("Missing $HuaTool. Run .\bootstrap.cmd first."); exit 1 }

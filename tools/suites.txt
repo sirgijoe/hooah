@@ -40,6 +40,8 @@ main     alone       plugin_window     a plugin and the window
 main     -           read_bytes        raw bytes of streams
 main     -           buffer            buffers
 main     -           batch2            batch 2, files and numbers
+main     -           embed             embed.file: a file compiled into the program
+main     -           pack              hua pack: Windows, Linux and macOS folders
 main     -           l4                known-bug fixes
 main     -           apps_bugs1        app builders' bugs
 main     -           fault_report      a fault leaves its report in the chosen file

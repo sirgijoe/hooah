@@ -7,6 +7,7 @@ use devtools
 use impact
 use mcp
 use lsp
+use embedding
 
 // The language version this compiler implements (MAJOR.MINOR). A plugin.json `hua` field is the oldest compiler the plugin works with.
 HUA_VERSION = "3.0"
@@ -1186,6 +1187,12 @@ rule _load_module(files fs.Read, shipped fs.Read, mod_name Text, file_path Text,
                     pr = parser.parse_cached_res(ac, ckey, src, st.clone_ast)
                     prog = pr.prog
                     st.acache = Hold(pr.cache)
+            end
+            if "embed" in prog.uses
+                // a copy: the cached program must not keep the bytes, or a changed file would not be read again
+                emb = embedding.load(cap, ast.clone_program(prog), mod_name, file_path, origin)
+                prog = emb.prog
+                st.bundle.errors = st.bundle.errors.concat(emb.errors)
             end
             st = _resolve_uses(files, shipped, prog, origin, mod_name, file_path, st)
             st.visited.add(mod_name)
@@ -2611,7 +2618,11 @@ rule _patch_check(file Text, entry_file Text, new_prog ast.ProgramAst, new_src T
     src_by_mod[tmod] = new_src
     each lm from st.bundle.modules
         if lm.name == tmod
-            patched_mods.add(ast.LoadedModule(tmod, new_prog, "", lm.file))
+            emb = embedding.load(base_files, new_prog, tmod, lm.file, "")
+            if emb.errors.len > 0
+                return PatchCheck(emb.errors, [Text](), "", src_by_mod, st, none)
+            end
+            patched_mods.add(ast.LoadedModule(tmod, emb.prog, "", lm.file))
         else
             patched_mods.add(lm)
             if lm.origin == "" and lm.name != "entry"
@@ -4323,7 +4334,7 @@ rule _help(files fs.Files, app_dir Text, out io.Out) fails Text
     Pass(Nothing)
 end
 
-HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist", "mcp", "lsp"]
+HUA_COMMANDS = ["help", "check", "build", "test", "run", "pack", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist", "mcp", "lsp"]
 
 // `rand.fake` that `main` can reach, through calls and rule values, in any module: one warning per place. Tests stay quiet, since `main` does
 // not reach them. A name is taken for a rule of its module wherever it stands, so this can only warn too often, never too seldom.

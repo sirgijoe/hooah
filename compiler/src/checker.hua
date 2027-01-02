@@ -1098,7 +1098,7 @@ rule _merged(a Text, b Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring", "sound", "local"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring", "sound", "local", "embed"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -1106,6 +1106,8 @@ rule _std_mod_fns(m Text) [Text]
     fns = [Text]()
     if m == "io"
         fns = ["fake_out"]
+    else if m == "embed"
+        fns = ["file", "bytes"]
     else if m == "fs"
         fns = ["fake", "fake_read", "fake_links", "NotFound", "Denied", "BadPath", "Failed"]
     else if m == "path"
@@ -6084,6 +6086,69 @@ rule _finish_binary(prog ast.ProgramAst, env Env, op Text, lhs Int, rhs Int, ln 
     BinaryRes(prog, ty)
 end
 
+// `embed.file(..)` or `embed.bytes(..)`, unless a local is named `embed`.
+rule _is_embed_call(prog ast.ProgramAst, env Env, id Int) Bool
+    when prog.exprs[id].kind
+        ast.ECall(callee, _, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(b, m) =>
+                    when prog.exprs[b].kind
+                        ast.EIdent(nm) => return nm == "embed" and (m == "file" or m == "bytes") and not env.names.contains(nm)
+                        _ => return false
+                    end
+                _ => return false
+            end
+        _ => return false
+    end
+end
+
+// The call becomes the data that embedding.load put in the place of the path: Text for `embed.file`, Bytes for `embed.bytes`.
+rule _check_embed(prog ast.ProgramAst, env Env, id Int) ast.ProgramAst
+    ln = prog.exprs[id].line
+    fname = "file"
+    at = -1
+    when prog.exprs[id].kind
+        ast.ECall(callee, args, _) =>
+            when prog.exprs[callee].kind
+                ast.EField(_, m) => fname = m
+                _ => _ = 0
+            end
+            if args.len == 1
+                at = args[0]
+            end
+        _ => _ = 0
+    end
+    ty = "Text"
+    if fname == "bytes"
+        ty = "Bytes"
+    end
+    if not ("embed" in env.uses)
+        prog.errors.add(f"line {ln}: to compile a file into the program add `use embed`")
+    else if at < 0
+        prog.errors.add(f"line {ln}: `embed.{fname}` takes the path as a text in quotes, such as `embed.{fname}(\"logo.svg\")`")
+    else
+        when prog.exprs[at].kind
+            ast.EBytesData(blob) =>
+                data_ = blob
+                if ty == "Text"
+                    if data_.len >= 3 and data_[0] == 239 and data_[1] == 187 and data_[2] == 191
+                        data_ = data_[3..data_.len]
+                    end
+                    if data_.as_text.is_absent
+                        prog.errors.add(f"line {ln}: the file of this `embed.file` is not UTF-8 text without zero bytes; use `embed.bytes`")
+                    end
+                end
+                prog.exprs[id] = ast.ExprNode(ast.EBytesData(data_), ln, ty)
+                return prog
+            // not loaded (a tool that only reads the source): the type alone
+            ast.EStr(_) => _ = 0
+            _ => prog.errors.add(f"line {ln}: `embed.{fname}` takes the path as a text in quotes, not a value worked out when the program runs")
+        end
+    end
+    prog.exprs[id] = ast.ExprNode(prog.exprs[id].kind, ln, ty)
+    prog
+end
+
 rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
     if id < 0 or id >= prog.exprs.len
         return prog
@@ -6091,6 +6156,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
     node = prog.exprs[id]
     ln = node.line
     ty = "?"
+    if _is_embed_call(prog, env, id)
+        return _check_embed(prog, env, id)
+    end
     when node.kind
         ast.EInt(_) => ty = "Int"
         ast.EFloat(_) => ty = "Float"
@@ -6674,7 +6742,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 found = true
                                 if k.expr_id >= 0 and k.expr_id < mp.exprs.len
                                     when mp.exprs[k.expr_id].kind
-                                        ast.EBytesData(_) => ty = "Bytes"
+                                        ast.EBytesData(_) =>
+                                            if mp.exprs[k.expr_id].ty != "Text"   // `embed.file` in a constant
+                                                ty = "Bytes"
+                                            end
                                         _ => _ = 0
                                     end
                                 end

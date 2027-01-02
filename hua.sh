@@ -37,6 +37,13 @@ done
 CMD=$1
 # C compiler: HUA_CC if set, else the bundled zig cc (fetched by `hua toolchain`), else an installed cc/gcc/clang. See tools/cc.sh.
 if [ "$CMD" = "toolchain" ]; then shift; exec sh "$ROOT/tools/toolchain.sh" "$@"; fi
+# pack: a Windows folder, a Linux folder and a macOS app (tools/pack.hua), built with the same compiler as `build`
+if [ "$CMD" = "pack" ]; then
+  shift; [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
+  . "$HUA_TOOLS/cc.sh"; hua_cc_select || exit 1
+  if [ "$HUA_CC_KIND" = bundled ] && [ -z "$ZIG_GLOBAL_CACHE_DIR" ]; then ZIG_GLOBAL_CACHE_DIR=$(hua_tc_dir)/zig-cache; export ZIG_GLOBAL_CACHE_DIR; fi
+  exec sh "$ROOT/hua.sh" run "$HUA_TOOLS/pack.hua" -- "$ROOT" "$HUA_CC_KIND" "$HUA_CC_BIN" "$@"
+fi
 # source tools: hua fmt, outline, impact, context, fm, search, deps, slice, rename, new, diagnose (runs `hua.sh test -v` itself); help, --help, -h print every command (see docs/FM.md)
 case "$CMD" in fmt|outline|impact|context|fm|search|deps|slice|rename|new|diagnose|lsp|version|--version|-V|help|--help|-h) [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }; exec "$HUA" "$@" ;; esac
 # status [folder] (A10): bin/hua's summary lines, then `test <folder>` as `tests:` (its failure lines, at most 8); exit 1 only when a test fails

@@ -1,0 +1,5 @@
+use embed
+rule main(sys)
+    p = "assets/hello.txt"
+    sys.print(embed.file(p))
+end

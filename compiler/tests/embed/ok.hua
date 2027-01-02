@@ -1,0 +1,20 @@
+// A file next to the sources is compiled into the program.
+use embed
+use sub.mod
+
+HELLO = embed.file("assets/hello.txt")
+
+rule size(b Bytes) Int
+    b.len
+end
+
+>> HELLO == "hello from a file\n"
+>> HELLO.len == 18
+>> embed.file("assets/empty.txt") == ""
+>> embed.bytes("assets/raw.bin").len == 7
+>> embed.bytes("assets/raw.bin")[1] == 0
+>> embed.bytes("assets/raw.bin")[3] == 255
+>> size(embed.bytes("assets/raw.bin")) == 7
+>> embed.bytes("assets/hello.txt").as_text == Hold(HELLO)
+>> mod.note() == "beside the module"
+>> mod.hello() == HELLO

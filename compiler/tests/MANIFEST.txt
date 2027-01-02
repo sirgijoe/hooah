@@ -2096,6 +2096,7 @@ pass	compiler/src/ast.hua
 pass	compiler/src/checker.hua
 pass	compiler/src/codegen.hua
 pass	compiler/src/devtools.hua
+pass	compiler/src/embedding.hua
 pass	compiler/src/impact.hua
 pass	compiler/src/leaks.hua
 pass	compiler/src/lexer.hua
@@ -3052,3 +3053,13 @@ probe	compiler/tests/safety/secret.hua	`rand.fake` is reachable from `main`
 probe	compiler/tests/safety/term.hua
 probe	compiler/tests/safety/env_clean.hua
 probe	compiler/tests/safety/public_real.hua
+# embed.file / embed.bytes: a file of the project compiled into the program (the rest: compiler/tests/embed/run.sh)
+pass	compiler/tests/embed/ok.hua	10 examples: 10 passed
+reject	compiler/tests/embed/no_outside.hua	outside the project
+reject	compiler/tests/embed/no_absolute.hua	outside the project
+reject	compiler/tests/embed/no_missing.hua	assets/nope.txt
+reject	compiler/tests/embed/no_literal.hua	takes the path as a text in quotes
+reject	compiler/tests/embed/no_utf8.hua	is not UTF-8 text
+reject	compiler/tests/embed/no_folder.hua	assets
+reject	compiler/tests/embed/no_use.hua	add `use embed`
+support	compiler/tests/embed/sub/mod.hua
