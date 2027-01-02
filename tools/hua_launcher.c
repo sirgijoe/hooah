@@ -107,6 +107,7 @@ static int is_direct_cmd(const wchar_t* cmd) {
     return 0;
 }
 
+/* `app` is a full path, so nothing is searched for. */
 static int run_child(const wchar_t* app, wchar_t* cmdline) {
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
@@ -115,7 +116,7 @@ static int run_child(const wchar_t* app, wchar_t* cmdline) {
     ZeroMemory(&pi, sizeof(pi));
     if (!CreateProcessW(app, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi)) {
         fwprintf(stderr, L"hua: failed to launch %ls (error %lu)\n",
-                 app ? app : L"child", (unsigned long)GetLastError());
+                 app, (unsigned long)GetLastError());
         return 1;
     }
     WaitForSingleObject(pi.hProcess, INFINITE);
@@ -158,15 +159,25 @@ int wmain(int argc, wchar_t** argv) {
     SetEnvironmentVariableW(L"HUA_LAUNCHER_ARGS", enc.data);
     free(enc.data);
 
+    /* the system's own PowerShell by its full path: a bare name is looked for in the current folder too */
+    wchar_t sys[MAX_PATH + 1];
+    UINT sl = GetSystemDirectoryW(sys, MAX_PATH);
+    if (sl == 0 || sl >= MAX_PATH) {
+        fwprintf(stderr, L"hua: cannot find the system folder\n");
+        return 1;
+    }
+    wchar_t ps_exe[MAX_PATH + 64];
+    swprintf(ps_exe, MAX_PATH + 64, L"%ls\\WindowsPowerShell\\v1.0\\powershell.exe", sys);
+
     WBuf cmd = {0};
-    wb_arg(&cmd, L"powershell.exe");
+    wb_arg(&cmd, ps_exe);
     wb_arg(&cmd, L"-NoProfile");
     wb_arg(&cmd, L"-ExecutionPolicy");
     wb_arg(&cmd, L"Bypass");
     wb_arg(&cmd, L"-File");
     wb_arg(&cmd, ps1);
 
-    int rc = run_child(NULL, cmd.data);
+    int rc = run_child(ps_exe, cmd.data);
     free(cmd.data);
     return rc;
 }

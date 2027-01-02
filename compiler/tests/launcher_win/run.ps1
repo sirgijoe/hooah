@@ -49,6 +49,23 @@ $uprog = Join-Path $Work "utf8.hua"
 $ucap = @(& $HuaPs1 run $uprog)
 Check ($ucap.Count -eq 1 -and $ucap[0] -ceq "café 日本語") "UTF-8 stdout capture (got: $($ucap -join ';'))"
 
+# 5. hua.exe and hua.cmd start the system's PowerShell, also from a folder with programs of that name
+$own = Join-Path $Work "own"
+New-Item -ItemType Directory -Force -Path $own | Out-Null
+Copy-Item -LiteralPath (Join-Path $env:SystemRoot "System32\hostname.exe") -Destination (Join-Path $own "powershell.exe")
+"@echo not the system's" | Set-Content -LiteralPath (Join-Path $own "powershell.cmd") -Encoding ASCII
+$noCwd = $env:NoDefaultCurrentDirectoryInExePath
+$env:NoDefaultCurrentDirectoryInExePath = $null   # where it is set, no program is looked for in the current folder
+$ErrorActionPreference = "Continue"   # what a program writes to stderr is not a failure
+Push-Location -LiteralPath $own
+try {
+    foreach ($l in "hua.exe", "hua.cmd") {
+        $got = @(& (Join-Path $Root $l) run $prog -- A 2>$null)
+        Check ($got.Count -eq 2 -and $got[1] -ceq "args:A") "$l from a folder with its own powershell (got: $($got -join ';'))"
+        Remove-Item -LiteralPath (Join-Path $own "powershell.exe") -ErrorAction SilentlyContinue   # cmd.exe takes the .cmd then
+    }
+} finally { Pop-Location; $env:NoDefaultCurrentDirectoryInExePath = $noCwd }
+
 Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue
 if ($fail -eq 0) { Write-Host "PASS launcher_win ($n checks)" }
 exit $fail

@@ -7,5 +7,5 @@ if not exist "%ROOT%\bin\hua.exe" (
   echo bin\hua.exe is missing. Building it from the C seed with bootstrap.cmd first... >&2
   call "%ROOT%\bootstrap.cmd" || exit /b 1
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0rebuild.ps1" %*
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0rebuild.ps1" %*
 exit /b %ERRORLEVEL%
