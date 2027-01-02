@@ -11682,6 +11682,11 @@ static unsigned long g_x_root = 0, g_x_clipwin = 0;
 static int g_x_rshift = 16, g_x_gshift = 8, g_x_bshift = 0, g_x_rbits = 8, g_x_gbits = 8, g_x_bbits = 8;
 static bool g_x_plain = true;                 /* the display's pixel layout is 0x00RRGGBB, so the surface is sent as it is */
 static unsigned long A_PROTOCOLS, A_DELETE, A_NETNAME, A_UTF8, A_EXTENTS, A_STATE, A_MAXV, A_MAXH, A_WORKAREA, A_CLIPBOARD, A_TARGETS, A_TEXT, A_HUACLIP, A_INCR;
+/* file drops (XDND version 5): the one drag over a window of ours */
+static unsigned long A_XDNDAWARE, A_XDNDENTER, A_XDNDPOSITION, A_XDNDSTATUS, A_XDNDLEAVE, A_XDNDDROP, A_XDNDFINISHED, A_XDNDSELECTION, A_XDNDTYPELIST, A_XDNDCOPY, A_URILIST, A_HUADROP;
+static unsigned long g_x_dnd_src = 0, g_x_dnd_win = 0;   /* the window dragging, and ours under it */
+static bool g_x_dnd_files = false;                       /* the drag offers text/uri-list */
+static bool g_x_dnd_dropped = false;                     /* dropped: its data has been asked for */
 static char* g_x_clip = NULL;                 /* the text this program offers as the clipboard */
 static int g_x_sel = 0;                       /* 0 = waiting, 1 = the answer is in the property, 2 = refused */
 static bool g_x_geo_dirty = false;            /* some window's geo_dirty is set */
@@ -11759,6 +11764,12 @@ syms_ok:
     A_WORKAREA = X.InternAtom(g_xdpy, "_NET_WORKAREA", 0); A_CLIPBOARD = X.InternAtom(g_xdpy, "CLIPBOARD", 0);
     A_TARGETS = X.InternAtom(g_xdpy, "TARGETS", 0); A_TEXT = X.InternAtom(g_xdpy, "TEXT", 0);
     A_HUACLIP = X.InternAtom(g_xdpy, "HUA_CLIPBOARD", 0); A_INCR = X.InternAtom(g_xdpy, "INCR", 0);
+    A_XDNDAWARE = X.InternAtom(g_xdpy, "XdndAware", 0); A_XDNDENTER = X.InternAtom(g_xdpy, "XdndEnter", 0);
+    A_XDNDPOSITION = X.InternAtom(g_xdpy, "XdndPosition", 0); A_XDNDSTATUS = X.InternAtom(g_xdpy, "XdndStatus", 0);
+    A_XDNDLEAVE = X.InternAtom(g_xdpy, "XdndLeave", 0); A_XDNDDROP = X.InternAtom(g_xdpy, "XdndDrop", 0);
+    A_XDNDFINISHED = X.InternAtom(g_xdpy, "XdndFinished", 0); A_XDNDSELECTION = X.InternAtom(g_xdpy, "XdndSelection", 0);
+    A_XDNDTYPELIST = X.InternAtom(g_xdpy, "XdndTypeList", 0); A_XDNDCOPY = X.InternAtom(g_xdpy, "XdndActionCopy", 0);
+    A_URILIST = X.InternAtom(g_xdpy, "text/uri-list", 0); A_HUADROP = X.InternAtom(g_xdpy, "HUA_DROP", 0);
     g_x_clipwin = X.CreateSimpleWindow(g_xdpy, g_x_root, -10, -10, 1, 1, 0, 0, 0);   /* never mapped: owns the clipboard and receives its answers */
     if (X.SetDetectableAutoRepeat) X.SetDetectableAutoRepeat(g_xdpy, 1, NULL);
     g_x_failed = false;
@@ -11780,6 +11791,8 @@ static bool be_create(int idx, const char* title, int w, int h) {
     X.ChangeProperty(g_xdpy, win, A_NETNAME, A_UTF8, 8, 0, (const unsigned char*)title, (int)strlen(title));
     unsigned long prot = A_DELETE;
     X.SetWMProtocols(g_xdpy, win, &prot, 1);
+    unsigned long xdnd = 5;                              /* this window takes drops */
+    X.ChangeProperty(g_xdpy, win, A_XDNDAWARE, XA_ATOM_, 32, 0, (const unsigned char*)&xdnd, 1);
     XSizeH hints;
     memset(&hints, 0, sizeof(hints));
     if (!g_sw_resizable) { hints.flags = 16 | 32; hints.min_width = hints.max_width = w; hints.min_height = hints.max_height = h; }   /* PMinSize | PMaxSize */
@@ -11999,6 +12012,106 @@ static void x_selection_request(XSelReqE* rq) {
     X.Flush(g_xdpy);
 }
 
+/* XdndStatus and XdndFinished, to the window that drags */
+static void x_dnd_answer(unsigned long type, long flags, long action) {
+    XEv e;
+    memset(&e, 0, sizeof(e));
+    e.client.type = 33; e.client.window = g_x_dnd_src; e.client.message_type = type; e.client.format = 32;
+    e.client.l[0] = (long)g_x_dnd_win;
+    e.client.l[1] = flags;
+    if (type == A_XDNDSTATUS) e.client.l[4] = action; else e.client.l[2] = action;
+    X.SendEvent(g_xdpy, g_x_dnd_src, 0, 0, &e);
+    X.Flush(g_xdpy);
+}
+
+static void x_dnd_finish(bool taken) {
+    x_dnd_answer(A_XDNDFINISHED, taken ? 1 : 0, taken ? (long)A_XDNDCOPY : 0);
+    g_x_dnd_src = 0;
+    g_x_dnd_dropped = false;
+}
+
+static int x_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+/* one line of a text/uri-list as "drop:<path>"; false when it is not a file of this machine */
+static bool x_drop_uri(int idx, const char* u, size_t n) {
+    if (n < 6 || strncasecmp(u, "file:/", 6)) return false;
+    const char* p = u + 5;
+    const char* end = u + n;
+    if (end - p >= 2 && p[1] == '/') {                    /* file://host/path */
+        const char* host = p + 2;
+        p = (const char*)memchr(host, '/', (size_t)(end - host));
+        if (!p) return false;
+        size_t hl = (size_t)(p - host);
+        char me[256] = "";
+        if (hl && !(hl == 9 && !strncasecmp(host, "localhost", 9))) {
+            gethostname(me, sizeof(me) - 1);
+            if (strlen(me) != hl || strncasecmp(host, me, hl)) return false;
+        }
+    }
+    char* ev = (char*)xmalloc((size_t)(end - p) + 32);
+    int pre = idx ? snprintf(ev, 24, "w%d:drop:", sw_id(idx)) : snprintf(ev, 24, "drop:");
+    size_t k = (size_t)pre;
+    while (p < end) {
+        int hi, lo;
+        if (*p == '%' && end - p > 2 && (hi = x_hex(p[1])) >= 0 && (lo = x_hex(p[2])) >= 0) {
+            if (!hi && !lo) { xfree(ev); return false; }  /* no path has a zero byte */
+            ev[k++] = (char)(hi * 16 + lo);
+            p += 3;
+        } else ev[k++] = *p++;
+    }
+    ev[k] = 0;
+    hua_px_event_push_m(ev, g_sw_mods);                  /* not sw_push: that cuts a second window's long event */
+    xfree(ev);
+    return true;
+}
+
+/* the dropped list has arrived: one event per file */
+static void x_dnd_data(XSelE* se) {
+    if (!g_x_dnd_dropped || se->requestor != g_x_dnd_win) return;
+    unsigned long type = 0, n = 0, after = 0;
+    int fmt = 0, idx = x_win_idx(g_x_dnd_win);
+    unsigned char* data = NULL;
+    bool taken = false;
+    if (se->property && X.GetWindowProperty(g_xdpy, g_x_dnd_win, A_HUADROP, 0, 1L << 22, 1, X_ANYPROP, &type, &fmt, &n, &after, &data) == 0 && data) {
+        if (idx >= 0 && type != A_INCR && fmt == 8 && !after) {   /* a list sent in pieces (INCR) is refused, never cut */
+            const char* s = (const char*)data;
+            for (size_t i = 0, j; i < n; i = j + 1) {
+                for (j = i; j < n && s[j] != '\r' && s[j] != '\n' && s[j]; j++) {}
+                if (j > i && x_drop_uri(idx, s + i, j - i)) taken = true;
+            }
+        }
+        X.Free(data);
+    }
+    x_dnd_finish(taken);
+}
+
+static void x_dnd_message(XClientE* c) {
+    unsigned long from = (unsigned long)c->l[0];
+    if (c->message_type == A_XDNDENTER) {
+        g_x_dnd_src = from; g_x_dnd_win = c->window; g_x_dnd_dropped = false;
+        g_x_dnd_files = (unsigned long)c->l[2] == A_URILIST || (unsigned long)c->l[3] == A_URILIST || (unsigned long)c->l[4] == A_URILIST;
+        if (c->l[1] & 1) {                                /* more than three types: the list is on the source */
+            unsigned long type = 0, n = 0, after = 0;
+            int fmt = 0;
+            unsigned char* data = NULL;
+            if (X.GetWindowProperty(g_xdpy, from, A_XDNDTYPELIST, 0, 1024, 0, XA_ATOM_, &type, &fmt, &n, &after, &data) == 0 && data) {
+                for (unsigned long i = 0; fmt == 32 && i < n; i++) if (((unsigned long*)data)[i] == A_URILIST) g_x_dnd_files = true;
+                X.Free(data);
+            }
+        }
+        return;
+    }
+    if (!g_x_dnd_src || from != g_x_dnd_src || c->window != g_x_dnd_win) return;
+    if (c->message_type == A_XDNDPOSITION) x_dnd_answer(A_XDNDSTATUS, g_x_dnd_files ? 1 : 0, g_x_dnd_files ? (long)A_XDNDCOPY : 0);
+    else if (c->message_type == A_XDNDLEAVE) g_x_dnd_src = 0;
+    else if (c->message_type == A_XDNDDROP) {
+        if (!g_x_dnd_files) { x_dnd_finish(false); return; }
+        g_x_dnd_dropped = true;
+        X.ConvertSelection(g_xdpy, A_XDNDSELECTION, A_URILIST, A_HUADROP, g_x_dnd_win, (unsigned long)c->l[2]);
+        X.Flush(g_xdpy);
+    }
+}
+
 static void x_handle(XEv* ev) {
     int idx;
     switch (ev->type) {
@@ -12053,8 +12166,9 @@ static void x_handle(XEv* ev) {
             idx = x_win_idx(ev->cfg.window);
             if (idx >= 0) { sw_ev_resized(idx, ev->cfg.width, ev->cfg.height, g_sw_mods); g_sw[idx].geo_dirty = g_x_geo_dirty = true; }
             return;
-        case 33:    /* ClientMessage: the window manager asks the window to close */
+        case 33:    /* ClientMessage: the window manager asks the window to close, or a drag is over it */
             idx = x_win_idx(ev->client.window);
+            if (idx >= 0 && ev->client.format == 32 && ev->client.message_type != A_PROTOCOLS) { x_dnd_message(&ev->client); return; }
             if (idx >= 0 && ev->client.message_type == A_PROTOCOLS && (unsigned long)ev->client.l[0] == A_DELETE) {
                 if (idx == 0) sw_close_main(true);
                 else sw_close_second(idx);
@@ -12062,7 +12176,10 @@ static void x_handle(XEv* ev) {
             return;
         case 30: x_selection_request(&ev->sreq); return;
         case 29: if (ev->sclr.selection == A_CLIPBOARD) { free(g_x_clip); g_x_clip = NULL; } return;
-        case 31: g_x_sel = ev->sel.property ? 1 : 2; return;
+        case 31:
+            if (ev->sel.selection == A_XDNDSELECTION) x_dnd_data(&ev->sel);
+            else g_x_sel = ev->sel.property ? 1 : 2;
+            return;
         case 34: X.RefreshKeyboardMapping(ev); return;
         default: return;
     }

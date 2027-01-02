@@ -1,5 +1,5 @@
 /* xinject.c: plays the keyboard and mouse for compiler/tests/ui_real/app.hua on a real X server, and reads the window's
-   pixels back (XGetImage) to compare them with what the program drew.  Built and run by run.sh (needs the X11 headers
+   pixels back (XGetImage) to compare them with what the program drew.  It is also the drag source for file drops (XDND).  Built and run by run.sh (needs the X11 headers
    and libX11; run.sh skips the whole test when they are not there).   usage: xinject <expected-pixels-file>
    Prints "ok <what>" or "FAIL <what>" per check; exit status 1 when anything failed. */
 #include <X11/Xlib.h>
@@ -23,11 +23,19 @@ static Atom A_CLIP, A_UTF8, A_TARGETS, A_PROT, A_DEL, A_INJ;
 
 static long now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000L; }
 
+/* drag-source mode: this program drags onto the window as a file manager does (XDND version 5) */
+static Atom A_DSEL, A_URIS, A_ENTER, A_POS, A_STATUS, A_DROP, A_LEAVE, A_FINISHED, A_COPY, A_AWARE, A_TYPELIST;
+static const char* drag_data = "";
+static int st_seen = 0, st_accept = 0, fin_seen = 0, fin_ok = 0;
+
 static void answer_request(XSelectionRequestEvent* r) {
     XSelectionEvent a;
     memset(&a, 0, sizeof(a));
     a.type = SelectionNotify; a.requestor = r->requestor; a.selection = r->selection; a.target = r->target; a.time = r->time; a.property = None;
-    if (offer && r->selection == A_CLIP) {
+    if (r->selection == A_DSEL && r->target == A_URIS) {
+        XChangeProperty(d, r->requestor, r->property, A_URIS, 8, PropModeReplace, (const unsigned char*)drag_data, (int)strlen(drag_data));
+        a.property = r->property;
+    } else if (offer && r->selection == A_CLIP) {
         if (r->target == A_TARGETS) { Atom l[2] = { A_TARGETS, A_UTF8 }; XChangeProperty(d, r->requestor, r->property, XA_ATOM, 32, PropModeReplace, (unsigned char*)l, 2); a.property = r->property; }
         else if (r->target == A_UTF8) { XChangeProperty(d, r->requestor, r->property, A_UTF8, 8, PropModeReplace, (unsigned char*)offer, (int)strlen(offer)); a.property = r->property; }
     }
@@ -43,6 +51,8 @@ static void pump(int ms) {
             XEvent e;
             XNextEvent(d, &e);
             if (e.type == SelectionRequest) answer_request(&e.xselectionrequest);
+            else if (e.type == ClientMessage && e.xclient.message_type == A_STATUS) { st_seen = 1; st_accept = (int)(e.xclient.data.l[1] & 1); }
+            else if (e.type == ClientMessage && e.xclient.message_type == A_FINISHED) { fin_seen = 1; fin_ok = (int)(e.xclient.data.l[1] & 1); }
             else if (e.type == SelectionNotify) got_notify = e.xselection.property != None ? 1 : 2;
         }
         long left = end - now_ms();
@@ -130,6 +140,62 @@ static void send_close(Window w) {
     pump(200);
 }
 
+static void dnd_send(Window w, Atom type, long l1, long l2, long l3, long l4) {
+    XClientMessageEvent e;
+    memset(&e, 0, sizeof(e));
+    e.type = ClientMessage; e.display = d; e.window = w; e.message_type = type; e.format = 32;
+    e.data.l[0] = (long)cw; e.data.l[1] = l1; e.data.l[2] = l2; e.data.l[3] = l3; e.data.l[4] = l4;
+    XSendEvent(d, w, False, 0, (XEvent*)&e);
+    XFlush(d);
+}
+
+static int dnd_aware(Window w) {
+    Atom type; int fmt; unsigned long n = 0, after; unsigned char* data = NULL;
+    int v = 0;
+    if (XGetWindowProperty(d, w, A_AWARE, 0, 1, False, XA_ATOM, &type, &fmt, &n, &after, &data) == Success && data) {
+        if (type == XA_ATOM && fmt == 32 && n == 1) v = (int)*(unsigned long*)data;
+        XFree(data);
+    }
+    return v;
+}
+
+/* one whole drag of `types` onto w.  many: more than three types, listed in XdndTypeList.  leave: the drag goes away
+   without a drop.  force: drop even when refused (a source that ignores the answer) */
+static void drag(Window w, const char* what, const Atom* types, int nt, const char* data, int leave, int force, int want_accept, int want_ok) {
+    drag_data = data;
+    st_seen = st_accept = fin_seen = fin_ok = 0;
+    XSetSelectionOwner(d, A_DSEL, cw, CurrentTime);
+    long flags = 5L << 24, t[3] = { 0, 0, 0 };
+    if (nt > 3) { XChangeProperty(d, cw, A_TYPELIST, XA_ATOM, 32, PropModeReplace, (const unsigned char*)types, nt); flags |= 1; }
+    for (int i = 0; i < nt && i < 3; i++) t[i] = (long)types[i];
+    dnd_send(w, A_ENTER, flags, t[0], t[1], t[2]);
+    dnd_send(w, A_POS, 0, (40L << 16) | 40, CurrentTime, (long)A_COPY);
+    for (int i = 0; i < 80 && !st_seen; i++) pump(25);
+    CHECK(st_seen && st_accept == want_accept, "drag of %s: the window %s it (status %d, accept %d)", what, want_accept ? "accepts" : "refuses", st_seen, st_accept);
+    if (leave) dnd_send(w, A_LEAVE, 0, 0, 0, 0);
+    else if (st_accept || force) {
+        dnd_send(w, A_DROP, 0, CurrentTime, 0, 0);
+        for (int i = 0; i < 80 && !fin_seen; i++) pump(25);
+        CHECK(fin_seen && fin_ok == want_ok, "drag of %s: finished, %s (finished %d, ok %d)", what, want_ok ? "taken" : "not taken", fin_seen, fin_ok);
+    } else dnd_send(w, A_LEAVE, 0, 0, 0, 0);
+    pump(150);
+}
+
+static void drag_files(Window w) {
+    Atom uris[1] = { A_URIS }, text[2] = { A_UTF8, XA_STRING };
+    Atom many[5] = { A_UTF8, XA_STRING, A_TARGETS, XInternAtom(d, "text/plain", False), A_URIS };
+    CHECK(dnd_aware(w) == 5, "the window says it takes drops (XdndAware %d)", dnd_aware(w));
+    drag(w, "one file", uris, 1, "file:///tmp/one.txt\r\n", 0, 0, 1, 1);
+    drag(w, "three files", uris, 1, "# a comment\r\nfile:///tmp/a\r\nfile://localhost/tmp/b\r\nfile:/tmp/c\r\n", 0, 0, 1, 1);
+    drag(w, "spaces and UTF-8", uris, 1, "file:///tmp/my%20dir/h%C3%A9llo%20%E2%98%83%23%25.txt\r\n", 0, 0, 1, 1);
+    drag(w, "a raw UTF-8 path, no final newline", uris, 1, "file:///tmp/\xc3\xbcn/100%", 0, 0, 1, 1);
+    drag(w, "five types", many, 5, "file:///tmp/many\n", 0, 0, 1, 1);
+    drag(w, "text only", text, 2, "file:///tmp/NO1", 0, 0, 0, 0);
+    drag(w, "text only, dropped anyway", text, 2, "file:///tmp/NO2", 0, 1, 0, 0);
+    drag(w, "a web link", uris, 1, "https://example.com/x\r\nfile://elsewhere.invalid/NO3\r\nfile:///tmp/NO%00\r\n", 0, 0, 1, 0);
+    drag(w, "a file that leaves again", uris, 1, "file:///tmp/NO4", 1, 0, 1, 0);
+}
+
 /* the clipboard text as the program offers it, "" when nobody does */
 static char* read_clipboard(void) {
     for (int tries = 0; tries < 20; tries++) {
@@ -187,6 +253,10 @@ int main(int argc, char** argv) {
     cw = XCreateSimpleWindow(d, root, -10, -10, 1, 1, 0, 0, 0);
     A_CLIP = XInternAtom(d, "CLIPBOARD", False); A_UTF8 = XInternAtom(d, "UTF8_STRING", False); A_TARGETS = XInternAtom(d, "TARGETS", False);
     A_PROT = XInternAtom(d, "WM_PROTOCOLS", False); A_DEL = XInternAtom(d, "WM_DELETE_WINDOW", False); A_INJ = XInternAtom(d, "INJ_CLIP", False);
+    A_DSEL = XInternAtom(d, "XdndSelection", False); A_URIS = XInternAtom(d, "text/uri-list", False);
+    A_ENTER = XInternAtom(d, "XdndEnter", False); A_POS = XInternAtom(d, "XdndPosition", False); A_STATUS = XInternAtom(d, "XdndStatus", False);
+    A_DROP = XInternAtom(d, "XdndDrop", False); A_LEAVE = XInternAtom(d, "XdndLeave", False); A_FINISHED = XInternAtom(d, "XdndFinished", False);
+    A_COPY = XInternAtom(d, "XdndActionCopy", False); A_AWARE = XInternAtom(d, "XdndAware", False); A_TYPELIST = XInternAtom(d, "XdndTypeList", False);
     Window w = find_window("hua ui test", 15000);
     CHECK(w != 0, "the program's window appeared");
     if (!w) return 1;
@@ -274,8 +344,10 @@ int main(int argc, char** argv) {
         send_button(w2, ButtonPress, 1, 5, 5, 0);
         send_button(w2, ButtonRelease, 1, 5, 5, Button1Mask);
         send_key(w2, XK_z, 0);
+        drag(w2, "a file onto the second window", &A_URIS, 1, "file:///tmp/second", 0, 0, 1, 1);
         send_close(w2);
     }
+    drag_files(w);
     /* ticks, then close */
     send_key(w, XK_t, 0);
     pump(400);

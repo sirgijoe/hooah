@@ -24,6 +24,7 @@ All notable changes to Hooah are documented in this file.
 - Compile errors say what to write for block words used as names, `mod`, tuples, a rule inside `data`, a hidden module and foreign Option names.
 - `u.place` and `u.geometry` act on the window `u.target` chose (they always took the main one). After that window was closed, `u.place` answers `false` until the next `u.target`.
 - `memcached`, `mysql`, `postgres`: bytes the server sends beyond the end of a reply close the connection with a protocol error, so they are never read as the next answer.
+- Linux: files dropped on a window arrive as `drop:<path>` events, as on Windows.
 
 ### CLI, plugins and tests
 - New plugin `textedit`: a multi-line text editor widget over `ui` (cursor, selection, clipboard, undo and redo, scrolling, word wrap).

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Real-window test of ui on Linux: starts a virtual X server (Xvfb), runs app.hua in a real window, plays keys, mouse,
-# clipboard, resize and close at it (xinject.c) and reads the pixels back. Also checks the two ways ui can be missing:
+# clipboard, resize, file drops and close at it (xinject.c) and reads the pixels back. Also checks the two ways ui can be missing:
 # no display, and no libX11; and u.screens() with two monitors (Xinerama), with one, and without libXinerama. Prints "SKIP ui_real: <why>" (exit 0) when Xvfb, a C compiler or the X11 headers are not there.
 # Run from anywhere after ./bootstrap.sh:  sh compiler/tests/ui_real/run.sh
 command -v timeout >/dev/null 2>&1 || timeout() { _s=$1; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$_s" "$@"; }   # macOS has no timeout
@@ -129,7 +129,15 @@ w1:click:5,5
 w1:up:5,5
 w1:key:z
 w1:text:z
+w1:drop:/tmp/second
 w1:close
+drop:/tmp/one.txt
+drop:/tmp/a
+drop:/tmp/b
+drop:/tmp/c
+drop:/tmp/my dir/héllo ☃#%.txt
+drop:/tmp/ün/100%
+drop:/tmp/many
 key:t
 text:t
 tick
