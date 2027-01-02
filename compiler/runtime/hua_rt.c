@@ -6432,7 +6432,8 @@ void hua_clock_sleep(HuaVal cap, int64_t ms) {
 #ifdef _WIN32
         rt_wait_us(left, NULL);
 #else
-        rt_wait_us(left, -1);
+        /* macOS may end a long wait late by a part of its length (9 ms of 120 on a virtual Mac): the last 12 ms are a wait of their own */
+        rt_wait_us(left > 16000 ? left - 12000 : left, -1);
 #endif
     }
 #else
