@@ -62,8 +62,12 @@ rule _emod(a Int, b Int) Int
     ((a % b) + b) % b
 end
 
+// Not (a - _emod(a, b)) div b: that overflows near the smallest Int.
 rule _fdiv(a Int, b Int) Int
-    (a - _emod(a, b)) div b
+    if a % b < 0
+        return a div b - 1
+    end
+    a div b
 end
 
 // Layout of one record (see FM-zones.md): 0 type count, 1 type at 1970, 2..3 change count, 4 has-rule flag,
@@ -277,6 +281,10 @@ end
 // ---- local time -> instants ----------------------------------------------------------------------------
 
 rule _check_local(mo Int, d Int, h Int, mi Int, s Int, y Int) Text
+    // far past what milliseconds in an Int can name (about 292 million years either way)
+    if y < -200000000 or y > 200000000
+        return "year"
+    end
     if mo < 1 or mo > 12
         return "month"
     end

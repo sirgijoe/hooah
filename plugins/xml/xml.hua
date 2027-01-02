@@ -152,13 +152,22 @@ rule _hex(s Text) Int?
     Hold(total)
 end
 
+// The digits without their leading zeros; "0" stays when that is all there is.
+rule _unpad(s Text) Text
+    i = 0
+    while i + 1 < s.len and s[i..i + 1] == "0"
+        i += 1
+    end
+    s[i..s.len]
+end
+
 // The number in `#65` or `#x41`, or Absent.
 rule _numeric(name Text) Int?
     if name.starts_with("#x")
-        return _hex(name[2..name.len])
+        return _hex(_unpad(name[2..name.len]))
     end
     if name.starts_with("#")
-        digits = name[1..name.len]
+        digits = _unpad(name[1..name.len])
         if digits.is_digits and digits.len > 0 and digits.len < 8
             return Int(digits)
         end
@@ -199,7 +208,8 @@ rule _decode(cs [Text], cc [Int], a Int, b Int, attr Bool) Text fails Text
                 parts.add(cs[run..i].join(""))
             end
             j = i + 1
-            while j < b and j < i + 12 and cc[j] != 59
+            // a numeric reference may be long: leading zeros are allowed
+            while j < b and cc[j] != 59 and (j < i + 12 or (cc[i + 1] == 35 and _name_char(cc[j])))
                 j += 1
             end
             if j >= b or cc[j] != 59

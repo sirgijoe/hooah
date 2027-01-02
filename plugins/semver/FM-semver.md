@@ -1,6 +1,6 @@
 # FM-semver
 
-`use semver` is a pure-Hooah Semantic Versioning 2.0.0 parser, formatter, comparator, bumper, and range matcher. It requires no capabilities (`needs: []`) and supports strict SemVer 2.0.0 parsing, section 11 precedence ordering (ignoring build metadata), bumping, and npm-style ranges (`^`, `~`, `>`, `>=`, `<`, `<=`, `=`, `x`-ranges, hyphen ranges `a - b`, space-separated AND, and `||` OR).
+`use semver` is a pure-Hooah Semantic Versioning 2.0.0 parser, formatter, comparator, bumper, and range matcher. It supports strict SemVer 2.0.0 parsing, section 11 precedence ordering (ignoring build metadata), bumping, and npm-style ranges (`^`, `~`, `>`, `>=`, `<`, `<=`, `=`, `x`-ranges, hyphen ranges `a - b`, space-separated AND, and `||` OR).
 
 - **Types:**
   - `Error`:
@@ -15,7 +15,7 @@
   - `parse(s Text) Version fails Error` — parses strict SemVer 2.0.0.
   - `format(v Version) Text` — formats `major.minor.patch[-pre][+build]`.
   - `compare(a Version, b Version) Int` — returns `-1`, `0`, or `1` per SemVer 2.0.0 section 11 (ignores `build`).
-  - `bump_major(v Version) Version`, `bump_minor(v Version) Version`, `bump_patch(v Version) Version`, `bump_prerelease(v Version, tag Text) Version fails Error`.
+  - `bump_major(v Version) Version`, `bump_minor(v Version) Version`, `bump_patch(v Version) Version`, `bump_prerelease(v Version, tag Text) Version fails Error` (a new tag restarts at `.0`).
   - `parse_range(s Text) Range fails Error`, `satisfies(v Version, r Range) Bool`, `matches(version_str Text, range_str Text) Bool fails Error`.
   - `error_text(e Error) Text`.
 

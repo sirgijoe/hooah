@@ -40,3 +40,12 @@ rule test_mismatch() Text
 end
 
 >> test_mismatch() == "mismatch: cannot check IPv4/IPv6 containment across address families"
+
+// dotted decimal ends an address (RFC 4291 2.2): never before `::`
+>> bad_addr("1.2.3.4::").starts_with("bad address: ")
+>> bad_addr("1.2.3.4::1").starts_with("bad address: ")
+>> bad_addr("a:1.2.3.4::1").starts_with("bad address: ")
+>> bad_cidr("::ffff:1.2.3.4::/96").starts_with("bad cidr: ")
+>> bad_addr("::1.2.3.4") == "ok"
+>> bad_addr("1::ffff:1.2.3.4") == "ok"
+>> bad_addr("1:2:3:4:5:6:1.2.3.4") == "ok"

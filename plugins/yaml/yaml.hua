@@ -540,6 +540,9 @@ rule _check_start(s _Src, i Int, flow Bool) Int fails Error
     if c == "@" or c == _backtick()
         return Fail(_uns(s, i, f"a plain value cannot start with {c} (reserved); put it in quotes"))
     end
+    if c == "#"
+        return Fail(_syn(s, i, "a plain value cannot start with #; put a space before a comment, or quote the text"))
+    end
     if c == "," or c == "]" or c == "}"
         return Fail(_syn(s, i, f"unexpected {c}; a value is missing"))
     end
@@ -590,7 +593,8 @@ rule _try_key(s _Src, ci Int, ce Int) _Key fails Error
     if p < 0
         return Pass(_Key(false, "", 0))
     end
-    Pass(_Key(true, _slice(cs, ci, p).trim, p))
+    // only spaces and tabs are trimmed: other Unicode blanks are part of the key
+    Pass(_Key(true, _slice(cs, ci, _plain_end(cs, ci, p)), p))
 end
 
 // A block node whose first character is at ci on line li. col is its column, pn the parent's indent.
@@ -1214,10 +1218,12 @@ rule _resolve(s _Src, at Int, t Text) json.Value fails Error
             digits = _slice(cs, 1, cs.len)
         end
         if digits.len > 1 and digits.starts_with("0")
-            stripped = digits
-            while stripped.len > 1 and stripped.starts_with("0")
-                stripped = _slice(stripped.chars, 1, stripped.len)
+            ds = digits.chars
+            z = 0
+            while z + 1 < ds.len and ds[z] == "0"
+                z += 1
             end
+            stripped = _slice(ds, z, ds.len)
             oct = true
             each ch from stripped.chars
                 if ch == "8" or ch == "9"

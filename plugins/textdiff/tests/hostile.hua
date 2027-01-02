@@ -25,3 +25,33 @@ rule test_too_big() Text
 end
 
 >> test_too_big() == "too big: changed region of 8 lines exceeds max_lines 4"
+
+// The last line of a text without a final newline is a different line from one that has it, on either side: a patch
+// that keeps it as context is refused by `patch` and `git apply`.
+rule _u(a Text, b Text) Text
+    textdiff.unified("a", "b", a, b, 3).or("fail")
+end
+
+>> _u("b", "b\nb") == "--- a\n+++ b\n@@ -1,1 +1,2 @@\n-b\n\\ No newline at end of file\n+b\n+b\n\\ No newline at end of file\n"
+>> _u("a", "a\nc\n") == "--- a\n+++ b\n@@ -1,1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+c\n"
+>> _u("x\na", "x\na\n\n") == "--- a\n+++ b\n@@ -1,2 +1,3 @@\n x\n-a\n\\ No newline at end of file\n+a\n+\n"
+>> _u("a\nz\n", "a") == "--- a\n+++ b\n@@ -1,2 +1,1 @@\n-a\n-z\n+a\n\\ No newline at end of file\n"
+
+// numbers that do not fit are refused, not a fault
+rule _a(patch Text) Text
+    when textdiff.apply("a\n", patch)
+        Pass(t) => t
+        Fail(e) => textdiff.error_text(e).split(":")[0]
+    end
+end
+
+>> _a("@@ --9223372036854775808 +1 @@\n a\n") == "bad patch"
+>> _a("@@ --1,1 +1 @@\n a\n") == "bad patch"
+>> _a("@@ -+1 +1 @@\n a\n") == "bad patch"
+>> _a("@@ -9223372036854775807 +1 @@\n a\n") == "conflict"
+>> textdiff.unified("a", "b", "a\nb\n", "a\nc\n", 9223372036854775807).or("fail") == "--- a\n+++ b\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n"
+
+// max_edits is the most inserts and deletes together
+>> textdiff.diff_with_limits("a\nb\n", "c\nd\n", 100, 3).is_fail
+>> textdiff.diff_with_limits("a\nb\n", "c\nd\n", 100, 4).is_pass
+>> textdiff.diff_with_limits("a\nb\nc\n", "x\ny\nz\n", 100, 5).is_fail

@@ -265,3 +265,11 @@ end
 rule main(sys)
     sys.print("xml plugin tests")
 end
+
+// a character reference may have any number of leading zeros
+>> xml.parse("<a>&#x0000041;&#000000066;</a>").or(xml.TextNode("")) == xml.Element("a", {}, [xml.TextNode("AB")])
+>> xml.parse("<a b='&#x00000000041;'/>").or(xml.TextNode("")) == xml.Element("a", {"b": "A"}, [])
+>> xml.parse("<a>&#000000000000000010;</a>").or(xml.TextNode("")) == xml.Element("a", {}, [xml.TextNode("\n")])
+>> xml.parse("<a>&#x0000000000;</a>").is_fail
+>> xml.parse("<a>&#x000000110000;</a>").is_fail
+>> xml.parse("<a>&#00000000000000</a>").is_fail

@@ -29,11 +29,19 @@ rule _emod(a Int, b Int) Int
 end
 
 // Floor division for b > 0.
+// Not (a - _emod(a, b)) div b: that overflows near the smallest Int.
 rule _fdiv(a Int, b Int) Int
-    (a - _emod(a, b)) div b
+    if a % b < 0
+        return a div b - 1
+    end
+    a div b
 end
 
+// A negative year keeps its sign in front of the digits.
 rule _pad(n Int, w Int) Text
+    if n < 0
+        return "-" + Text(0 - n).pad_start(w, "0")
+    end
     Text(n).pad_start(w, "0")
 end
 

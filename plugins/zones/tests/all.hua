@@ -345,3 +345,14 @@ end
 >> _roundtrip("UTC", 0, 200, 86400000 * 37) == 0
 >> _roundtrip("America/Sao_Paulo", 1500000000000, 500, 86400000 * 5) == 0
 >> _roundtrip("Pacific/Auckland", 4100000000000, 300, 86400000) == 0
+
+// A year too large for an instant in milliseconds is a bad local time, not a fault.
+>> zones.resolve(zones.Zone("UTC", 0), 9223372036854775807, 1, 1, 0, 0, 0) == Fail(zones.BadLocalTime("year"))
+>> zones.resolve(zones.Zone("Europe/Paris", 0), 300000000000, 6, 1, 0, 0, 0) == Fail(zones.BadLocalTime("year"))
+>> zones.resolve(zones.Zone("UTC", 0), -9223372036854775807, 1, 1, 0, 0, 0) == Fail(zones.BadLocalTime("year"))
+>> zones.resolve(zones.Zone("UTC", 0), 200000000, 1, 1, 0, 0, 0).is_pass
+
+// The ends of Int as instants.
+>> zones.offset_at(zones.Zone("UTC", 0), -9223372036854775807 - 1) == 0
+>> zones.offset_at(zones.Zone("Europe/Paris", 0), -9223372036854775807 - 1) == 3600
+>> zones.at(zones.Zone("Europe/Paris", 0), 9223372036854775807).year == 292278994

@@ -28,3 +28,61 @@ end
 >> bad_rng("1.0.0 - 2.0.0 - 3.0.0") == "bad range: malformed hyphen range `1.0.0 - 2.0.0 - 3.0.0`"
 >> bad_rng("^abc") == "bad range: invalid major `abc` in `abc`"
 >> semver.bump_prerelease(semver.Version(1, 0, 0, [], []), "bad!").is_fail
+
+rule sm(ver Text, rng Text) Text
+    when semver.matches(ver, rng)
+        Pass(x) => Text(x)
+        Fail(e) => semver.error_text(e)
+    end
+end
+
+rule bp(s Text, tag Text) Text
+    when semver.parse(s)
+        Fail(e) => semver.error_text(e)
+        Pass(v) =>
+            when semver.bump_prerelease(v, tag)
+                Pass(w) => semver.format(w)
+                Fail(e) => semver.error_text(e)
+            end
+    end
+end
+
+// Numeric pre-release identifiers larger than an Int still compare and count as numbers.
+>> sm("1.0.0-99999999999999999999", "<1.0.0-1") == "false"
+>> sm("1.0.0-99999999999999999999", ">1.0.0-9223372036854775807") == "true"
+>> sm("1.0.0-100000000000000000000", ">1.0.0-99999999999999999999") == "true"
+>> sm("1.0.0-99999999999999999999", "<1.0.0-alpha") == "true"
+>> bp("1.0.0-99999999999999999999", "") == "1.0.0-100000000000000000000"
+>> bp("1.0.0-9223372036854775807", "") == "1.0.0-9223372036854775808"
+>> bp("1.0.0-rc.1299", "") == "1.0.0-rc.1300"
+
+// A tag other than the one the version has starts that tag (node-semver); it was ignored.
+>> bp("1.0.0-alpha.1", "rc") == "1.0.0-rc.0"
+>> bp("1.0.0-0", "beta") == "1.0.0-beta.0"
+>> bp("1.0.0-alpha.1", "alpha") == "1.0.0-alpha.2"
+>> bp("1.0.0-alpha", "alpha") == "1.0.0-alpha.0"
+
+// A core number that bumping could not add one to is refused by parse, as parse_range does.
+>> bad_ver("9223372036854775807.0.0") == "bad version: invalid major `9223372036854775807`"
+>> bad_ver("1.9223372036854775807.0") == "bad version: invalid minor `9223372036854775807`"
+>> bad_ver("1.0.9223372036854775807") == "bad version: invalid patch `9223372036854775807`"
+
+// Malformed ranges were read as "any version" or lost a part.
+>> semver.parse_range("1..3").is_fail
+>> semver.parse_range("1.").is_fail
+>> semver.parse_range(">=").is_fail
+>> semver.parse_range("^").is_fail
+>> semver.parse_range("1.2.3 ||  ~").is_fail
+>> semver.parse_range("-alpha").is_fail
+>> semver.parse_range("1.2-beta").is_fail
+>> semver.parse_range("1.x.abc").is_fail
+>> semver.parse_range("1.2.3+!!").is_fail
+>> semver.parse_range("1.2.3+").is_fail
+>> sm("1.2.5", "1.x.3") == "true"
+>> sm("1.2.3", "1.2.3+build.01") == "true"
+
+// `>*` and `<*` match nothing.
+>> sm("1.9.0", ">*") == "false"
+>> sm("0.0.0", "> x") == "false"
+>> sm("0.0.0", "<*") == "false"
+>> sm("1.9.0", ">=*") == "true"

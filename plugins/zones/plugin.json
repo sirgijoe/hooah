@@ -15,8 +15,8 @@
   "fake": "",
   "data": ["data/zones.bin"],
   "files": {
-    "zones.hua": "sha256:a59d1cc61909b4a43241a53ce4e88cc77e0ef2e25a05f0cf53521de9ee806f84",
-    "FM-zones.md": "sha256:e54c68a995e7e3042c30fe70c6d6a378dac2dbf8eafb9c480c7b58cde34496cf",
+    "zones.hua": "sha256:a906dee7e364473372b554df1c741464dac0af1257efb57c6a72a7d5a5ac102d",
+    "FM-zones.md": "sha256:a91b4f2646d3a21ab6ea1b5b2f9a31a3554b6b1aacaf03c0d9f43d8d1e836634",
     "data/zones.bin": "sha256:df4652a4b7a624399cf1eae2faaa87d9cb4307cdaa3dd21d17ad69f3e95d330f"
   }
 }

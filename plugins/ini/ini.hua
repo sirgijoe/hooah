@@ -292,7 +292,9 @@ end
 
 // A key must read back as itself: not empty, no padding, no =, not starting a header or comment, one line.
 rule _check_key(k Text, path Text) Nothing fails Error
-    if k == "" or k != k.trim or k.contains("=") or k.contains("\n") or k.contains("\r") or k.starts_with("[") or k.starts_with(";") or k.starts_with("#")
+    // parse trims only space and tab from a key; a byte order mark at the start of the file is skipped
+    bom = 65279.char.or("")
+    if k == "" or k.starts_with(" ") or k.starts_with("\t") or k.ends_with(" ") or k.ends_with("\t") or k.starts_with(bom) or k.contains("=") or k.contains("\n") or k.contains("\r") or k.starts_with("[") or k.starts_with(";") or k.starts_with("#")
         return Fail(CannotEmit(path, "this key cannot be read back; use a non-empty key without =, newlines, outer spaces or a leading [ ; #"))
     end
     Pass(Nothing)

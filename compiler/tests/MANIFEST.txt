@@ -679,10 +679,10 @@ reject	compiler/tests/plugins/shipped_and_local/entry.hua	exists in this project
 pass	compiler/tests/plugins/local_tampered/entry.hua	warning: plugin `demo`: demo_part.hua does not match its recorded hash
 pass	compiler/tests/plugins/shipped_tests_inside/shipped/demo/tests/all.hua	3 examples: 3 passed
 # the html plugin (M3): its own tests run against the real plugins/ folder
-pass	plugins/html/tests/all.hua	32 examples: 32 passed
+pass	plugins/html/tests/all.hua	57 examples: 57 passed
 pass	plugins/html/tests/links.hua	14 examples: 14 passed, 0 failed
 # library plugins: dates, markdown (their own tests run against the real plugins/ folder)
-pass	plugins/dates/tests/all.hua	161 examples: 161 passed
+pass	plugins/dates/tests/all.hua	167 examples: 167 passed
 pass	plugins/dates/tests/use_dates.hua	103 examples: 103 passed
 pass	plugins/markdown/tests/all.hua	200 examples: 200 passed
 pass	plugins/markdown/tests/use_markdown.hua	71 examples: 71 passed
@@ -1042,7 +1042,7 @@ reject	compiler/tests/miscompile-tests/open_types/reject_open_in_branch.hua	cann
 support	compiler/tests/open_types/qualified_binder/a9_kinds.hua
 pass	compiler/tests/open_types/qualified_binder/binder_types.hua	3 examples: 3 passed
 # library plugins batch 2: ini, uuid, url, bignum, pdf, xml, toml, yaml (their own tests run against the real plugins/ folder)
-pass	plugins/ini/tests/all.hua	116 examples: 116 passed
+pass	plugins/ini/tests/all.hua	122 examples: 122 passed
 pass	plugins/ini/tests/use_ini.hua	29 examples: 29 passed
 pass	plugins/uuid/tests/all.hua	61 examples: 61 passed
 pass	plugins/uuid/tests/use_uuid.hua	21 examples: 21 passed
@@ -1054,24 +1054,24 @@ pass	plugins/bignum/tests/dec.hua	224 examples: 224 passed
 pass	plugins/bignum/tests/use_bignum.hua	58 examples: 58 passed
 pass	plugins/pdf/tests/all.hua	302 examples: 302 passed
 pass	plugins/pdf/tests/use_pdf.hua	39 examples: 39 passed
-pass	plugins/xml/tests/all.hua	195 examples: 195 passed
+pass	plugins/xml/tests/all.hua	201 examples: 201 passed
 pass	plugins/xml/tests/use_xml.hua	22 examples: 22 passed
 pass	plugins/toml/tests/all.hua	121 examples: 121 passed
 pass	plugins/toml/tests/valid_structures.hua	113 examples: 113 passed
 pass	plugins/toml/tests/invalid_values.hua	169 examples: 169 passed
 pass	plugins/toml/tests/invalid_structures.hua	154 examples: 154 passed
 pass	plugins/toml/tests/emit.hua	99 examples: 99 passed
-pass	plugins/toml/tests/hostile.hua	59 examples: 59 passed
+pass	plugins/toml/tests/hostile.hua	75 examples: 75 passed
 pass	plugins/toml/tests/use_toml.hua	38 examples: 38 passed
 pass	plugins/yaml/tests/scalars.hua	247 examples: 247 passed
 pass	plugins/yaml/tests/flow.hua	130 examples: 130 passed
 pass	plugins/yaml/tests/block.hua	101 examples: 101 passed
 pass	plugins/yaml/tests/bscalars.hua	93 examples: 93 passed
 pass	plugins/yaml/tests/docs.hua	100 examples: 100 passed
-pass	plugins/yaml/tests/invalid.hua	142 examples: 142 passed
+pass	plugins/yaml/tests/invalid.hua	152 examples: 152 passed
 pass	plugins/yaml/tests/unsupported.hua	111 examples: 111 passed
 pass	plugins/yaml/tests/emit.hua	133 examples: 133 passed
-pass	plugins/yaml/tests/hostile.hua	37 examples: 37 passed
+pass	plugins/yaml/tests/hostile.hua	40 examples: 40 passed
 pass	plugins/yaml/tests/use_yaml.hua	22 examples: 22 passed
 pass	compiler/tests/lazy_or/or_lazy_default.hua	6 examples: 6 passed
 pass	compiler/tests/cold2/http_status.hua	3 examples: 3 passed
@@ -1316,8 +1316,9 @@ probe	compiler/tests/native_plugin/real_files.hua
 pass	plugins/unicode/tests/all.hua	574 examples: 574 passed
 pass	plugins/unicode/tests/use_unicode.hua	33 examples: 33 passed
 pass	plugins/unicode/tests/conformance.hua	24 examples: 24 passed
+pass	plugins/unicode/tests/hostile.hua	25 examples: 25 passed
 # the zones plugin (F4): IANA zone data from a pinned tzdata file; compare.hua is generated from Python's zoneinfo
-pass	plugins/zones/tests/all.hua	242 examples: 242 passed
+pass	plugins/zones/tests/all.hua	249 examples: 249 passed
 probe	plugins/zones/tests/unknown_name.hua
 pass	plugins/zones/tests/compare.hua	125 examples: 125 passed
 probe	compiler/tests/sqlite_plugin/real_disk.hua
@@ -1361,7 +1362,7 @@ probe	compiler/tests/os_plugins/dns_real.hua
 pass	plugins/watch/tests/all.hua	7 examples: 7 passed
 probe	compiler/tests/os_plugins/watch_real.hua
 probe	compiler/tests/os_plugins/watch_random.hua
-pass	plugins/tar/tests/all.hua	83 examples: 83 passed
+pass	plugins/tar/tests/all.hua	96 examples: 96 passed
 probe	compiler/tests/os_plugins/tar_real.hua
 pass	plugins/sysinfo/tests/all.hua	16 examples: 16 passed
 probe	compiler/tests/os_plugins/sysinfo_real.hua
@@ -1491,11 +1492,11 @@ pass	plugins/cron/tests/hostile.hua	23 examples: 23 passed
 pass	plugins/cron/tests/use_cron.hua	9 examples: 9 passed
 pass	plugins/ipnet/tests/all.hua	13 examples: 13 passed
 pass	plugins/ipnet/tests/fuzz.hua	5 examples: 5 passed
-pass	plugins/ipnet/tests/hostile.hua	18 examples: 18 passed
+pass	plugins/ipnet/tests/hostile.hua	25 examples: 25 passed
 pass	plugins/ipnet/tests/use_ipnet.hua	5 examples: 5 passed
 pass	plugins/textdiff/tests/all.hua	28 examples: 28 passed
 pass	plugins/textdiff/tests/fuzz.hua	5 examples: 5 passed
-pass	plugins/textdiff/tests/hostile.hua	12 examples: 12 passed
+pass	plugins/textdiff/tests/hostile.hua	24 examples: 24 passed
 pass	plugins/textdiff/tests/use_textdiff.hua	5 examples: 5 passed
 pass	plugins/totp/tests/all.hua	41 examples: 41 passed
 pass	plugins/totp/tests/fuzz.hua	15 examples: 15 passed
@@ -1503,7 +1504,7 @@ pass	plugins/totp/tests/hostile.hua	32 examples: 32 passed
 pass	plugins/totp/tests/use_totp.hua	15 examples: 15 passed
 pass	plugins/semver/tests/all.hua	35 examples: 35 passed
 pass	plugins/semver/tests/fuzz.hua	4 examples: 4 passed
-pass	plugins/semver/tests/hostile.hua	15 examples: 15 passed
+pass	plugins/semver/tests/hostile.hua	45 examples: 45 passed
 pass	plugins/semver/tests/use_semver.hua	4 examples: 4 passed
 pass	plugins/sigv4/tests/all.hua	6 examples: 6 passed
 pass	plugins/sigv4/tests/fuzz.hua	4 examples: 4 passed

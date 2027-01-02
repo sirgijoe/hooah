@@ -189,3 +189,38 @@ end
 >> tar.list(_disk(), "nothere.tar").is_fail
 >> tar.list(_disk(), "in").is_fail
 >> tar.error_text(tar.TarUnsafe("../x")) == "the name `../x` leads out of the folder"
+
+// a drive letter that only shows once the `.` parts are gone
+>> tar.safe_name("./C:/x") == Fail(tar.TarUnsafe("./C:/x"))
+>> tar.safe_name(".//c:x") == Fail(tar.TarUnsafe(".//c:x"))
+>> tar.safe_name("./././Z:") == Fail(tar.TarUnsafe("./././Z:"))
+>> tar.safe_name("a/c:x") == Pass("a/c:x")
+>> _evil("./c:/aaa") == "unsafe: ./c:/aaa: "
+
+// GNU tar writes a time before 1970 as a negative binary number
+rule _when(field [Int]) Text
+    _read(_put(_one(), 136, Bytes(field).or(Bytes(""))))
+end
+
+>> _when([255, 255, 255, 255, 255, 255, 255, 255, 254, 30, 204, 128]) == "aaaaaaaa TarFile 4 420 -31536000"
+>> _when([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]) == "aaaaaaaa TarFile 4 420 -1"
+>> _when([255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).starts_with("bad: ")
+
+// an archive that ends after an extended header, before the entry it is about, is cut short
+rule _long() Bytes
+    tar.pack([tar.file("n".repeat(200), Bytes("data"))]).or(Bytes(""))
+end
+
+>> _read(_long()[0..1024]) == "bad: the archive is cut short"
+>> _read(_long()[0..1024].concat(Buffer(1024).to_bytes)) == "bad: the archive is cut short"
+>> _read(_put(_one(), 156, Bytes("L"))[0..1024]) == "bad: the archive is cut short"
+>> _read(_put(_one(), 156, Bytes("K"))[0..1024]) == "bad: the archive is cut short"
+
+// the pax size is that of the file, not of a GNU long-name record between them
+rule _sized() Text
+    x = _put(_put(_one(), 156, Bytes("x")), 124, Bytes("00000000012"))[0..512].concat(Bytes("10 size=4\u{a}")).concat(Buffer(502).to_bytes)
+    l = _put(_put(_one(), 156, Bytes("L")), 124, Bytes("00000000010"))[0..512].concat(Bytes("longname")).concat(Buffer(504).to_bytes)
+    _read(x.concat(l).concat(_one()))
+end
+
+>> _sized() == "longname TarFile 4 420 0"

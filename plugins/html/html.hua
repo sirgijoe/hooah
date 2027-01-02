@@ -58,11 +58,16 @@ rule _escape(txt Text) Text
 end
 
 rule _is_void(tag Text) Bool
-    tag in ["br", "hr", "img", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr"]
+    tag in ["br", "hr", "img", "input", "meta", "link", "area", "base", "col", "embed", "source", "track", "wbr", "param", "keygen"]
 end
 
 rule _is_raw(tag Text) Bool
     tag in ["script", "style"]
+end
+
+// Tags whose contents are text, never markup; references in them are still decoded.
+rule _is_text_only(tag Text) Bool
+    tag in ["title", "textarea"]
 end
 
 rule _attrs_text(attrs {Text: Text}) Text
@@ -113,7 +118,7 @@ end
 
 // ---- reading: text to tokens ---------------------------------------------------------------------------
 
->> decode("a &amp; b &lt;&#65;&gt; &quot;x&quot; &#x42; &#233;&#8364; &nbsp;&bogus;") == "a & b <A> \"x\" B é€  &bogus;"
+>> decode("a &amp; b &lt;&#65;&gt; &quot;x&quot; &#x42; &#233;&#8364; &bogus;") == "a & b <A> \"x\" B é€ &bogus;"
 rule decode(txt Text) Text
     if not txt.contains("&")
         return txt
@@ -165,18 +170,18 @@ rule _entity(name Text) Text?
         "gt" => return Hold(">")
         "quot" => return Hold("\"")
         "apos" => return Hold("'")
-        "nbsp" => return Hold(" ")
+        "nbsp" => return _from_code(Hold(160))
         _ => _ = 0
     end
     if name.starts_with("#x") or name.starts_with("#X")
-        return _from_code(_hex(name[2..name.len]))
+        return _numbered(_hex(name[2..name.len]))
     end
     if name.starts_with("#")
         digits = name[1..name.len]
         if digits.is_digits and digits.len > 0 and digits.len < 8
             n = Int(digits)
             when n
-                Hold(v) => return _from_code(Hold(v))
+                Hold(v) => return _numbered(Hold(v))
                 Absent => return Absent
             end
         end
@@ -199,6 +204,19 @@ rule _hex(s Text) Int?
     Hold(total)
 end
 
+// A numeric reference: 128 to 159 stand for the Windows-1252 character of that byte, as browsers read them.
+rule _numbered(code Int?) Text?
+    when code
+        Hold(c) =>
+            if c >= 128 and c <= 159
+                high = [8364, 129, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 141, 381, 143, 144, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 157, 382, 376]
+                return _from_code(Hold(high[c - 128]))
+            end
+            return _from_code(code)
+        Absent => return Absent
+    end
+end
+
 rule _from_code(code Int?) Text?
     when code
         Hold(c) => return c.char
@@ -210,8 +228,9 @@ rule _is_space(c Text) Bool
     c in [" ", "\t", "\n", "\r"]
 end
 
+// ASCII letters only: `<é` is text.
 rule _is_tag_start(c Text) Bool
-    c.is_letters
+    c.is_letters and c.codes[0] < 128
 end
 
 // From `start` up to (not including) the first stop character; returns the position reached.
@@ -290,6 +309,9 @@ rule _closes(cs [Text], at Int, tag Text) Bool
     if end_at > cs.len
         return false
     end
+    if end_at < cs.len and not (cs[end_at] in [" ", "\t", "\n", "\r", "/", ">"])
+        return false
+    end
     cs[at..end_at].join("").lower == tag
 end
 
@@ -316,9 +338,23 @@ rule _tokens(txt Text) [_Tok] fails Error
         if starts_comment
             j = i + 4
             found = -1
-            while j + 2 < n + 0 and found < 0
-                if cs[j] == "-" and cs[j + 1] == "-" and cs[j + 2] == ">"
-                    found = j
+            past = -1
+            if j < n and cs[j] == ">"
+                found = j
+                past = j + 1
+            else if j + 1 < n and cs[j] == "-" and cs[j + 1] == ">"
+                found = j
+                past = j + 2
+            end
+            while j + 2 < n and found < 0
+                if cs[j] == "-" and cs[j + 1] == "-"
+                    if cs[j + 2] == ">"
+                        found = j
+                        past = j + 3
+                    else if j + 3 < n and cs[j + 2] == "!" and cs[j + 3] == ">"
+                        found = j
+                        past = j + 4
+                    end
                 end
                 j += 1
             end
@@ -330,7 +366,7 @@ rule _tokens(txt Text) [_Tok] fails Error
                 buf = ""
             end
             toks.add(_Cmt(cs[i + 4..found].join("")))
-            i = found + 3
+            i = past
         else if nxt == "!" or nxt == "?"
             stop = _until(cs, i, [">"])
             if stop >= n
@@ -346,7 +382,13 @@ rule _tokens(txt Text) [_Tok] fails Error
                 toks.add(_Txt(decode(buf)))
                 buf = ""
             end
-            toks.add(_Close(cs[i + 2..stop].join("").trim.lower))
+            name_at = _skip_space(cs, i + 2)
+            name = cs[name_at.._until(cs, name_at, [" ", "\t", "\n", "\r", "/", ">"])].join("").lower
+            if name == "br"
+                toks.add(_Open(name, {Text: Text}(), false))
+            else
+                toks.add(_Close(name))
+            end
             i = stop + 1
         else if _is_tag_start(nxt)
             if buf != ""
@@ -358,13 +400,17 @@ rule _tokens(txt Text) [_Tok] fails Error
             i = sc.pos
             when sc.tok
                 _Open(tag, _, closed) =>
-                    if _is_raw(tag) and not closed
+                    if (_is_raw(tag) or _is_text_only(tag)) and not closed
                         j = i
                         while j < n and not (cs[j] == "<" and j + 1 < n and cs[j + 1] == "/" and _closes(cs, j + 2, tag))
                             j += 1
                         end
                         if j > i
-                            toks.add(_Txt(cs[i..j].join("")))
+                            inside = cs[i..j].join("")
+                            if _is_text_only(tag)
+                                inside = decode(inside)
+                            end
+                            toks.add(_Txt(inside))
                         end
                         i = j
                     end
@@ -386,22 +432,25 @@ end
 // Tags that end an open tag of the same family when they start.
 rule _auto_closes(open_tag Text, new_tag Text) Bool
     if open_tag == "p"
-        return new_tag in ["p", "div", "ul", "ol", "table", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"]
+        return new_tag in ["p", "div", "ul", "ol", "table", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "address", "article", "aside", "details", "dialog", "dl", "fieldset", "figcaption", "figure", "footer", "form", "header", "hgroup", "hr", "main", "menu", "nav", "search", "section", "li", "dt", "dd"]
     end
-    if open_tag in ["li", "dt", "dd", "option", "tr", "td", "th"]
-        if open_tag == "li"
-            return new_tag == "li"
-        end
-        if open_tag in ["dt", "dd"]
-            return new_tag in ["dt", "dd"]
-        end
-        if open_tag == "option"
-            return new_tag == "option"
-        end
-        if open_tag == "tr"
-            return new_tag == "tr"
-        end
-        return new_tag in ["td", "th", "tr"]
+    if open_tag == "li"
+        return new_tag == "li"
+    end
+    if open_tag in ["dt", "dd"]
+        return new_tag in ["dt", "dd"]
+    end
+    if open_tag == "option"
+        return new_tag in ["option", "optgroup"]
+    end
+    if open_tag == "tr"
+        return new_tag in ["tr", "tbody", "tfoot"]
+    end
+    if open_tag in ["td", "th"]
+        return new_tag in ["td", "th", "tr", "tbody", "tfoot"]
+    end
+    if open_tag in ["thead", "tbody"]
+        return new_tag in ["tbody", "tfoot"]
     end
     false
 end

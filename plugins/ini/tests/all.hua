@@ -246,3 +246,16 @@ end
 >> run("x".pad_start(4000001, "x")).starts_with("1:1: input is 4000001 characters; the limit is 4000000")
 >> key_count("a = " + "x".pad_start(3999996, "x")) == 1
 >> ini.parse("x".pad_start(4000001, "x")).is_fail
+
+// what parse reads, emit writes: only space and tab are trimmed from a key, so other blank characters stay in it
+rule _again(t Text) Bool
+    v = ini.parse(t).or(json.Null)
+    v != json.Null and ini.parse(ini.emit(v).or("?")).or(json.Null) == v
+end
+
+>> _again("k" + 160.char.or("") + " = 1")
+>> _again(12.char.or("") + "k = 1")
+>> _again("[s]\nk" + 12288.char.or("") + "=1")
+>> ini.emit(json.Map({"k\t": json.Text("1")})).is_fail
+>> ini.emit(json.Map({" k": json.Text("1")})).is_fail
+>> ini.emit(json.Map({65279.char.or("") + "k": json.Text("1")})).is_fail

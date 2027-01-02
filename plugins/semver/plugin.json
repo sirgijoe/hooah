@@ -12,7 +12,7 @@
   "fm": "FM-semver.md",
   "fake": "",
   "files": {
-    "semver.hua": "sha256:175e3dd5590f2824a0ae66070c1d6bda7b1497cf50db2f132a6c439ccf3e78cf",
-    "FM-semver.md": "sha256:86447746c47207f0f719e751173780e37e598590bc9931c2495e7fd14027639e"
+    "semver.hua": "sha256:76c7456cec69e6555b5742ce855af140b58a1716990747e2f8eddb054e73aead",
+    "FM-semver.md": "sha256:9cc119578c25b28d407da845cc055fb2a754a697d5cf71ed9e1eee8c2eff49c1"
   }
 }

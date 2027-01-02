@@ -174,6 +174,21 @@ rule _number(b Bytes, what Text) Int fails Error
     Pass(n)
 end
 
+// the time field: GNU writes one before 1970 as a negative number (first byte 255, two's complement)
+rule _time(b Bytes) Int fails Error
+    if b[0] != 255
+        return _number(b, "time")
+    end
+    n = 0       // of the flipped bytes: -(n + 1) is the number
+    each i from 1..b.len
+        n = n * 256 + 255 - b[i]
+        if n > 9007199254740992
+            return Fail(TarBad("a header has a time that is no number"))
+        end
+    end
+    Pass(-n - 1)
+end
+
 // a text field ends at its first zero byte
 rule _text(b Bytes) Text fails Error
     end_at = b.len
@@ -292,7 +307,10 @@ rule _scan(s _Src) [_Item] fails Error
         start = at + BLOCK
         size = _number(h[124..136], "size")?
         when pax.get("size")
-            Hold(t) => size = Int(t).ok_or(TarBad("an extended header has a size that is no number"))?
+            Hold(t) =>
+                if not (flag in [120, 103, 76, 75])     // it is the size of the entry, not of a record before it
+                    size = Int(t).ok_or(TarBad("an extended header has a size that is no number"))?
+                end
             Absent => Nothing
         end
         if flag >= 49 and flag <= 54        // links, devices and folders have no data
@@ -328,7 +346,7 @@ rule _scan(s _Src) [_Item] fails Error
         if link == ""
             link = _text(h[157..257])?
         end
-        mtime = _number(h[136..148], "time")?
+        mtime = _time(h[136..148])?
         when pax.get("mtime")
             Hold(t) => mtime = Int(t.split(".")[0]).or(mtime)
             Absent => Nothing
@@ -341,6 +359,9 @@ rule _scan(s _Src) [_Item] fails Error
         pax = {Text: Text}()
         long_name = ""
         long_link = ""
+    end
+    if not pax.is_empty or long_name != "" or long_link != ""
+        return Fail(TarBad("the archive is cut short"))     // a record about an entry that is not there
     end
     Pass(out)
 end
@@ -391,7 +412,11 @@ rule safe_name(name Text) Text fails Error
             parts.add(p)
         end
     end
-    Pass(parts.join("/"))
+    out = parts.join("/")
+    if out.len > 1 and out[1] == ":" and out[0].is_letters       // a drive that `.` parts were in front of
+        return Fail(TarUnsafe(name))
+    end
+    Pass(out)
 end
 
 // ---- taking apart --------------------------------------------------------------------------------------------

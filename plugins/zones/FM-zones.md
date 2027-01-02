@@ -7,8 +7,8 @@
 - `zones.at(z, ms)` -> `zones.LocalTime(year, month, day, hour, minute, second, offset_sec, abbr, is_dst)`. `offset_sec` is seconds east of UTC (`-18000` for EST; a few old offsets have seconds, e.g. Monrovia `-2670` in 1970); `abbr` is the zone's abbreviation (`EST`, `IST`, or a number like `+0545`, `-03`); `is_dst` is tzdata's daylight flag (Europe/Dublin counts winter `GMT` as daylight time, as tzdata does). The sub-second part of `ms` is dropped, rounding down.
 - `zones.offset_at(z, ms)` -> offset seconds only.
 - `zones.to_datetime(lt)` -> `dates.DateTime` (offset in whole minutes, rounded down). `dates.to_ms` of it gives back the instant, except for offsets with seconds.
-- `zones.resolve(z, year, month, day, hour, minute, second)` -> `zones.Resolved fails zones.Error`. A bad field is `Fail(zones.BadLocalTime(what))` with `what` `"month"`, `"day"`, `"hour"`, `"minute"` or `"second"`. The answer is one of:
-  - `zones.Unique(ms)`: one instant (the normal case).
+- `zones.resolve(z, year, month, day, hour, minute, second)` -> `zones.Resolved fails zones.Error`. A bad field is `Fail(zones.BadLocalTime(what))` with `what` `"year"`, `"month"`, `"day"`, `"hour"`, `"minute"` or `"second"`. The answer is:
+  - `zones.Unique(ms)`: one instant (normal).
   - `zones.Ambiguous(first_ms, second_ms)`: the clocks went back and the reading happens twice (New York 2026-11-01 01:30); `first_ms` is the earlier instant (daylight time), `second_ms` the later.
   - `zones.Gap(transition_ms, offset_before, offset_after)`: the clocks jumped and the reading never happens (New York 2026-03-08 02:30); `transition_ms` is the instant of the jump, the offsets are seconds east of UTC before and after. A caller picks its own rule: shift forward by `offset_after - offset_before`, or reject. The plugin never picks for you.
 - `zones.Error` is `UnknownZone(name Text)` or `BadLocalTime(what Text)`.

@@ -685,47 +685,16 @@ rule _array(cs [Text], i Int, depth Int) _R fails Error
     Fail(_syn(cs, i, "this array is never closed"))
 end
 
-// result of putting one dotted key into an inline table
-data _PR
-    m {Text: json.Value}
-    dk {Text}
-end
-
-// put v at parts[idx..] in m; dk holds the length-prefixed paths of tables made by dotted keys here (only those may be extended)
-rule _put(m {Text: json.Value}, dk {Text}, prefix Text, parts [Text], poses [Int], idx Int, v json.Value, cs [Text]) _PR fails Error
-    k = parts[idx]
-    if idx == parts.len - 1
-        if k in m
-            return Fail(_dup(cs, poses[idx], _dotted(parts, idx)))
-        end
-        m[k] = v
-        return Pass(_PR(m, dk))
-    end
-    pk = prefix + f"{k.len}:{k}/"
-    sub = {Text: json.Value}()
-    if k in m
-        if pk not in dk
-            return Fail(_dup(cs, poses[idx], _dotted(parts, idx)))
-        end
-        sub = m[k].as_map.or({})
-    else
-        dk.add(pk)
-    end
-    r = _put(sub, dk, pk, parts, poses, idx + 1, v, cs)?
-    m[k] = json.Map(r.m)
-    Pass(_PR(m, r.dk))
-end
-
+// an inline table is built like a small document: only tables made by dotted keys in it may be extended
 rule _inline(cs [Text], i Int, depth Int) _R fails Error
     n = cs.len
     if depth + 1 > MAX_DEPTH
         return Fail(_big(cs, i, f"nesting is deeper than {MAX_DEPTH}"))
     end
-    m = {Text: json.Value}()
-    dk = {Text}()
+    s = _S({}, [1], [depth + 1], [], {}, 0, 0, [])
     j = _skip_ws(cs, i + 1)
     if j < n and cs[j] == "}"
-        return Pass(_R(json.Map(m), j + 1))
+        return Pass(_R(_tree(s), j + 1))
     end
     while true
         if j >= n
@@ -740,10 +709,12 @@ rule _inline(cs [Text], i Int, depth Int) _R fails Error
             return Fail(_syn(cs, j, "expected = after the key"))
         end
         j = _skip_ws(cs, j + 1)
-        r = _value(cs, j, depth + 1)?
-        pr = _put(m, dk, "", k.parts, k.poses, 0, r.v, cs)?
-        m = pr.m
-        dk = pr.dk
+        // each part of a dotted key is one more level of nesting
+        r = _value(cs, j, depth + k.parts.len)?
+        s = _store(s, cs, k, r)
+        if not s.errs.is_empty
+            return Fail(s.errs[0])
+        end
         j = _skip_ws(cs, r.pos)
         if j >= n
             return Fail(_syn(cs, i, "this inline table is never closed"))
@@ -754,7 +725,7 @@ rule _inline(cs [Text], i Int, depth Int) _R fails Error
                 return Fail(_syn(cs, j, "a trailing comma is not allowed in an inline table"))
             end
         else if cs[j] == "}"
-            return Pass(_R(json.Map(m), j + 1))
+            return Pass(_R(_tree(s), j + 1))
         else
             return Fail(_syn(cs, j, "expected , or } after the value"))
         end
@@ -986,6 +957,18 @@ rule _build(s _S, kids [[Text]], t Int) json.Value
     json.Map(m)
 end
 
+// the finished tables as one json.Map, keys in the order they were added
+rule _tree(s _S) json.Value
+    kids = [[Text]]()
+    each q from 0..s.tstate.len
+        kids.add([])
+    end
+    each sl from s.slots.values
+        kids[sl.tab].add(sl.key)
+    end
+    _build(s, kids, 0)
+end
+
 rule _del() Text
     127.char.or("")
 end
@@ -1055,14 +1038,7 @@ rule parse(txt Text) json.Value fails Error
         end
         i = _eol(cs, s.pos)?
     end
-    kids = [[Text]]()
-    each q from 0..s.tstate.len
-        kids.add([])
-    end
-    each sl from s.slots.values
-        kids[sl.tab].add(sl.key)
-    end
-    Pass(_build(s, kids, 0))
+    Pass(_tree(s))
 end
 
 // ---- emit ----------------------------------------------------------------------------------------------
@@ -1151,8 +1127,9 @@ rule _is_aot(xs [json.Value]) Bool
 end
 
 // a value written inline: scalars, [a, b], {k = v}
+// depth counts inline lists and maps only, as parse does
 rule _inline_value(v json.Value, hp Text, depth Int) Text fails Error
-    if depth > MAX_DEPTH
+    if depth > MAX_DEPTH and (v.as_list.is_hold or v.as_map.is_hold)
         return Fail(CannotEmit(hp, f"nesting is deeper than {MAX_DEPTH}"))
     end
     when v
@@ -1200,7 +1177,7 @@ rule _emit_body(e _E, m {Text: json.Value}, path [Text], human Text, depth Int) 
             is_table = _is_aot(ls.or([]))
         end
         if not is_table
-            one = _inline_value(v, _hp(human, k), depth + 1)
+            one = _inline_value(v, _hp(human, k), 1)
             when one
                 Fail(err) =>
                     e.errs.add(err)

@@ -155,3 +155,51 @@ end
 >> toml.emit(deep(50)).is_pass
 >> toml.emit(deep(150)).is_fail
 >> toml.emit(deep(100000)).is_fail
+
+// ---- many dotted keys in one inline table finish quickly ------------------------------------------------
+rule dotted_inline(n Int, prefix Text) Text
+    parts = [Text]()
+    each i from 0..n
+        parts.add(f"{prefix}.k{i}={i}")
+    end
+    "x = {" + parts.join(", ") + "}"
+end
+>> toml.parse(dotted_inline(100000, "t")).is_pass
+>> toml.parse(dotted_inline(50000, "t.u.v")).is_pass
+>> toml.parse("x = {a.b = 1, a.c.d = 2, a.c.e = 3, f = 4}") == Pass(json.Map({"x": json.Map({"a": json.Map({"b": json.Int(1), "c": json.Map({"d": json.Int(2), "e": json.Int(3)})}), "f": json.Int(4)})}))
+>> toml.parse("x = {a = {}, a.b = 1}").is_fail
+>> toml.parse("x = {a.b = 1, a = 2}").is_fail
+>> toml.parse("x = {a = 1, a.b = 2}").is_fail
+>> toml.parse("x = {a.b = 1, a.b = 2}").is_fail
+
+// ---- dotted keys in inline tables count toward the nesting limit ------------------------------------------
+rule dots(n Int) Text
+    "a" + rep(".a", n - 1)
+end
+rule too_deep(t Text) Bool
+    when toml.parse(t)
+        Pass(_) => false
+        Fail(e) => toml.message(e).contains("deeper")
+    end
+end
+>> too_deep("x = {" + dots(100) + " = {" + dots(100) + " = 1}}")
+>> too_deep("x = {" + dots(60) + " = {" + dots(41) + " = 1}}")
+>> too_deep("x = {" + dots(2) + " = " + rep("[", 99) + rep("]", 99) + "}")
+>> toml.parse("x = {" + dots(2) + " = " + rep("[", 98) + rep("]", 98) + "}").is_pass
+>> toml.parse("x = {" + dots(100) + " = 1}").is_pass
+
+// ---- emit writes back everything parse accepts at the nesting limit --------------------------------------
+rule round(t Text) Bool
+    when toml.parse(t)
+        Fail(_) => false
+        Pass(v) =>
+            when toml.emit(v)
+                Fail(_) => false
+                Pass(x) => toml.parse(x) == Pass(v)
+            end
+    end
+end
+>> round("a = " + rep("[", 100) + "1" + rep("]", 100))
+>> round("[t]\na = " + rep("[", 100) + rep("]", 100))
+>> round("[" + dots(100) + "]\nk = 1")
+>> round("a = [1, " + rep("[", 99) + "\"s\"" + rep("]", 99) + "]")

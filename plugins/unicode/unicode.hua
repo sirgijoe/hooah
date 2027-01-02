@@ -257,6 +257,23 @@ rule _decompose(cps [Int], compat Bool) [Int]
             i += 1
         else
             j = i + 1
+            while j < n and cc[j] != 0 and j - i < 32
+                j += 1
+            end
+            if j < n and cc[j] != 0
+                // a long run: sort it by counting
+                while j < n and cc[j] != 0
+                    j += 1
+                end
+                sorted = _sort_by_class(out[i..j], cc[i..j])
+                each k from i..j
+                    out[k] = sorted[k - i]
+                    cc[k] = _ccc(sorted[k - i])
+                end
+                i = j
+                continue
+            end
+            j = i + 1
             while j < n and cc[j] != 0
                 k = j
                 while k > i and cc[k - 1] > cc[k]
@@ -272,6 +289,30 @@ rule _decompose(cps [Int], compat Bool) [Int]
             end
             i = j
         end
+    end
+    out
+end
+
+// A stable sort by combining class, one pass over the classes (insertion sort takes time proportional to the length squared).
+rule _sort_by_class(cps [Int], cc [Int]) [Int]
+    count = [Int]()
+    each k from 0..256
+        count.add(0)
+    end
+    each c from cc
+        count[c] += 1
+    end
+    at = 0
+    each c from 0..256
+        here = count[c]
+        count[c] = at
+        at += here
+    end
+    out = cps
+    each k from 0..cps.len
+        c = cc[k]
+        out[count[c]] = cps[k]
+        count[c] += 1
     end
     out
 end

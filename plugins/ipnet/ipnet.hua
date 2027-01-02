@@ -64,7 +64,7 @@ rule _parse_hextet(s Text) Int fails Error
     Pass(val)
 end
 
-rule _parse_v6_side(side Text) [Int] fails Error
+rule _parse_v6_side(side Text, ends Bool) [Int] fails Error    // ends: this is where the address ends
     if side == ""
         return Pass([Int]())
     end
@@ -73,7 +73,7 @@ rule _parse_v6_side(side Text) [Int] fails Error
     each i from 0..parts.len
         p = parts[i]
         if p.contains(".")
-            if i != parts.len - 1
+            if i != parts.len - 1 or not ends
                 return Fail(IpBadAddr("embedded IPv4 must be the last segment of IPv6"))
             end
             v4 = _parse_v4(p)?
@@ -97,8 +97,8 @@ rule _parse_v6(s Text) Addr fails Error
         if halves.len != 2
             return Fail(IpBadAddr(f"multiple `::` in IPv6 address `{s}`"))
         end
-        left = _parse_v6_side(halves[0])?
-        right = _parse_v6_side(halves[1])?
+        left = _parse_v6_side(halves[0], false)?
+        right = _parse_v6_side(halves[1], true)?
         if left.len + right.len > 7
             return Fail(IpBadAddr(f"too many groups with `::` in `{s}`"))
         end
@@ -113,7 +113,7 @@ rule _parse_v6(s Text) Addr fails Error
             hextets.add(h)
         end
     else
-        hextets = _parse_v6_side(s)?
+        hextets = _parse_v6_side(s, true)?
         if hextets.len != 8
             return Fail(IpBadAddr(f"IPv6 address `{s}` must have 8 groups"))
         end

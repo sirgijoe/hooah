@@ -47,3 +47,44 @@ end
 rule main(sys)
     sys.print("html plugin tests")
 end
+
+// `<!-->` and `<!--->` are whole empty comments, and `--!>` ends one too: the text after them is not comment
+>> roundtrip("<!-->a<!-- b -->c") == "<!---->a<!-- b -->c"
+>> roundtrip("<!--->a<!-- b -->") == "<!---->a<!-- b -->"
+>> roundtrip("<!-- x --!>a<!-- b -->") == "<!-- x -->a<!-- b -->"
+
+// an end tag may carry spaces, a slash or attributes; it still ends its element
+>> roundtrip("<div>a</div class=x>b") == "<div>a</div>b"
+>> roundtrip("<div>a</DIV\n/>b") == "<div>a</div>b"
+>> roundtrip("<b><i>a</i data-x>b</b>c") == "<b><i>a</i>b</b>c"
+
+// only `</script` followed by a space, `/` or `>` ends a script
+>> roundtrip("<script>a='</scripts>';</script>") == "<script>a='</scripts>';</script>"
+>> roundtrip("<style>/* </style-x> */</style >z") == "<style>/* </style-x> */</style>z"
+>> html.parse("<script>x</script").is_fail
+
+// a tag name starts with an ASCII letter; `<é` is text
+>> html.find_all(html.parse("a <é> b").or(html.TextNode("")), "é").len == 0
+>> roundtrip("x<ö y") == "x&lt;ö y"
+
+// numbers 128 to 159 mean what they mean in Windows-1252; &nbsp; is the non-breaking space
+>> html.decode("&#150;&#x80;&#159;").codes == [8211, 8364, 376]
+>> html.decode("&#129;").codes == [129]
+>> html.decode("a&nbsp;b").codes == [97, 160, 98]
+>> html.decode("&nbsp;") == html.decode("&#160;")
+
+// title and textarea hold text, not markup
+>> roundtrip("<textarea><b>&amp;</textarea>z") == "<textarea>&lt;b&gt;&amp;</textarea>z"
+>> roundtrip("<title>a <!-- b</title><p>c") == "<title>a &lt;!-- b</title><p>c</p>"
+>> html.find_all(html.parse("<TEXTAREA></p></textareas></TextArea>").or(html.TextNode("")), "p").len == 0
+
+// param and keygen are void, and </br> is a <br>
+>> roundtrip("<object><param><param></object>z") == "<object><param><param></object>z"
+>> roundtrip("<keygen>a") == "<keygen>a"
+>> roundtrip("<p>a</br>b</p>") == "<p>a<br>b</p>"
+
+// block elements and table parts close what came before
+>> roundtrip("<p>a<section>b</section>") == "<p>a</p><section>b</section>"
+>> roundtrip("<p>a<hr>b") == "<p>a</p><hr>b"
+>> roundtrip("<p>a<li>b") == "<p>a</p><li>b</li>"
+>> roundtrip("<table><thead><tr><th>h<tbody><tr><td>d</table>") == "<table><thead><tr><th>h</th></tr></thead><tbody><tr><td>d</td></tr></tbody></table>"

@@ -55,7 +55,12 @@ rule _parse_uint(tok Text) Int?
     if tok.len > 1 and tok.starts_with("0")
         return Absent
     end
-    Int(tok)
+    n = Int(tok).or(9223372036854775807)
+    // the largest Int is refused too: bumping it would overflow
+    if n == 9223372036854775807
+        return Absent
+    end
+    Hold(n)
 end
 
 // Parse a strict SemVer 2.0.0 version string.
@@ -124,19 +129,41 @@ end
 
 // ---- ordering & bumping --------------------------------------------------------------------------------------
 
+// Numeric identifiers have no size limit, so they are compared and counted as digit strings.
+rule _digits_only(t Text) Text
+    i = 0
+    while i < t.len - 1 and t[i..i + 1] == "0"
+        i += 1
+    end
+    t[i..t.len]
+end
+
+rule _add_one(t Text) Text
+    i = t.len - 1
+    while i >= 0 and t[i..i + 1] == "9"
+        i -= 1
+    end
+    zeros = "".pad_start(t.len - 1 - i, "0")
+    if i < 0
+        return "1" + zeros
+    end
+    d = Int(t[i..i + 1]).or(0) + 1
+    t[0..i] + Text(d) + zeros
+end
+
 rule _cmp_ident(a Text, b Text) Int
     a_num = a.is_digits
     b_num = b.is_digits
     if a_num and b_num
-        ia = Int(a).or(0)
-        ib = Int(b).or(0)
-        if ia < ib
+        x = _digits_only(a)
+        y = _digits_only(b)
+        if x.len < y.len or (x.len == y.len and x < y)
             return -1
         end
-        if ia > ib
-            return 1
+        if x == y
+            return 0
         end
-        return 0
+        return 1
     end
     if a_num
         return -1
@@ -233,11 +260,13 @@ rule bump_prerelease(v Version, tag Text) Version fails Error
         end
         return Pass(Version(v.major, v.minor, v.patch + 1, pre, [Text]()))
     end
+    if tag != "" and v.pre[0] != tag
+        return Pass(Version(v.major, v.minor, v.patch, [tag, "0"], [Text]()))
+    end
     out_pre = v.pre
     last_i = out_pre.len - 1
     if out_pre[last_i].is_digits
-        n = Int(out_pre[last_i]).or(0) + 1
-        out_pre[last_i] = Text(n)
+        out_pre[last_i] = _add_one(out_pre[last_i])
     else
         out_pre.add("0")
     end
@@ -258,19 +287,28 @@ end
 
 rule _is_x(tok Text) Bool
     low = tok.lower
-    low == "x" or low == "*" or low == ""
+    low == "x" or low == "*"
 end
 
 rule _parse_partial(raw Text) PartialVer fails Error
     s = raw.trim
-    if s == "" or s == "*" or s.lower == "x"
+    if s == ""
+        return Fail(SvBadRange("operator without a version"))
+    end
+    if s == "*" or s.lower == "x"
         return Pass(PartialVer(0, 0, 0, false, false, false, [Text]()))
     end
     // Strip build metadata if present
     core_and_pre = s
     plus = s.index_of("+")
     when plus
-        Hold(pi) => core_and_pre = s[0..pi]
+        Hold(pi) =>
+            core_and_pre = s[0..pi]
+            each btok from s[pi + 1..s.len].split(".")
+                if not _check_ident(btok, true)
+                    return Fail(SvBadRange(f"invalid build metadata in `{raw}`"))
+                end
+            end
         Absent => _ = 0
     end
     core_str = core_and_pre
@@ -295,27 +333,29 @@ rule _parse_partial(raw Text) PartialVer fails Error
     if parts.len > 3
         return Fail(SvBadRange(f"too many version parts in `{raw}`"))
     end
+    each part from parts
+        if not _is_x(part) and not part.is_digits
+            if _parse_uint(parts[0]).is_absent
+                return Fail(SvBadRange(f"invalid major `{parts[0]}` in `{raw}`"))
+            end
+            return Fail(SvBadRange(f"invalid version part `{part}` in `{raw}`"))
+        end
+    end
+    if pre.len > 0 and (parts.len < 3 or _is_x(parts[0]) or _is_x(parts[1]) or _is_x(parts[2]))
+        return Fail(SvBadRange(f"pre-release needs major.minor.patch in `{raw}`"))
+    end
     if _is_x(parts[0])
         return Pass(PartialVer(0, 0, 0, false, false, false, pre))
     end
     maj = _parse_uint(parts[0]).ok_or(SvBadRange(f"invalid major `{parts[0]}` in `{raw}`"))?
-    if maj >= 9223372036854775807
-        return Fail(SvBadRange(f"major version overflow in `{raw}`"))
-    end
     if parts.len == 1 or _is_x(parts[1])
         return Pass(PartialVer(maj, 0, 0, true, false, false, pre))
     end
     min = _parse_uint(parts[1]).ok_or(SvBadRange(f"invalid minor `{parts[1]}` in `{raw}`"))?
-    if min >= 9223372036854775807
-        return Fail(SvBadRange(f"minor version overflow in `{raw}`"))
-    end
     if parts.len == 2 or _is_x(parts[2])
         return Pass(PartialVer(maj, min, 0, true, true, false, pre))
     end
     pat = _parse_uint(parts[2]).ok_or(SvBadRange(f"invalid patch `{parts[2]}` in `{raw}`"))?
-    if pat >= 9223372036854775807
-        return Fail(SvBadRange(f"patch version overflow in `{raw}`"))
-    end
     Pass(PartialVer(maj, min, pat, true, true, true, pre))
 end
 
@@ -353,7 +393,8 @@ end
 
 rule _expand_cmp(op Text, pv PartialVer) [Comparator]
     if not pv.has_maj
-        if op == "<"
+        // nothing is above or below "any version"
+        if op == "<" or op == ">"
             return [Comparator("<", Version(0, 0, 0, ["0"], [Text]()))]
         end
         return [Comparator(">=", Version(0, 0, 0, [Text](), [Text]()))]

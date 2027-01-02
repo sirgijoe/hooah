@@ -212,6 +212,15 @@ rule diff_with_limits(old_text Text, new_text Text, max_lines Int, max_edits Int
         out.add(TdEqual(a[i]))
     end
     out = _diff_rec(a, p, a1, b, p, b1, max_edits, out)?
+    edits = 0
+    each op from out
+        if _is_change(op)
+            edits += 1
+        end
+    end
+    if edits > max_edits        // the search above meets in the middle and reaches twice as far
+        return Fail(TdTooBig(f"edit distance exceeds cap of {max_edits}"))
+    end
     each i from a1..a.len
         out.add(TdEqual(a[i]))
     end
@@ -270,49 +279,44 @@ rule unified(old_name Text, new_name Text, old_text Text, new_text Text, context
         return Pass(res_nl.join("\n") + "\n")
     end
 
-    // If the final line of `new_text` is a TdEqual whose trailing newline differs from `old_text`
-    // (or is followed by deletions), split that TdEqual into TdDelete + TdInsert so `\ No newline` attaches cleanly.
-    if sa.lines.len > 0 and sb.lines.len > 0 and ops.len > 0
-        last_eq_idx = -1
-        seen_ins_after = false
-        seen_del_after = false
-        ei = ops.len - 1
-        while ei >= 0
-            when ops[ei]
-                TdEqual(_) =>
-                    last_eq_idx = ei
-                    break
-                TdInsert(_) => seen_ins_after = true
-                TdDelete(_) => seen_del_after = true
-            end
-            ei -= 1
-        end
-        if last_eq_idx >= 0 and not seen_ins_after
-            need_split = false
-            if seen_del_after and not sb.trailing_nl
-                need_split = true
-            end
-            if not seen_del_after and sa.trailing_nl != sb.trailing_nl
-                need_split = true
-            end
-            if need_split
-                eq_t = ""
-                when ops[last_eq_idx]
-                    TdEqual(t) => eq_t = t
-                    _ => _ = 0
-                end
-                new_ops = [Op]()
-                each j from 0..last_eq_idx
-                    new_ops.add(ops[j])
-                end
-                new_ops.add(TdDelete(eq_t))
-                new_ops.add(TdInsert(eq_t))
-                each j from last_eq_idx + 1..ops.len
-                    new_ops.add(ops[j])
-                end
-                ops = new_ops
+    // A last line without a final newline is another line than one with it. An Equal op that is the last line of one
+    // side only, or of both when just one has the newline, becomes TdDelete + TdInsert (as `diff -u` writes it).
+    if not sa.trailing_nl or not sb.trailing_nl
+        new_ops = [Op]()
+        held = ""       // the TdInsert half waits until the deletes that follow are out
+        holding = false
+        oi = 0
+        ni = 0
+        each op from ops
+            when op
+                TdEqual(t) =>
+                    oi += 1
+                    ni += 1
+                    old_open = oi == sa.lines.len and not sa.trailing_nl
+                    new_open = ni == sb.lines.len and not sb.trailing_nl
+                    if old_open != new_open
+                        new_ops.add(TdDelete(t))
+                        held = t
+                        holding = true
+                    else
+                        new_ops.add(op)
+                    end
+                TdDelete(_) =>
+                    oi += 1
+                    new_ops.add(op)
+                TdInsert(_) =>
+                    ni += 1
+                    if holding
+                        new_ops.add(TdInsert(held))
+                        holding = false
+                    end
+                    new_ops.add(op)
             end
         end
+        if holding
+            new_ops.add(TdInsert(held))
+        end
+        ops = new_ops
     end
 
     // Build indexed ops (1-based line numbers)
@@ -332,27 +336,28 @@ rule unified(old_name Text, new_name Text, old_text Text, new_text Text, context
 
     // Group hunks
     out = [f"--- {old_name}", f"+++ {new_name}"]
+    context = context_lines.min(iops.len)      // more than there is would overflow below
     idx = 0
     while idx < iops.len
         if not _is_change(iops[idx].op)
             idx += 1
             continue
         end
-        h_start = idx - context_lines
+        h_start = idx - context
         if h_start < 0
             h_start = 0
         end
         h_end = idx
         while h_end < iops.len
             if _is_change(iops[h_end].op)
-                next_end = h_end + context_lines
+                next_end = h_end + context
                 if next_end >= iops.len
                     next_end = iops.len - 1
                 end
-                // Check if another change is within 2 * context_lines + 1
+                // Check if another change is within 2 * context + 1
                 look = h_end + 1
                 merged = false
-                limit = h_end + 2 * context_lines + 1
+                limit = h_end + 2 * context + 1
                 if limit >= iops.len
                     limit = iops.len - 1
                 end
@@ -429,6 +434,12 @@ end
 rule _parse_range_part(tok Text) [Int] fails Error
     // "-1,3" or "-1" -> [1, 3] or [1, 1]
     body = tok[1..tok.len]
+    // digits only: a sign would give a negative number, and the positions are computed from these
+    each n from body.split(",")
+        if not n.is_digits
+            return Fail(TdBadPatch(f"malformed hunk range `{tok}`"))
+        end
+    end
     if body.contains(",")
         ps = body.split(",")
         if ps.len != 2

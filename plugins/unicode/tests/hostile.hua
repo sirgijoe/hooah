@@ -1,0 +1,34 @@
+// Hostile input. A long run of combining marks out of order must be put in order in reasonable time
+// (it took time proportional to the square of the run's length).
+// Run with: hua test plugins/unicode/tests/hostile.hua
+use unicode
+
+rule rep(t Text, n Int) Text
+    parts = [Text]()
+    each i from 0..n
+        parts.add(t)
+    end
+    parts.join("")
+end
+
+rule mark(cp Int) Text
+    unicode.from_code_points([cp]).or("")
+end
+
+// 769 has combining class 230, 790 has 220, 820 has 1: sorted they are all the 820s, then the 790s, then the 769s.
+rule sorted_ok(n Int) Bool
+    t = "q" + rep(mark(769) + mark(790) + mark(820), n) + "q" + mark(769) + mark(790)
+    want = "q" + rep(mark(820), n) + rep(mark(790), n) + rep(mark(769), n) + "q" + mark(790) + mark(769)
+    unicode.nfd(t) == want and unicode.nfc(t) == want
+end
+
+// Marks of one class keep their order.
+rule stable_ok(n Int) Bool
+    t = "q" + rep(mark(769) + mark(768), n) + mark(790)
+    unicode.nfd(t) == "q" + mark(790) + rep(mark(769) + mark(768), n)
+end
+
+>> sorted_ok(3)
+>> sorted_ok(100000)
+>> stable_ok(3)
+>> stable_ok(100000)
