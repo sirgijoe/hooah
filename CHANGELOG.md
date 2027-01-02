@@ -49,6 +49,7 @@ Not released: there is no tag or published release for this work yet.
 - `plugins/supervise`: a parent restarts a faulted worker with a growing delay and a limit, passes stop requests on and keeps the listening port (`runner.ask_stop`, `n.share`).
 - Generics: a module's generic rule keeps the caller's types apart from its own of the same name and reads its own constants; type parameters work inside `[Box<T>]()`, in inline rules and in `Cell`; a generic record of plain data goes in a `Cell`; a generic rule used as a value is an error; types nested more than 200 deep are an error.
 - Generic records: `data Box<T>`, `data Pair<A, B>`, `data Tree<T>` with `kids [Tree<T>]`. The arguments give the types (`Box(42)`) or you write them (`Box<[Int]>([])`).
+- Deeply nested calls and brackets (up to the limit of 200) also build with an older clang, which stops at 256 nested brackets in C by default.
 - No fixed limit on open sockets, running and adopted programs, HTTP streams, background jobs, windows, nested clip areas and the length of a drawn line of text.
 - `ui` text takes characters the bundled Inter font lacks from the fonts of the system; only what no font has is drawn as a box.
 - `match`, and an `elif` after a finished `if`, report one error: the whole block is skipped, not only its first line.

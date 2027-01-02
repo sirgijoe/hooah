@@ -24,6 +24,11 @@ bwith HUA_CC="$T/wrap" HUA_TOOLCHAIN_DIR="$T/none" || bad "HUA_CC wrapper did no
 grep -q '^wrapper ' "$FAKE_LOG" || bad "HUA_CC wrapper was not called"
 bwith HUA_CC="$T/does-not-exist" HUA_TOOLCHAIN_DIR="$T/none" && bad "a missing HUA_CC was accepted"
 grep -q 'HUA_CC' "$T/b.out" || bad "a missing HUA_CC gave no message naming HUA_CC"
+# 1b a clang that stops at 256 nested brackets, as clang 18 and older do by themselves, builds deeply nested calls
+if CL=$(command -v clang); then
+  printf '#!/bin/sh\nexec "%s" -fbracket-depth=256 "$@"\n' "$CL" > "$T/oldclang"; chmod +x "$T/oldclang"
+  (export HUA_CC="$T/oldclang"; "$H" test "$ROOT/compiler/tests/deep_brackets.hua") >"$T/b.out" 2>&1; grep -q '^3 examples: 3 passed' "$T/b.out" || bad "a clang with its old bracket limit: $(grep -m1 'error' "$T/b.out")"
+else echo "note toolchain_select: no clang here; its bracket limit was not tried"; fi
 # 2 bundled compiler is preferred over the installed one, only with the matching marker
 D="$T/tc/zig-$VER-$PLAT"; mkdir -p "$D/ziglang"; printf '%s\n' "$FAKEZIG" > "$D/ziglang/zig"; chmod +x "$D/ziglang/zig"
 printf 'wrong' > "$D/.pinned-sha256"; : > "$FAKE_LOG"

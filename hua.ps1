@@ -177,6 +177,7 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "pack") {
     } else { $found = Get-Command $env:HUA_CC -ErrorAction SilentlyContinue; if ($found) { $cc = $found.Source } }
     if (-not $cc) { [Console]::Error.WriteLine("hua pack: needs the bundled C compiler (run: hua.cmd toolchain) or HUA_CC naming a gcc-style one"); exit 1 }
     $rest = @($all | Select-Object -Skip 1)
+    if (-not $env:CCC_OVERRIDE_OPTIONS) { $env:CCC_OVERRIDE_OPTIONS = "# +-fbracket-depth=2048" }   # as in tools/cc.sh
     & powershell -NoProfile -ExecutionPolicy Bypass -File $MyInvocation.MyCommand.Path run (Join-Path $Root "tools\pack.hua") $Root $kind $cc @rest
     exit $LASTEXITCODE
 }
@@ -511,6 +512,8 @@ try {
     if ($CcKind -eq "gnu") {
         # code a program never calls is left out of it: each function and datum in its own section, then the linker drops the unused ones
         $GnuFlags = @("-std=gnu11", $OptGnu, "-ffp-contract=off", "-ffunction-sections", "-fdata-sections", "-falign-functions=32", "-w", "-I", $RtDir)
+        # a program may nest brackets 200 deep, up to 600 in C; an older clang stops at 256 (as in tools/cc.sh)
+        if ($CcId -like "override:*" -and (Split-Path -Leaf $CcPath) -match "clang") { $GnuFlags += "-fbracket-depth=2048" }
         $GnuLibs = @("-lshell32", "-luser32", "-lgdi32", "-lwinhttp", "-lws2_32", "-ladvapi32", "-lcomdlg32", "-lole32", "-lshlwapi", "-Wl,--stack,268435456", "-Wl,--gc-sections")
         # zig's Windows linker drops unused code only when it writes no debug symbols; nothing at run time reads them
         if ($CcId -like "zig-*") { $GnuLibs += "-s" }

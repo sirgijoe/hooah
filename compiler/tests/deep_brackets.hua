@@ -1,0 +1,28 @@
+// Brackets nested 190 deep (the limit is 200): the C of each is 300 to 600 deep, past the 256 an older clang takes by default.
+// compiler/tests/toolchain_select builds this file with such a clang.
+rule g(x Int) Int
+    x + 1
+end
+
+rule o(x Int) Int?
+    Hold(x)
+end
+
+rule calls() Int
+    g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + g(1 + 0))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+end
+
+>> calls() == 380
+
+rule options() Int
+    o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(o(7).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)).or(1)
+end
+
+>> options() == 7
+
+rule places() Int
+    xs = [0, 1, 2]
+    xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[xs[2]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+end
+
+>> places() == 2

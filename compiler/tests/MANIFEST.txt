@@ -1352,6 +1352,7 @@ probe	compiler/tests/sqlite_plugin/fake_only.hua
 pass	compiler/tests/result_err_qualified/result_err_qualified.hua	3 examples: 3 passed
 probe	compiler/tests/result_err_qualified/errs_mod.hua
 # finish plan 7c: real ui windows on Linux (X11 through dlopen) and macOS (Cocoa), and ui.draw_image; the real-window run is compiler/tests/ui_real/run.sh
+pass	compiler/tests/deep_brackets.hua	3 examples: 3 passed
 pass	compiler/tests/ui_real/app.hua	3 examples: 3 passed
 pass	compiler/tests/ui_draw_more.hua	7 examples: 7 passed
 pass	compiler/tests/ui_real/minsize.hua	1 examples: 1 passed

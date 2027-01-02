@@ -28,11 +28,14 @@ hua_cc_select() {
   return 1
 }
 
+# A program may nest brackets 200 deep, which is up to 600 in C. An older clang stops at 256 unless told otherwise; only clang
+# reads CCC_OVERRIDE_OPTIONS (`#`: silently), so no compiler has to be asked what it is.
+HUA_CC_DEEP="# +-fbracket-depth=2048"
 hua_cc() {
   if [ "$HUA_CC_KIND" = bundled ]; then
     [ -n "$ZIG_GLOBAL_CACHE_DIR" ] || { ZIG_GLOBAL_CACHE_DIR=$(hua_tc_dir)/zig-cache; export ZIG_GLOBAL_CACHE_DIR; }
     "$HUA_CC_BIN" cc "$@"
   else
-    "$HUA_CC_BIN" "$@"
+    CCC_OVERRIDE_OPTIONS=${CCC_OVERRIDE_OPTIONS:-$HUA_CC_DEEP} "$HUA_CC_BIN" "$@"
   fi
 }

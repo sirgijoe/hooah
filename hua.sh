@@ -42,6 +42,7 @@ if [ "$CMD" = "pack" ]; then
   shift; [ -x "$HUA" ] || { echo "Missing bin/hua. Run ./bootstrap.sh first." >&2; exit 1; }
   . "$HUA_TOOLS/cc.sh"; hua_cc_select || exit 1
   if [ "$HUA_CC_KIND" = bundled ] && [ -z "$ZIG_GLOBAL_CACHE_DIR" ]; then ZIG_GLOBAL_CACHE_DIR=$(hua_tc_dir)/zig-cache; export ZIG_GLOBAL_CACHE_DIR; fi
+  CCC_OVERRIDE_OPTIONS=${CCC_OVERRIDE_OPTIONS:-$HUA_CC_DEEP}; export CCC_OVERRIDE_OPTIONS
   exec sh "$ROOT/hua.sh" run "$HUA_TOOLS/pack.hua" -- "$ROOT" "$HUA_CC_KIND" "$HUA_CC_BIN" "$@"
 fi
 # source tools: hua fmt, outline, impact, context, fm, search, deps, slice, rename, new, diagnose (runs `hua.sh test -v` itself); help, --help, -h print every command (see docs/FM.md)
