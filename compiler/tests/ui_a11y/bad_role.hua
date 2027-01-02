@@ -1,0 +1,8 @@
+// An unknown role is a fault (R814), so a typo does not become a control that a screen reader cannot name.
+use ui
+
+rule main(sys)
+    u = ui.fake([])
+    u.control("buton", "Save", "", "", 0, 0, 1, 1)
+    sys.print("accepted")
+end

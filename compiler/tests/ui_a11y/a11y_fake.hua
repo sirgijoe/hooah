@@ -1,0 +1,85 @@
+// Accessibility: a program describes the controls it draws (role, name, value, state, place), so screen readers can read
+// them. ui.fake keeps the list of the last controls_done, one line a control, for tests.
+use ui
+
+rule _form(u ui.Ui, ticked Bool)
+    u.control("textbox", "Name", "Ada", "focused", 10, 10, 200, 24)
+    state = ""
+    if ticked
+        state = "checked"
+    end
+    u.control("checkbox", "Send mail", "", state, 10, 40, 20, 20)
+    u.control("button", "Save", "", "disabled", 10, 70, 80, 24)
+end
+
+rule _published() [Text]
+    u = ui.fake([])
+    _form(u, true)
+    u.controls_done()
+    u.fake_controls()
+end
+
+>> _published() == ["textbox|Name|Ada|focused|10,10,200,24", "checkbox|Send mail||checked|10,40,20,20", "button|Save||disabled|10,70,80,24"]
+
+// nothing is seen before controls_done
+rule _pending() Int
+    u = ui.fake([])
+    _form(u, false)
+    u.fake_controls().len
+end
+
+>> _pending() == 0
+
+// each controls_done replaces the list; without controls it empties it
+rule _replaced() Text
+    u = ui.fake([])
+    _form(u, true)
+    u.controls_done()
+    u.control("button", "Close", "", "", 0, 0, 5, 5)
+    u.controls_done()
+    a = u.fake_controls().join(";")
+    u.controls_done()
+    f"{a} then {u.fake_controls().len}"
+end
+
+>> _replaced() == "button|Close|||0,0,5,5 then 0"
+
+// states are written in one order, and only the first focused control keeps the focus
+rule _states() Text
+    u = ui.fake([])
+    u.control("radio", "A", "", "disabled checked focused", 0, 0, 1, 1)
+    u.control("tab", "B", "", "focused selected", 0, 0, 1, 1)
+    u.controls_done()
+    u.fake_controls().join(";")
+end
+
+>> _states() == "radio|A||focused checked disabled|0,0,1,1;tab|B||selected|0,0,1,1"
+
+// each window has its own list, chosen like drawing with target; a closed window's list is gone
+rule _windows() Text
+    u = ui.fake([])
+    u.control("label", "main", "", "", 0, 0, 1, 1)
+    u.controls_done()
+    id = u.win_open("second", 100, 100)
+    ok = u.target(id)
+    before = u.fake_controls().len
+    u.control("label", "second", "", "", 0, 0, 1, 1)
+    u.controls_done()
+    inside = u.fake_controls().join(";")
+    u.win_close(id)
+    f"{ok} {before} {inside} / {u.fake_controls().join(";")}"
+end
+
+>> _windows() == "true 0 label|second|||0,0,1,1 / label|main|||0,0,1,1"
+
+// two fakes do not share lists
+rule _two() Text
+    a = ui.fake([])
+    a.control("button", "a", "", "", 0, 0, 1, 1)
+    a.controls_done()
+    b = ui.fake([])
+    n = b.fake_controls().len
+    f"{n} {a.fake_controls().join(";")}"
+end
+
+>> _two() == "0 button|a|||0,0,1,1"

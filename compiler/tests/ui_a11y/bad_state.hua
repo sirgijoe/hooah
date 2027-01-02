@@ -1,0 +1,8 @@
+// An unknown state word is a fault (R814).
+use ui
+
+rule main(sys)
+    u = ui.fake([])
+    u.control("button", "Save", "", "focus", 0, 0, 1, 1)
+    sys.print("accepted")
+end

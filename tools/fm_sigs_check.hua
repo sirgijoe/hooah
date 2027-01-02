@@ -154,7 +154,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "fs:p" or key == "fs:src" or key == "fsstream:p" or key == "proc:src" or key == "path:a" or key == "path:b"
         return "\"a.txt\""
     end
-    if key == "fs:txt" or key == "fs:data" or key == "fsstream:data" or key == "ui:txt" or key == "proc:data" or key == "proc:reason" or key == "proc:token" or key == "ai:prompt" or key == "hash:x" or key == "hash:key" or key == "hash:msg" or key == "hash:password" or key == "hash:salt" or key == "hash:a" or key == "hash:b"
+    if key == "fs:txt" or key == "fs:data" or key == "fsstream:data" or key == "ui:txt" or key == "ui:role" or key == "ui:name" or key == "ui:value" or key == "ui:state" or key == "proc:data" or key == "proc:reason" or key == "proc:token" or key == "ai:prompt" or key == "hash:x" or key == "hash:key" or key == "hash:msg" or key == "hash:password" or key == "hash:salt" or key == "hash:a" or key == "hash:b"
         return "\"hi\""
     end
     if key == "fs:dir" or key == "proc:cwd"
@@ -691,7 +691,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
         "open", "clip_set", "place", "target", "clip_get", "fake_pixel",
         "mods", "win_open", "geometry", "screens", "fit", "step", "clear",
         "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event",
-        "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text"
+        "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text", "control", "controls_done", "fake_controls"
     ]
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
@@ -818,7 +818,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
         end
     end
 
-    out.print(f"Completeness check (checker dispatch vs fm --builtins): {disp_mods.len} module call(s) ({variant_ctors} variant ctors, 26 ui stubs), {disp_meths.len} method name(s), {missing.len} missing from builtin_signatures()")
+    out.print(f"Completeness check (checker dispatch vs fm --builtins): {disp_mods.len} module call(s) ({variant_ctors} variant ctors, 29 ui stubs), {disp_meths.len} method name(s), {missing.len} missing from builtin_signatures()")
     each ms from missing
         out.print(f"  FAIL MISSING BUILTIN: {ms}")
     end

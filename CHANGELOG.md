@@ -5,6 +5,7 @@ All notable changes to Hooah are documented in this file.
 ## [Unreleased]
 
 ### Language and runtime
+- Screen readers can read `ui` windows: `u.control(role, name, value, state, x, y, w, h)` describes a drawn control, `u.controls_done()` publishes the list (UI Automation, NSAccessibility, AT-SPI), `u.fake_controls()` reads it in tests.
 - The bounds of a range, what a method is called on, and the index of an assignment target run left to right with the rest of the expression, so the leftmost fault or `?` wins with every C compiler. In `g[f()].add(h())` the call `f()` ran twice; it runs once.
 - A very large written list, set or map (100,000 items) compiles in seconds: the C compiler gets it in pieces. A written set of more than 64 items did not compile; it does.
 - Fewer copies: `r = f(x, r.n)` and `s = f(x)` with a later `r = s` change `x` in place when the old `r` still holds it; so do `r = f(r.items, r.n)` and `f(g(x))`.

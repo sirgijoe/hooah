@@ -9928,6 +9928,10 @@ static uint32_t* g_px_fb0 = NULL;       /* the main window's fake pixel buffer w
 #endif
 static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h);
 static void px_real_win_close(int slot);
+/* hua_a11y.h: the controls each window describes for screen readers */
+typedef struct A11yWin A11yWin;
+static A11yWin* g_a11y = NULL;
+static void a11y_drop(int id);     /* id < 0: every window */
 
 static int px_wslot(int id) {
     if (id <= 0) return -1;
@@ -9973,6 +9977,7 @@ static void px_win_reset_all(void) {
     g_px_tgt_closed = false;
     g_px_wid_next = 1;
     g_px_resets++;
+    a11y_drop(-1);
 }
 
 HuaVal hua_ui_win_open(HuaVal title, int64_t w, int64_t h) {
@@ -9993,6 +9998,7 @@ void hua_ui_win_close(int64_t id64) {
     if (slot < 0) return;
     if (g_px_tgt == id) { px_target_select(0); g_px_tgt_closed = true; }
     if (!g_px_fake) px_real_win_close(slot);
+    a11y_drop(id);
     free(g_px_wid[slot].fb);
     g_px_wid[slot].fb = NULL;
     g_px_wid[slot].id = 0;
@@ -10021,6 +10027,7 @@ typedef struct {
     bool tgt_closed;
     int tgt, wid_next, clip_n, clip_cap;
     int64_t (*clip)[4];
+    A11yWin* a11y;
 } PxFake;
 static PxFake* g_px_owner = NULL;
 static PxFake* g_px_newest = NULL;
@@ -10040,6 +10047,7 @@ static void px_park(PxFake* s) {
     free(s->clip);
     s->clip = g_clip; s->clip_n = g_clip_n; s->clip_cap = g_clip_cap;
     g_clip = NULL; g_clip_n = 0; g_clip_cap = 0;
+    s->a11y = g_a11y; g_a11y = NULL;
 }
 
 static void px_load(PxFake* s) {
@@ -10054,6 +10062,7 @@ static void px_load(PxFake* s) {
     free(g_clip);
     g_clip = s->clip; g_clip_n = s->clip_n; g_clip_cap = s->clip_cap;
     s->clip = NULL; s->clip_n = 0; s->clip_cap = 0;
+    g_a11y = s->a11y; s->a11y = NULL;
 }
 
 static void px_new_fake(HuaCap* cap) {
@@ -10083,6 +10092,7 @@ static void px_fake_gone(HuaCap* cap) {
     for (int i = 0; i < s->wid_n; i++) free(s->wid[i].fb);
     free(s->wid);
     free(s->clip);
+    A11yWin* mine = g_a11y; g_a11y = s->a11y; a11y_drop(-1); g_a11y = mine;
     free(s);
     cap->ptr = NULL;
 }
@@ -10852,9 +10862,11 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
     }
 }
 
+static bool a11y_win_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT* out);
 static LRESULT CALLBACK hua_ui_wndproc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     int slot = -1;
     LRESULT r;
+    if (a11y_win_message(hwnd, msg, wp, lp, &r)) return r;
     px_lock();
     for (int i = 1; i < g_wt_n; i++) if (g_wt[i].hw == hwnd) { slot = i - 1; break; }
     if (slot < 0) r = win_def(hwnd, msg, wp, lp);
@@ -10868,6 +10880,8 @@ static LRESULT CALLBACK hua_ui_wndproc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
 }
 
 static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    LRESULT a;
+    if (a11y_win_message(hwnd, msg, wp, lp, &a)) return a;
     px_lock();
     LRESULT r = ui_key_msg(0, hwnd, msg, wp, lp) ? 0 : ui_wndproc_main(hwnd, msg, wp, lp);
     if (g_px_mv.pend) px_news();
@@ -12009,7 +12023,12 @@ static int x_win_idx(unsigned long w) {
     return -1;
 }
 
+static void a11y_lx_title(const char* title);
+static void a11y_lx_focus(int idx, bool in);
+static void a11y_lx_pump(void);
+static int a11y_lx_fd(void);
 static bool be_create(int idx, const char* title, int w, int h) {
+    a11y_lx_title(title);
     SwWin* s = &g_sw[idx];
     unsigned long win = X.CreateSimpleWindow(g_xdpy, g_x_root, 0, 0, (unsigned)w, (unsigned)h, 0, 0, 0);
     if (!win) { snprintf(g_sw_err, sizeof(g_sw_err), "the X server did not create a window"); return false; }
@@ -12361,7 +12380,11 @@ static void x_handle(XEv* ev) {
             return;
         case 10:    /* FocusOut (the X event also comes when another program grabs the keyboard) */
             idx = x_win_idx(ev->any.window);
-            if (idx >= 0) hua_px_keys_release(sw_id(idx), g_sw_mods);
+            if (idx >= 0) { hua_px_keys_release(sw_id(idx), g_sw_mods); a11y_lx_focus(idx, false); }
+            return;
+        case 9:     /* FocusIn */
+            idx = x_win_idx(ev->any.window);
+            if (idx >= 0) a11y_lx_focus(idx, true);
             return;
         case 4: {   /* ButtonPress */
             idx = x_win_idx(ev->ptr.window);
@@ -12422,11 +12445,20 @@ static void be_wait(struct pollfd* pf, int n, int64_t us) {
         pf[n].fd = X.ConnectionNumber(g_xdpy); pf[n].events = POLLIN; pf[n].revents = 0;
         n++;
     }
-    poll(pf, (nfds_t)n, ev_poll_ms(us));
+    a11y_lx_pump();
+    int ax = a11y_lx_fd();
+    if (ax < 0) { poll(pf, (nfds_t)n, ev_poll_ms(us)); return; }
+    struct pollfd* all = (struct pollfd*)xmalloc(((size_t)n + 1) * sizeof(*all));     /* also wake for a screen reader */
+    if (n) memcpy(all, pf, (size_t)n * sizeof(*all));
+    all[n].fd = ax; all[n].events = POLLIN; all[n].revents = 0;
+    poll(all, (nfds_t)(n + 1), ev_poll_ms(us));
+    if (n) memcpy(pf, all, (size_t)n * sizeof(*all));
+    xfree(all);
 }
 
 static void be_pump(int wait_ms) {
     if (!g_xdpy) return;
+    a11y_lx_pump();
     if (wait_ms > 0 && !X.Pending(g_xdpy)) {
         struct pollfd p;
         p.fd = X.ConnectionNumber(g_xdpy); p.events = POLLIN; p.revents = 0;
@@ -13058,6 +13090,8 @@ static bool be_place(int idx, int64_t x, int64_t y, int64_t w, int64_t h, bool m
 static int be_scale(void) { return 100; }
 #endif
 #endif
+
+#include "hua_a11y.h"
 
 /* ---------------------------------------------------------------- env & stdin */
 

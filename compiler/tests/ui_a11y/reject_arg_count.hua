@@ -1,0 +1,7 @@
+use ui
+
+rule main(sys)
+    u = ui.fake([])
+    u.control("button", "Save")
+    sys.print("no")
+end
