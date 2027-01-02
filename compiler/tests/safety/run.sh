@@ -42,11 +42,12 @@ if build public_real; then
 fi
 
 # `random`: the two shipped plugins whose C asks the system for random bytes say so; without the word the audit refuses them
+# (--check: a Mac does not write the recorded file, and the call is refused before that file is looked at)
 for p in tls sqlite; do
   ok; grep -q '"random"' plugins/$p/plugin.json || bad "plugins/$p does not list random"
   rm -rf "$T/pa"; mkdir "$T/pa"; cp -r plugins/$p "$T/pa/$p"
   sed -i.bak -e 's/, *"random"//' -e '/^ *"random",\{0,1\}$/d' "$T/pa/$p/plugin.json"
-  ok; sh tools/plugin_audit.sh "$T/pa/$p" --write >"$T/o" 2>&1 && bad "$p without random passes the audit"
+  ok; sh tools/plugin_audit.sh "$T/pa/$p" --check >"$T/o" 2>&1 && bad "$p without random passes the audit"
   grep -q 'random' "$T/o" || bad "$p audit message does not name random: $(cat "$T/o")"
 done
 # a plugin written in Hooah gets randomness as a rand.Source (`rand`); `random` is for C code
