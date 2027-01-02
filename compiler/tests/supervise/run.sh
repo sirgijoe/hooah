@@ -26,7 +26,8 @@ for sig in TERM INT; do
   r=$(ask two)   # connects while no worker runs
   [ "$r" = "served two" ] && ok "a client that comes while the worker is down is served by the next one" || bad "after a fault: $r; $(cat "$T/out")"
   waitfor "$T/log" '^up' 2 && ok "the worker was started again" || bad "no restart"
-  grep -q 'R803' "$T/out" && ok "the worker's output comes through the parent" || bad "output: $(cat "$T/out")"
+  # waited for: what a program prints to a file is handed over about ten times a second
+  waitfor "$T/out" 'R803' 1 && ok "the worker's output comes through the parent" || bad "output: $(cat "$T/out")"
   grep -q 'supervise: restart in 200' "$T/out" && ok "the restart is reported" || bad "no restart line: $(cat "$T/out")"
   kill -$sig "$PP"
   gone "$PP" && ok "the parent ends after SIG$sig" || { bad "the parent did not end: $(cat "$T/out")"; kill -9 "$PP"; }
