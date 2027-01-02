@@ -1,0 +1,165 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/httpd/tests/pieces.hua
+// Requests that arrive a few bytes at a time, and connections that are quiet while others are busy, over `step` and over `serve`.
+use event
+use httpd
+use stream
+
+HEAD = "POST /p HTTP/1.1\r\nHost: h\r\nTransfer-Encoding: chunked\r\n\r\n"
+
+rule lim(max_body Int) httpd.Limits
+    httpd.Limits(8192, 16384, 64, max_body, 100, 10, 16384, 0, 0)
+end
+
+// what the two servers say to `text` sent `size` bytes at a time: the body of every request, then the status line of an error
+data Seen
+    bodies [Text]
+    answer Text
+end
+
+rule told(n net.Net, c Int) Text
+    n.read(c, 65536, 0).or(Bytes("")).as_text.or("?").split("\r\n")[0]
+end
+
+rule by_step(text Text, size Int, l httpd.Limits) Seen
+    n = net.fake()
+    lis = n.listen("srv.test:80").or(0)
+    srv = httpd.new_server(lis, time.fake_clock(0), l)
+    stop = signal.fake()
+    c = n.connect("srv.test:80", 0).or(0)
+    defer n.close(c)
+    srv = httpd.step(n, srv, stop, 0).server
+    out = Seen([Text](), "")
+    b = Bytes(text)
+    at = 0
+    while at < b.len
+        end_at = [at + size, b.len].min.or(0)
+        _ = n.write(c, b[at..end_at])
+        at = end_at
+        each _ from 0..6
+            st = httpd.step(n, srv, stop, 0)
+            srv = st.server
+            each job from st.jobs
+                out.bodies.add(job.req.body.as_text.or("?"))
+                srv = httpd.respond(n, srv, job, httpd.text_response(200, "ok"))
+            end
+        end
+    end
+    out.answer = told(n, c)
+    out
+end
+
+rule by_turn(text Text, size Int, l httpd.Limits) Seen
+    n = net.fake()
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    lis = n.listen("srv.test:80").or(0)
+    svc = httpd.serve(ev, clock, stream.listen_net(n, lis), l)
+    c = n.connect("srv.test:80", 0).or(0)
+    defer n.close(c)
+    out = Seen([Text](), "")
+    b = Bytes(text)
+    at = 0
+    while at < b.len
+        end_at = [at + size, b.len].min.or(0)
+        _ = n.write(c, b[at..end_at])
+        at = end_at
+        each _ from 0..6
+            t = httpd.turn(svc, ev.next(0))
+            svc = t.service
+            each job from t.jobs
+                out.bodies.add(job.req.body.as_text.or("?"))
+                svc = httpd.reply(svc, job, httpd.text_response(200, "ok"))
+            end
+        end
+    end
+    out.answer = told(n, c)
+    out
+end
+
+// every size of piece gives the same as all at once
+rule same(text Text, l httpd.Limits, want [Text]) Bool
+    each size from [1, 2, 3, 7, 50, 10000]
+        if by_step(text, size, l).bodies != want or by_turn(text, size, l).bodies != want
+            return false
+        end
+    end
+    true
+end
+
+FIXED = "POST /p HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\n"
+
+>> same(HEAD + "5\r\nhello\r\n6;x=y\r\n world\r\n0\r\nT: 1\r\n\r\n", lim(100), ["hello world"])
+>> same(FIXED + "abcde" + FIXED + "fghij", lim(100), ["abcde", "fghij"])
+>> same(HEAD + "1\r\na\r\n0\r\n\r\n" + FIXED + "abcde" + HEAD + "0\r\n\r\n", lim(100), ["a", "abcde", ""])
+>> same("GET / HTTP/1.1\r\nHost: h\r\n\r\n", lim(100), [""])
+
+rule refusal(text Text, size Int, l httpd.Limits) Text
+    a = by_step(text, size, l).answer
+    b = by_turn(text, size, l).answer
+    if a != b
+        return f"{a} / {b}"
+    end
+    a
+end
+
+>> refusal(HEAD + "5\r\nhelloXX", 1, lim(100)) == "HTTP/1.1 400 Bad Request"
+>> refusal(HEAD + "zz\r\n", 1, lim(100)) == "HTTP/1.1 400 Bad Request"
+>> refusal(HEAD + "5\r\nhello\r\n6\r\n", 1, lim(10)) == refusal(HEAD + "b\r\n", 100, lim(10))
+>> refusal(HEAD + "5\r\nhello\r\n6\r\n", 1, lim(10)).contains(" 413 ")
+>> refusal("G".repeat(9000), 500, lim(10)).contains(" 414 ")
+>> refusal("GET / HTTP/1.1\r\nHost: h\r\n" + "X: 1\r\n".repeat(4000), 1000, lim(10)).contains(" 431 ")
+>> refusal(HEAD + "0\r\n" + "T".repeat(9000), 500, lim(10)).contains(" 431 ")
+>> refusal(HEAD + "0\r\n" + "T: 1\r\n".repeat(65), 50, lim(10)).contains(" 431 ")
+
+// the size lines of a chunked body have a limit of their own: far over what small chunks need
+rule long_lines(chunks Int) Text
+    refusal(HEAD + ("1;" + "x".repeat(90) + "\r\na\r\n").repeat(chunks), 16384, lim(2000))
+end
+
+>> long_lines(900) == ""
+>> long_lines(1100).contains(" 413 ")
+>> refusal(HEAD + "00000001\r\na\r\n".repeat(20000) + "0\r\n\r\n", 16384, lim(20000)).contains(" 200 ")
+
+// a long body of tiny chunks in small pieces: the work grows with the bytes, not with their square
+rule many_small(size Int) Bool
+    text = HEAD + "1;" + "x".repeat(90) + "\r\na\r\n" + "1\r\na\r\n".repeat(size) + "0\r\n\r\n"
+    by_step(text, 64, lim(1000000)).bodies == ["a".repeat(size + 1)]
+end
+
+>> many_small(20000)
+
+// a quiet connection, and one with half a request, outlive any number of turns that others cause; each is then answered
+rule quiet(first Text, rest Text, turns Int) Text
+    n = net.fake()
+    lis = n.listen("srv.test:80").or(0)
+    srv = httpd.new_server(lis, time.fake_clock(0), lim(100))
+    stop = signal.fake()
+    still = n.connect("srv.test:80", 0).or(0)
+    defer n.close(still)
+    busy = n.connect("srv.test:80", 0).or(0)
+    defer n.close(busy)
+    _ = n.write(still, first)
+    srv = httpd.step(n, srv, stop, 0).server
+    each _ from 0..turns
+        _ = n.write(busy, "GET / HTTP/1.1\r\nHost: h\r\n\r\n")
+        st = httpd.step(n, srv, stop, 0)
+        srv = st.server
+        each job from st.jobs
+            srv = httpd.respond(n, srv, job, httpd.text_response(200, "ok"))
+        end
+        _ = n.read(busy, 65536, 0)
+    end
+    _ = n.write(still, rest)
+    each _ from 0..6
+        st = httpd.step(n, srv, stop, 0)
+        srv = st.server
+        each job from st.jobs
+            srv = httpd.respond(n, srv, job, httpd.text_response(200, "ok"))
+        end
+    end
+    told(n, still)
+end
+
+>> quiet("", "GET / HTTP/1.1\r\nHost: h\r\n\r\n", 600) == "HTTP/1.1 200 OK"
+>> quiet("GET / HTTP/1.1\r\n", "Host: h\r\n\r\n", 600) == "HTTP/1.1 200 OK"
+>> quiet(FIXED + "ab", "cde", 600) == "HTTP/1.1 200 OK"

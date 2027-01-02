@@ -60,6 +60,7 @@ Not released: there is no tag or published release for this work yet.
 - `hua fmt`, `rename`, `patch`, `lsp` and `mcp`: fixes for unusual input. A symbolic link stays a link, a byte order mark is kept, `patch` leaves the examples of other rules alone, `rename` keeps a field label that has the rule's name, `lsp` reads percent-encoded paths and counts columns in UTF-16, and `mcp` drops a cached answer when a file it came from changes.
 - Plugins, stricter with damaged or hostile input, each with tests: `dates`, `html`, `ini`, `ipnet`, `semver`, `tar`, `textdiff`, `toml`, `unicode`, `xml`, `yaml`, `zones`; `memcached`, `mqtt`, `mysql`, `postgres`, `redis`, `sqlite`; `smtp`, `websocket`, `jwt`, `log`, `sigv4`, `totp`, `cron`; and the native parts of `audio`, `image`, `secrets`, `sysinfo`, `tls` and `watch`.
   - `cron`: day of month and day of week are joined by "or" only when neither field starts with `*`.
+  - `httpd`: a request that arrives in pieces is read once, not again from its start with every piece. The size lines of a chunked body have a limit (16 times `max_body` plus 64 KiB, then 413). A quiet connection ends by its deadline only, no longer after 250 turns of `step`.
   - `jwt`: a `crit` header is refused by `verify`.
   - `log`: control characters in messages, keys and values are escaped.
   - `mqtt`: a wildcard in a published or will topic, and a string or will payload over 65,535 bytes, are `MqMisuse`.
@@ -76,7 +77,7 @@ Not released: there is no tag or published release for this work yet.
 - `tools/run_manifest.ps1` and `tools/run_winsuites.ps1` can run in parallel (`-j N`); CI jobs and suites run side by side.
 - `tools/suites.txt` lists the Linux and macOS test suites once; `tools/run_suites.sh` runs them for both `tools/gate` and CI.
 - `tools/prepush.ps1` checks a commit on Windows, Linux (through WSL) and a Mac (over SSH) before it is pushed.
-- 2,979 fixtures in `compiler/tests/MANIFEST.txt`.
+- 2,980 fixtures in `compiler/tests/MANIFEST.txt`.
 
 ## [3.0.0] - 2026-12-31 (Core Freeze)
 

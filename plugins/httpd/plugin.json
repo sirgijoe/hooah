@@ -21,7 +21,7 @@
   "fm": "FM-httpd.md",
   "fake": "",
   "files": {
-    "httpd.hua": "sha256:ba11851de96200ac963adcfb848d4f601fef3207b25c40ab9c256fbe66bef28c",
-    "FM-httpd.md": "sha256:a6d19285f1edfccd63d49c7655df7d218574ec436ff65eec6cb127395cbed572"
+    "httpd.hua": "sha256:d2adde6366ba5ad31759e58a0067517c9b3d8c36487b93541941a901420290a8",
+    "FM-httpd.md": "sha256:314a2e3778c338f722ccb692f1e72a7f10e079f7d4b9bd6bb316c8c7f24c295d"
   }
 }

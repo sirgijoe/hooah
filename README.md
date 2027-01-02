@@ -237,7 +237,7 @@ The compiler works on its own. Frontier models can write Hooah directly using th
 
 ## How it is verified
 
-- More than 2,900 fixtures (2,979 in `compiler/tests/MANIFEST.txt`) run on Windows, Linux and macOS on every push, beside the test suites in `compiler/tests/`.
+- More than 2,900 fixtures (2,980 in `compiler/tests/MANIFEST.txt`) run on Windows, Linux and macOS on every push, beside the test suites in `compiler/tests/`.
 - The compiler must reproduce its own C output byte for byte before a change is accepted.
 - On Linux, the C runtime and a sample of the test programs are built with AddressSanitizer and UndefinedBehaviorSanitizer, and several plugin test suites add memory checks of their own.
 - Generated programs are compared across both code generators and across C compilers.

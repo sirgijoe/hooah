@@ -51,7 +51,7 @@ A failing handler: `when may_fail(req)  Pass(r) => r  Fail(why) => httpd.server_
 
 - `parse_request(bytes, limits)` -> `Parsed fails ParseError`: `NeedMore` (a valid start, not complete), or `Got(req, used)` where `used` is how many bytes the request took (the rest is the next, pipelined, request). A `Fail` is final for the connection. Any prefix of a valid request is `NeedMore`, never an error.
 - Strict: CRLF line ends only (a bare LF is never a line end), request line `METHOD SP TARGET SP HTTP/1.x` with an upper-case method, target `*` or an origin-form path starting with one `/` (checked by `url.parse`: no `#fragment`, no bad `%XX`, no `http://...` form), no obsolete header folding, no bare CR or LF in headers, header names are tokens (no space before the colon), head must be valid UTF-8 without NUL, HTTP/1.1 needs exactly one `Host`. Other versions are 505.
-- Body: `Content-Length` is digits only, one value only, over `max_body` is refused as soon as the head is in (413, before the body is read). `Transfer-Encoding` may be exactly `chunked` (HTTP/1.1 only; chunk sizes are 1 to 8 hex digits, extensions after `;` are ignored, trailers are read and dropped; the total is checked per chunk); any other coding is 501; both headers together are 400. Anything else has an empty body.
+- Body: `Content-Length` is digits only, one value only, over `max_body` is refused as soon as the head is in (413, before the body is read). `Transfer-Encoding` may be exactly `chunked` (HTTP/1.1 only; chunk sizes are 1 to 8 hex digits, extensions after `;` are ignored, trailers are read and dropped; the total is checked per chunk; size lines together over 16 * `max_body` + 64 KiB are 413); any other coding is 501; both headers together are 400. Anything else has an empty body.
 - Limits: `max_line` per request line and per header line, `max_head` for the whole head, `max_headers` header count (also trailers), `max_body` body bytes, `max_requests` per connection, `max_conns` at once (the next one is accepted and closed), `read_size` bytes per read. A line over the limit is refused even before its end arrives, so a buffer never grows past the limits plus one read.
 
 ## Request helpers
@@ -116,5 +116,5 @@ end
 
 ## Limits in v0.1
 
-- One thread, one loop: a handler that is slow holds up every connection. A slow client does not. `step` also closes a connection that sends nothing for 250 turns while no answer is owed. While stopping, a client that takes nothing is dropped after about 5 s.
+- One thread, one loop: a handler that is slow holds up every connection. A slow client does not. While stopping, a client that takes nothing is dropped after about 5 s.
 - `Expect: 100-continue` is not answered (the client sends the body after a delay); no `Upgrade` or WebSockets, no TLS with `start` / `step` (use `httpd.serve`), no `Range`, compression, `Date` or HTTP/2. Absolute-form targets and `CONNECT` are 400. Request header values may hold any character except CR, LF and NUL (no other control-character check). Non-UTF-8 head bytes are 400 (no Latin-1 headers).

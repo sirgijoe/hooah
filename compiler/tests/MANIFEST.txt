@@ -1203,12 +1203,13 @@ pass	examples/reference/03-webapp/tests.hua	13 examples: 13 passed
 pass	examples/reference/04-taskboard/tests.hua	14 examples: 14 passed
 pass	examples/reference/05-watchbot/tests.hua	18 examples: 18 passed
 # library plugin: httpd (HTTP/1.1 server over net.Net; tests run on net.fake and signal.fake against the real plugins/ folder)
-pass	plugins/httpd/tests/all.hua	223 examples: 223 passed
-pass	plugins/httpd/tests/server.hua	70 examples: 70 passed
-pass	plugins/httpd/tests/hostile.hua	39 examples: 39 passed
-pass	plugins/httpd/tests/use_httpd.hua	18 examples: 18 passed
-pass	plugins/httpd/tests/service.hua	33 examples: 33 passed
-pass	plugins/httpd/tests/deadline.hua	34 examples: 34 passed
+pass	plugins/httpd/tests/all.hua	226 examples: 226 passed
+pass	plugins/httpd/tests/server.hua	73 examples: 73 passed
+pass	plugins/httpd/tests/hostile.hua	42 examples: 42 passed
+pass	plugins/httpd/tests/use_httpd.hua	21 examples: 21 passed
+pass	plugins/httpd/tests/service.hua	36 examples: 36 passed
+pass	plugins/httpd/tests/deadline.hua	37 examples: 37 passed
+pass	plugins/httpd/tests/pieces.hua	36 examples: 36 passed
 # idle.hua needs real sockets and is run by compiler/tests/l4; here it is only checked
 probe	plugins/httpd/tests/idle.hua
 probe	plugins/httpd/tests/slow_reader.hua

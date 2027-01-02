@@ -87,6 +87,7 @@ data Conn
     last Bool        // close once `out` has gone
     stalls Int       // turns in a row, while stopping, in which the client took nothing
     since Int        // `mono_ms` when the server began to wait for a request, or to send this answer
+    part _Part
 end
 
 data Server
@@ -114,10 +115,24 @@ data _Step
     job Job?
 end
 
-data _Chunked
-    done Bool
-    body Bytes
-    end_at Int
+// What has been read of a request that is not whole yet: parsing goes on from here, so that no byte is looked at again when more arrive.
+data _Part
+    head Request?    // the head, once it is whole
+    seen Int         // bytes at the start of the buffer that hold no end of the head (or of this trailer line)
+    chunked Bool
+    left Int         // bytes still to come of a body of known length, or of this chunk
+    ends Bool        // the bytes of a chunk are in, the CRLF after them is not
+    lines Int        // bytes the chunk size lines took so far
+    trailers Int     // trailer lines so far, -1 before the last chunk
+    size Int         // body bytes so far
+    body [Bytes]     // them, in pieces
+end
+
+// `got`: the request, when it is whole. `used`: how many bytes of the buffer are done with.
+data _Looked
+    got Request?
+    used Int
+    part _Part
 end
 
 data _M
@@ -207,13 +222,16 @@ rule _find_crlf(b Bytes, at Int, upto Int) Int
     -1
 end
 
-// Index of the first CRLF CRLF at or after 0 inside the first upto bytes, or -1.
-rule _find_head_end(b Bytes, upto Int) Int
+// Index of the first CRLF CRLF at or after `start` inside the first upto bytes, or -1.
+rule _find_head_end(b Bytes, start Int, upto Int) Int
     stop = upto
     if stop > b.len
         stop = b.len
     end
-    i = 0
+    i = start
+    if i < 0
+        i = 0
+    end
     while i + 3 < stop
         if b[i + 3] == 10 and b[i + 2] == 13 and b[i + 1] == 10 and b[i] == 13
             return i
@@ -324,81 +342,119 @@ rule _parse_head(text Text, lim Limits) _Head fails ParseError
     Pass(_Head(method, target, version, hs))
 end
 
-// Chunked body starting at pos. done false = more bytes are needed.
-rule _chunked(b Bytes, start Int, lim Limits) _Chunked fails ParseError
-    body = Bytes("")
+rule _fresh() _Part
+    _Part(Absent, 0, false, 0, false, 0, -1, 0, [Bytes]())
+end
+
+// `parts` with `b` after them. Pieces are joined as they come, each at least twice as long as the next: there are few, and a byte is copied
+// only a few times however small the pieces arrive.
+>> _with([Bytes("abcd"), Bytes("x")], Bytes("y")) == [Bytes("abcd"), Bytes("xy")]
+>> _with([Bytes("abcd"), Bytes("xy")], Bytes("z")) == [Bytes("abcd"), Bytes("xy"), Bytes("z")]
+>> _with([Bytes("abcd"), Bytes("xy")], Bytes("zz")) == [Bytes("abcdxyzz")]
+rule _with(parts [Bytes], b Bytes) [Bytes]
+    i = parts.len
+    total = b.len
+    while i > 0 and parts[i - 1].len < 2 * total
+        i -= 1
+        total += parts[i].len
+    end
+    out = parts[0..i]
+    out.add(parts[i..parts.len].concat([b]).join(Bytes("")))
+    out
+end
+
+// Goes on with a chunked body at `start`.
+rule _chunks(b Bytes, start Int, part _Part, lim Limits) _Looked fails ParseError
+    p = part
     pos = start
     while true
-        le = _find_crlf(b, pos, pos + 102)
-        if le < 0
-            if b.len - pos > 100
-                return Fail(BadRequest("chunk size line too long"))
+        if p.left > 0
+            k = p.left
+            if k > b.len - pos
+                k = b.len - pos
             end
-            return Pass(_Chunked(false, body, 0))
-        end
-        line = b[pos..le].as_text.or("")
-        size_txt = line.split(";")[0].trim(" \t")
-        size = _hex_size(size_txt)
-        if size < 0
-            return Fail(BadRequest("bad chunk size"))
-        end
-        pos = le + 2
-        if size == 0
+            if k == 0
+                break
+            end
+            p.body = _with(p.body, b[pos..pos + k])
+            p.size += k
+            p.left -= k
+            p.ends = p.left == 0
+            pos += k
+        else if p.ends
+            if b.len < pos + 2
+                break
+            end
+            if b[pos] != 13 or b[pos + 1] != 10
+                return Fail(BadRequest("a chunk must end with CRLF"))
+            end
+            p.ends = false
+            pos += 2
+        else if p.trailers < 0
+            le = _find_crlf(b, pos, pos + 102)
+            if le < 0
+                if b.len - pos > 100
+                    return Fail(BadRequest("chunk size line too long"))
+                end
+                break
+            end
+            line = b[pos..le].as_text.or("")
+            size = _hex_size(line.split(";")[0].trim(" \t"))
+            if size < 0
+                return Fail(BadRequest("bad chunk size"))
+            end
+            p.lines += le + 2 - pos
+            pos = le + 2
+            if size > lim.max_body - p.size or p.lines > lim.max_body * 16 + 65536
+                return Fail(BodyTooLarge)
+            end
+            p.left = size
+            if size == 0
+                p.trailers = 0
+            end
+        else
             // trailers: skipped, but bounded
-            count = 0
-            while true
-                te = _find_crlf(b, pos, pos + lim.max_line + 2)
-                if te < 0
-                    if b.len - pos > lim.max_line + 1
-                        return Fail(HeaderTooLarge)
-                    end
-                    return Pass(_Chunked(false, body, 0))
-                end
-                if te == pos
-                    return Pass(_Chunked(true, body, pos + 2))
-                end
-                count += 1
-                if count > lim.max_headers
-                    return Fail(TooManyHeaders)
-                end
-                pos = te + 2
+            look = pos
+            if p.seen > 1
+                look += p.seen - 1
             end
+            te = _find_crlf(b, look, pos + lim.max_line + 2)
+            if te < 0
+                if b.len - pos > lim.max_line + 1
+                    return Fail(HeaderTooLarge)
+                end
+                p.seen = b.len - pos
+                break
+            end
+            p.seen = 0
+            if te == pos
+                return Pass(_Looked(_whole(p), pos + 2, _fresh()))
+            end
+            p.trailers += 1
+            if p.trailers > lim.max_headers
+                return Fail(TooManyHeaders)
+            end
+            pos = te + 2
         end
-        if size > lim.max_body - body.len
-            return Fail(BodyTooLarge)
-        end
-        if b.len < pos + size + 2
-            return Pass(_Chunked(false, body, 0))
-        end
-        if b[pos + size] != 13 or b[pos + size + 1] != 10
-            return Fail(BadRequest("a chunk must end with CRLF"))
-        end
-        body = body.concat(b[pos..pos + size])
-        pos = pos + size + 2
     end
-    Pass(_Chunked(false, body, 0))
+    Pass(_Looked(Absent, pos, p))
+end
+
+// The request of `p`, whose body is all there.
+rule _whole(p _Part) Request?
+    when p.head
+        Absent => Absent
+        Hold(r) =>
+            r.body = p.body.join(Bytes(""))
+            Hold(r)
+    end
 end
 
 // ---- parse_request -------------------------------------------------------------------------------------
 
-// Parse the first request in b. NeedMore: the bytes are a valid start but not all of a request. Got: the request and
-// how many bytes it used (more bytes after it belong to the next, pipelined, request). A Fail is final for the connection.
-rule parse_request(b Bytes, lim Limits) Parsed fails ParseError
-    cr = _find_crlf(b, 0, lim.max_line + 2)
-    if cr < 0 and b.len > lim.max_line + 1
-        return Fail(RequestLineTooLong)
-    end
-    e = _find_head_end(b, lim.max_head + 4)
-    if e < 0
-        if b.len > lim.max_head + 3
-            return Fail(HeaderTooLarge)
-        end
-        return Pass(NeedMore)
-    end
-    if e > lim.max_head
-        return Fail(HeaderTooLarge)
-    end
-    text = b[0..e].as_text
+// The head of a request (without the blank line), and what body is to come.
+rule _begin(head_bytes Bytes, lim Limits) _Part fails ParseError
+    text = head_bytes.as_text
     if text.is_absent
         return Fail(BadRequest("the head is not valid UTF-8 text"))
     end
@@ -430,11 +486,10 @@ rule parse_request(b Bytes, lim Limits) Parsed fails ParseError
     if hosts.len > 1
         return Fail(BadRequest("more than one Host header"))
     end
+    p = _fresh()
+    p.head = Hold(Request(head.method, head.target, path, query, head.version, head.headers, Bytes("")))
     cls = _values(head.headers, "content-length")
     tes = _values(head.headers, "transfer-encoding")
-    body_at = e + 4
-    body = Bytes("")
-    used = body_at
     if not tes.is_empty
         if not cls.is_empty
             return Fail(BadRequest("both Content-Length and Transfer-Encoding"))
@@ -445,12 +500,7 @@ rule parse_request(b Bytes, lim Limits) Parsed fails ParseError
         if tes.len != 1 or tes[0].lower != "chunked"
             return Fail(NotImplemented("only the chunked transfer coding is supported"))
         end
-        ch = _chunked(b, body_at, lim)?
-        if not ch.done
-            return Pass(NeedMore)
-        end
-        body = ch.body
-        used = ch.end_at
+        p.chunked = true
     else if not cls.is_empty
         if cls.len != 1
             return Fail(BadRequest("more than one Content-Length"))
@@ -459,17 +509,61 @@ rule parse_request(b Bytes, lim Limits) Parsed fails ParseError
         if not v.is_digits or v.len > 15
             return Fail(BadRequest("bad Content-Length"))
         end
-        n = Int(v).or(0)
-        if n > lim.max_body
+        p.left = Int(v).or(0)
+        if p.left > lim.max_body
             return Fail(BodyTooLarge)
         end
-        if b.len < body_at + n
-            return Pass(NeedMore)
-        end
-        body = b[body_at..body_at + n]
-        used = body_at + n
     end
-    Pass(Got(Request(head.method, head.target, path, query, head.version, head.headers, body), used))
+    Pass(p)
+end
+
+// Goes on with the request `part` at the bytes `b` that follow what it used so far.
+rule _look(b Bytes, part _Part, lim Limits) _Looked fails ParseError
+    p = part
+    pos = 0
+    if p.head.is_absent
+        if b.len > lim.max_line + 1 and p.seen <= lim.max_line + 1 and _find_crlf(b, 0, lim.max_line + 2) < 0
+            return Fail(RequestLineTooLong)
+        end
+        e = _find_head_end(b, p.seen - 3, lim.max_head + 4)
+        if e < 0
+            if b.len > lim.max_head + 3
+                return Fail(HeaderTooLarge)
+            end
+            p.seen = b.len
+            return Pass(_Looked(Absent, 0, p))
+        end
+        if e > lim.max_head
+            return Fail(HeaderTooLarge)
+        end
+        p = _begin(b[0..e], lim)?
+        pos = e + 4
+    end
+    if p.chunked
+        return _chunks(b, pos, p, lim)
+    end
+    k = p.left
+    if k > b.len - pos
+        k = b.len - pos
+    end
+    if k > 0
+        p.body = _with(p.body, b[pos..pos + k])
+        p.left -= k
+    end
+    if p.left > 0
+        return Pass(_Looked(Absent, pos + k, p))
+    end
+    Pass(_Looked(_whole(p), pos + k, _fresh()))
+end
+
+// Parse the first request in b. NeedMore: the bytes are a valid start but not all of a request. Got: the request and
+// how many bytes it used (more bytes after it belong to the next, pipelined, request). A Fail is final for the connection.
+rule parse_request(b Bytes, lim Limits) Parsed fails ParseError
+    l = _look(b, _fresh(), lim)?
+    when l.got
+        Absent => Pass(NeedMore)
+        Hold(req) => Pass(Got(req, l.used))
+    end
 end
 
 // ---- request helpers -----------------------------------------------------------------------------------
@@ -814,34 +908,36 @@ rule _conn_step(n net.Net, c Conn, readable Bool, lim Limits) _Step
                     n.close(c.id)
                     return _Step(c, false, Absent)
                 end
-                cur = Conn(c.id, c.buf.concat(chunk), c.served, false, false, Bytes(""), false, 0, c.since)
+                cur.buf = cur.buf.concat(chunk)
+                cur.need_more = false
         end
     end
     if cur.buf.is_empty or cur.need_more
-        if not readable
-            stalls = cur.stalls + 1
-            if stalls > 250
-                n.close(cur.id)
-                return _Step(cur, false, Absent)
-            end
-            return _Step(Conn(cur.id, cur.buf, cur.served, cur.pending, cur.need_more, cur.out, cur.last, stalls, cur.since), true, Absent)
-        end
         return _Step(cur, true, Absent)
     end
-    p = parse_request(cur.buf, lim)
-    when p
+    when _look(cur.buf, cur.part, lim)
         Fail(e) =>
             _ = n.write_some(cur.id, render(error_response(e), "GET", false), 0)
             n.close(cur.id)
             return _Step(cur, false, Absent)
-        Pass(got) =>
-            when got
-                NeedMore => return _Step(Conn(cur.id, cur.buf, cur.served, false, true, Bytes(""), false, 0, cur.since), true, Absent)
-                Got(req, used) =>
-                    nc = Conn(cur.id, cur.buf[used..cur.buf.len], cur.served + 1, true, false, Bytes(""), false, 0, cur.since)
-                    return _Step(nc, true, Hold(Job(cur.id, req)))
+        Pass(l) =>
+            cur.buf = cur.buf[l.used..cur.buf.len]
+            cur.part = l.part
+            when l.got
+                Absent =>
+                    cur.need_more = true
+                    return _Step(cur, true, Absent)
+                Hold(req) =>
+                    cur.served += 1
+                    cur.pending = true
+                    return _Step(cur, true, Hold(Job(cur.id, req)))
             end
     end
+end
+
+// `c` with nothing owed to it: it waits for a request from `now`.
+rule _listening(c Conn, now Int) Conn
+    Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0, now, c.part)
 end
 
 // Offer a connection what is still owed to it, without waiting: a client that does not read holds up no one else. While
@@ -859,7 +955,7 @@ rule _flush(n net.Net, c Conn, stopping Bool, now Int) _Step
             n.close(c.id)
             return _Step(c, false, Absent)
         end
-        return _Step(Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0, now), true, Absent)
+        return _Step(_listening(c, now), true, Absent)
     end
     stalls = 0
     if stopping and sent == 0
@@ -869,7 +965,9 @@ rule _flush(n net.Net, c Conn, stopping Bool, now Int) _Step
         n.close(c.id)
         return _Step(c, false, Absent)
     end
-    _Step(Conn(c.id, c.buf, c.served, true, false, c.out[sent..c.out.len], c.last, stalls, c.since), true, Absent)
+    c.out = c.out[sent..c.out.len]
+    c.stalls = stalls
+    _Step(c, true, Absent)
 end
 
 // Whether any connection still has part of an answer to take.
@@ -953,7 +1051,7 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
             a = n.accept(s.listener, 0)
             when a
                 Fail(e) => break
-                Pass(cid) => conns.add(Conn(cid, Bytes(""), 0, false, false, Bytes(""), false, 0, now))
+                Pass(cid) => conns.add(Conn(cid, Bytes(""), 0, false, false, Bytes(""), false, 0, now, _fresh()))
             end
             k += 1
         end
@@ -974,7 +1072,7 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
             st = _conn_step(n, c, c.id in ready, s.limits)
             // what has just arrived counts first: a request that is whole is served
             if st.alive and not st.conn.pending and _late(c.since, s.limits.request_ms, now)
-                if not st.conn.buf.is_empty
+                if st.conn.need_more or not st.conn.buf.is_empty
                     _ = n.write_some(c.id, _timeout_bytes(), 0)
                 end
                 n.close(c.id)
@@ -1021,9 +1119,9 @@ rule respond(n net.Net, srv Server, job Job, resp Response) Server
         if j != i
             kept.add(srv.conns[j])
         else if not failed and sent < wire.len
-            kept.add(Conn(c.id, c.buf, c.served, true, false, wire[sent..wire.len], not keep, 0, srv.clock.mono_ms()))
+            kept.add(Conn(c.id, c.buf, c.served, true, false, wire[sent..wire.len], not keep, 0, srv.clock.mono_ms(), c.part))
         else if not failed and keep
-            kept.add(Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0, srv.clock.mono_ms()))
+            kept.add(_listening(c, srv.clock.mono_ms()))
         end
         j += 1
     end
@@ -1051,6 +1149,7 @@ data _Peer
     last Bool
     stalls Int
     since Int
+    part _Part
 end
 
 // Hold it in a variable and take the new one from every `turn`, `reply` and `stop`.
@@ -1114,7 +1213,7 @@ rule _more_peers(svc Service) [_Peer]
             Fail(_) => break
             Pass(s) =>
                 s.watch(svc.ev)
-                peers.add(_Peer(s, Bytes(""), 0, false, false, false, Bytes(""), false, 0, svc.clock.mono_ms()))
+                peers.add(_Peer(s, Bytes(""), 0, false, false, false, Bytes(""), false, 0, svc.clock.mono_ms(), _fresh()))
         end
         k += 1
     end
@@ -1153,18 +1252,19 @@ rule _hear(ev event.Loop, p0 _Peer, readable Bool, lim Limits) _Seen
     if p.buf.is_empty or p.need_more
         return _Seen(p, true, Absent)
     end
-    when parse_request(p.buf, lim)
+    when _look(p.buf, p.part, lim)
         Fail(e) =>
             _ = p.s.write_some(render(error_response(e), "GET", false), 0)
             p.s.close()
             return _Seen(p, false, Absent)
-        Pass(got) =>
-            when got
-                NeedMore =>
+        Pass(l) =>
+            p.buf = p.buf[l.used..p.buf.len]
+            p.part = l.part
+            when l.got
+                Absent =>
                     p.need_more = true
                     return _Seen(p, true, Absent)
-                Got(req, used) =>
-                    p.buf = p.buf[used..p.buf.len]
+                Hold(req) =>
                     p.served += 1
                     p.pending = true
                     p.s.unwatch(ev)
@@ -1221,7 +1321,7 @@ rule _in_time(seen _Seen, lim Limits, now Int) _Seen
         end
     else if p.pending or not _late(p.since, lim.request_ms, now)
         return seen
-    else if not p.buf.is_empty
+    else if p.need_more or not p.buf.is_empty
         _ = p.s.write_some(_timeout_bytes(), 0)
     end
     p.s.close()
