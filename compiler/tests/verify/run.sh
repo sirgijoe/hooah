@@ -38,6 +38,15 @@ if ${CC:-cc} -w -O0 -I compiler/runtime -o "$T/sab" "$T/sab.c" compiler/runtime/
   [ $rc -eq 0 ] && grep -q '^HOLE.*value Box.w' "$T/rep2" || bad "the report file (exit $rc): $(cat "$T/rep2" 2>/dev/null | head -c 300)"
 else bad "the checked C does not compile: $(head -c 300 "$T/o")"; fi
 
+# the mode frees what it does not keep (the leak checker of a sanitizer build, where there is one)
+case $(sh tools/san_opts.sh --cc "${CC:-cc}" 2>/dev/null) in *detect_leaks=1*)
+  printf '#!/bin/sh\nexec %s -fsanitize=address -fno-omit-frame-pointer -g "$@"\n' "${CC:-cc}" >"$T/san-cc"; chmod +x "$T/san-cc"
+  for g in $D/ok.hua compiler/tests/generic_data/ops.hua compiler/tests/result_slots/half_good.hua; do
+    ok; HUA_CC="$T/san-cc" HUA_VERIFY=1 ASAN_OPTIONS=detect_leaks=1 sh "$HS" test $g >"$T/o" 2>&1; rc=$?
+    [ $rc -eq 0 ] && ! grep -q Sanitizer "$T/o" || bad "$g under the mode leaks (exit $rc): $(grep -E 'ERROR|SUMMARY|#[1-4]' "$T/o" | head -6 | tr '\n' '|')"
+  done ;;
+esac
+
 for f in $D/holes/*.hua; do
   [ -f "$f" ] || continue
   case $f in *_lib.hua) continue ;; esac

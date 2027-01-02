@@ -158,7 +158,7 @@ static void case_del(const void* p) {
     g_case_n--;
 }
 
-/* native handles made in this case: a plugin's own memory is freed by its close function, not by free() */
+/* native handles and ui.fake screens made in this case: a plugin's own memory is freed by its close function, a screen's by px_fake_gone, not by free() */
 static HuaCap** g_case_caps = NULL;
 static size_t g_case_caps_n = 0, g_case_caps_cap = 0;
 static void case_cap(HuaCap* c) {
@@ -289,12 +289,14 @@ void hua_temp_sweep_slow(size_t mark) {
 static void (*volatile g_hp_own_close)(HuaCap*) = NULL;
 static void (*volatile g_ev_gone)(HuaCap*) = NULL;
 static void hp_handle_close(HuaCap* c);
+static void px_fake_gone(HuaCap* cap);          /* defined with the window code below */
 static void case_free(size_t mark) {
     hua_temp_sweep(mark);
     g_case_on = false;
     for (size_t k = 0; k < g_case_caps_n; k++) {
         HuaCap* c = g_case_caps[k];
-        if (c->close_fn && c->ptr) hp_handle_close(c);
+        if (c->kind == CAP_UI) px_fake_gone(c);
+        else if (c->close_fn && c->ptr) hp_handle_close(c);
     }
     g_case_caps_n = 0;
     for (size_t i = 0; i < g_case_cap; i++) {
@@ -1843,7 +1845,6 @@ static HuaVal* g_drop_q = NULL;
 static size_t g_drop_q_len = 0, g_drop_q_cap = 0;
 
 static void ns_release_world(int64_t world);   /* defined with the net code below */
-static void px_fake_gone(HuaCap* cap);          /* defined with the window code below */
 void hua_drop(HuaVal v) {
     if (v.flags & HUA_IMMORTAL) return;
     switch (v.tag) { case HUA_NOTHING: case HUA_INT: case HUA_FLOAT: case HUA_BOOL: return; default: break; }
@@ -1949,7 +1950,7 @@ static void drop_one(HuaVal v) {
             HuaCap* c = v.as.cap;
             if (c && c->rc > 0 && --c->rc == 0) {
                 if ((c->kind == CAP_NET || c->kind == CAP_LOCAL) && c->is_fake) ns_release_world(c->world);   /* a fake network's sockets go with it */
-                if (c->kind == CAP_UI && c->is_fake) px_fake_gone(c);
+                if (c->kind == CAP_UI && c->is_fake) { case_cap_gone(c); px_fake_gone(c); }
                 if (c->kind == CAP_EVENTS && g_ev_gone) g_ev_gone(c);
                 if (c->kind == CAP_PLUGIN) case_cap_gone(c);
                 if (c->kind == CAP_PLUGIN && c->close_fn && c->ptr) hp_handle_close(c);   /* a native handle: its plugin frees it, once */
@@ -10607,6 +10608,7 @@ static void px_new_fake(HuaCap* cap) {
     if (g_px_owner) px_park(g_px_owner);
     g_px_owner = g_px_newest = (PxFake*)calloc(1, sizeof(PxFake));
     cap->ptr = g_px_owner;
+    case_cap(cap);
 }
 
 static void px_use(HuaVal ui) {
@@ -25472,11 +25474,14 @@ static int hc_sink(HttpC* c, const char* d, size_t n) {
     return 0;
 }
 
+/* what was read and not taken yet; before the first read there is no buffer to point into */
+static const char* hc_unread(const HttpC* c) { return c->rbuf ? c->rbuf + c->rpos : ""; }
+
 /* take body bytes out of rbuf; returns 1 when the body is complete, 0 when it needs more, -1 failed */
 static int hc_body_feed(HttpC* c) {
     for (;;) {
         size_t avail = c->rlen - c->rpos;
-        const char* b = c->rbuf + c->rpos;
+        const char* b = hc_unread(c);
         if (c->nobody) return 1;
         if (c->chunked) {
             if (c->cst == 0) {   /* size line */
@@ -25694,7 +25699,7 @@ static int hc_pump(HttpC* c) {
             int f = hc_flush(c);
             if (f == HCW_OUT) return HCW_OUT;
             if (f < 0) { hc_fail(c, HCE_FAILED, "cannot talk to the proxy"); return -1; }
-            const char* b = c->rbuf + c->rpos; size_t av = c->rlen - c->rpos;
+            const char* b = hc_unread(c); size_t av = c->rlen - c->rpos;
             const char* he = hc_find(b, av, "\r\n\r\n");
             if (!he) {
                 if (av > HC_HEAD_MAX) { hc_fail(c, HCE_FAILED, "the proxy's answer is too large"); return -1; }
@@ -25759,7 +25764,7 @@ static int hc_pump(HttpC* c) {
             break;
         }
         case HCS_HEAD: {
-            const char* b = c->rbuf + c->rpos; size_t av = c->rlen - c->rpos;
+            const char* b = hc_unread(c); size_t av = c->rlen - c->rpos;
             const char* he = hc_find(b, av, "\r\n\r\n");
             if (!he) {
                 if (av > HC_HEAD_MAX) { hc_fail(c, HCE_FAILED, "the reply head is too large"); return -1; }

@@ -50,6 +50,8 @@ Not released: there is no tag or published release for this work yet.
 - Generics: a module's generic rule keeps the caller's types apart from its own of the same name and reads its own constants; type parameters work inside `[Box<T>]()`, in inline rules and in `Cell`; a generic record of plain data goes in a `Cell`; a generic rule used as a value is an error; types nested more than 200 deep are an error.
 - Generic records: `data Box<T>`, `data Pair<A, B>`, `data Tree<T>` with `kids [Tree<T>]`. The arguments give the types (`Box(42)`) or you write them (`Box<[Int]>([])`).
 - Deeply nested calls and brackets (up to the limit of 200) also build with an older clang, which stops at 256 nested brackets in C by default.
+- `>>` examples that fault after opening `ui.fake` windows free them, and the checked run mode (`HUA_VERIFY=1`) frees the type names it does not keep.
+- `http`: no arithmetic on a buffer that was not allocated yet (found by the undefined behaviour sanitizer of clang; harmless).
 - No fixed limit on open sockets, running and adopted programs, HTTP streams, background jobs, windows, nested clip areas and the length of a drawn line of text.
 - `ui` text takes characters the bundled Inter font lacks from the fonts of the system; only what no font has is drawn as a box.
 - `match`, and an `elif` after a finished `if`, report one error: the whole block is skipped, not only its first line.

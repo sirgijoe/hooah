@@ -158,7 +158,7 @@ static HuaVTy* hv_part(const char** p, const char* mod) {
             if (strcmp(nm, "_") == 0) t = hv_new(VK_UNKNOWN, mod); /* the side of a result nobody has said yet: `Text!_` */
             if (strcmp(nm, "Option") == 0 && *s == '?') { t = hv_new(VK_OPT, mod); t->a = hv_new(VK_UNKNOWN, mod); s++; }
             for (int i = 0; !t && basic[i].n; i++) if (strcmp(nm, basic[i].n) == 0) t = hv_new(basic[i].k, mod);
-            if (!t) t = hv_name(nm, mod);
+            if (t) free(nm); else t = hv_name(nm, mod);   /* which keeps nm */
             if (s[0] == '(' && s[1] == '=') s = hv_args(t, s, mod);
         }
     }

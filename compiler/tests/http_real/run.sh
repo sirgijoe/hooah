@@ -59,4 +59,16 @@ if [ -n "$P" ]; then
   out=$(PATH="$T/emptybin" "$T/driver" stream "http://127.0.0.1:$P/text" 2>&1)
   case "$out" in "running"|"done:200") ok "a stream starts with nothing in PATH";; *) no "stream with empty PATH" "$out";; esac
 fi
+
+# ---- part 4: no undefined behaviour in the client (clang's check knows more than gcc's: arithmetic on a null pointer)
+if [ -n "$P" ] && command -v clang >/dev/null 2>&1; then
+  printf '#!/bin/sh\nexec clang -fsanitize=undefined -fno-sanitize-recover=undefined "$@"\n' >"$T/ubcc"; chmod +x "$T/ubcc"
+  if HUA_CC="$T/ubcc" sh "$ROOT/hua.sh" build "$D/driver.hua" -o "$T/ubdriver" >"$T/build.out" 2>&1; then
+    for u in "get http://127.0.0.1:$P/text" "get http://127.0.0.1:$P/missing" "get http://127.0.0.1:$P/big" "echo http://127.0.0.1:$P/echo"; do
+      out=$("$T/ubdriver" $u 2>&1); case "$out" in *"runtime error"*) no "undefined behaviour, $u" "$out";; "status="*|"echo ok") ok "no undefined behaviour, $u";; *) no "sanitized $u" "$(printf %s "$out" | cut -c1-200)";; esac
+    done
+    out=$(env -u no_proxy -u NO_PROXY https_proxy="http://127.0.0.1:$P" "$T/ubdriver" get "https://proxied.invalid/x" 2>&1)
+    case "$out" in *"runtime error"*) no "undefined behaviour, a proxy" "$out";; "error "*) ok "no undefined behaviour, a proxy that refuses";; *) no "sanitized proxy" "$out";; esac
+  else no "sanitized build" "$(head -3 "$T/build.out")"; fi
+fi
 exit $bad

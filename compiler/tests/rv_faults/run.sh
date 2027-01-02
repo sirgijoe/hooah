@@ -172,17 +172,18 @@ if command -v cc >/dev/null 2>&1; then
     out=$(HUA_CC="$W" ASAN_OPTIONS="$ASAN_OPTS" "$ROOT/hua.sh" run "$ROOT/compiler/tests/unused_global_list.hua" 2>&1); rc=$?; rm -f "$W"
     case "$out" in *LeakSanitizer*) echo "FAIL unused_global_list (rc=$rc): $out"; bad=1 ;; *"ok"*) [ $rc -eq 0 ] && echo "ok   unused_global_list" || { echo "FAIL unused_global_list (rc=$rc): $out"; bad=1; } ;; *) echo "SKIP unused_global_list (no AddressSanitizer here): $out" | head -3 ;; esac
 fi
-# an example or a fuzz case that faults leaves no memory behind: what its rules held (texts, lists, maps, records, a fake with a copy, a long
+# an example or a fuzz case that faults leaves no memory behind: what its rules held (texts, lists, maps, records, a fake with a copy, ui.fake windows, a long
 # literal built the first time it is read, a loop over a map, values three calls deep) is freed after the fault. Leak checker and leak counter.
 if command -v cc >/dev/null 2>&1; then
     F=$(mktemp -d)
-    { printf 'use fs\n\ndata Node\n    name Text\n    kids [Node]\n    tags {Text: [Int]}\n    note Text?\nend\n\nrule at(xs [Int], i Int) Int\n    xs[i]\nend\n\n'
+    { printf 'use fs\nuse ui\n\ndata Node\n    name Text\n    kids [Node]\n    tags {Text: [Int]}\n    note Text?\nend\n\nrule at(xs [Int], i Int) Int\n    xs[i]\nend\n\n'
       printf 'rule tree(n Int) Node\n    if n <= 0 or n > 5\n        return Node("leaf" + f"{n}", [Node](), {"a": [1, 2]}, Hold("x" + f"{n}"))\n    end\n    Node("n" + f"{n}", [tree(n - 1), tree(n - 1)], {f"k{n}": [n]}, Absent)\nend\n\n'
       printf 'rule deep(t Node, n Int, i Int) Int\n    copy = t\n    copy.kids.add(t)\n    words = copy.name.split("")\n    if n <= 0 or n > 5\n        return at(copy.tags.get("a").or([7]), i)\n    end\n    words.len + deep(copy, n - 1, i)\nend\n\n'
       printf 'rule files(i Int) Int\n    f = fs.fake({"a": "one", "b": "two"})\n    each k from ["a", "b"]\n        body = f.read(k).or("") + k\n        f.write("c" + k, body).or(Nothing)\n        if at([1], i) == 1\n            continue\n        end\n    end\n    0\nend\n\n'
       printf 'rule long(i Int) Int\n    s = "'; i=0; while [ $i -lt 260 ]; do printf '0123456789'; i=$((i+1)); done; printf '"\n    t = s + "!"\n    t.len + at([1], i)\nend\n\n'
-      i=0; while [ $i -lt 40 ]; do printf '>> deep(tree(3), 3, 9) == 1\n>> files(4) == 0\n>> long(5) == 0\n'; i=$((i+1)); done
-      printf '>> long(0) == 2602\n>> files(0) == 0\n>> deep(tree(1), 1, 0) > 0\n'
+      printf 'rule screens(i Int) Int\n    a = ui.fake([0, 0, 800, 600])\n    b = ui.fake([Int]())\n    each u from [a, b]\n        id = u.win_open("w", 200, 100)\n        u.target(id)\n        u.clip(0, 0, 9, 9)\n        u.rect(0, 0, 5, 5, 255)\n        u.control("button", "Save", "", "", 0, 0, 5, 5)\n        u.controls_done()\n    end\n    a.fake_pixel(1, 1) + at([0 - 255], i)\nend\n\n'
+      i=0; while [ $i -lt 40 ]; do printf '>> deep(tree(3), 3, 9) == 1\n>> files(4) == 0\n>> long(5) == 0\n>> screens(6) == 0\n'; i=$((i+1)); done
+      printf '>> long(0) == 2602\n>> files(0) == 0\n>> deep(tree(1), 1, 0) > 0\n>> screens(0) == 0\n'
       printf 'rule done() Bool\n    true\nend\n'; } >"$F/leak.hua"
     w=0
     for how in "-fsanitize=address -fno-omit-frame-pointer -g" "-DHUA_LEAK_CHECK"; do
@@ -190,7 +191,7 @@ if command -v cc >/dev/null 2>&1; then
         printf '#!/bin/sh\nexec cc %s "$@"\n' "$how" >"$W"; chmod +x "$W"
         out=$(HUA_CC="$W" ASAN_OPTIONS="$ASAN_OPTS" "$ROOT/hua.sh" test "$F/leak.hua" 2>&1)
         case "$out" in *LeakSanitizer*|*AddressSanitizer*|*"LEAK CHECK FAILED"*) echo "FAIL faulting examples leave memory ($how): $(printf '%s\n' "$out" | grep -E 'SUMMARY|LEAK CHECK|ERROR' | head -3)"; bad=1 ;;
-            *"123 examples: 3 passed, 120 failed"*) echo "ok   faulting examples free their memory ($how)" ;;
+            *"164 examples: 4 passed, 160 failed"*) echo "ok   faulting examples free their memory ($how)" ;;
             *) echo "FAIL faulting examples ($how): $(printf '%s\n' "$out" | tail -4)"; bad=1 ;; esac
         out=$(HUA_CC="$W" ASAN_OPTIONS="$ASAN_OPTS" "$ROOT/hua.sh" test --fuzz "$F/leak.hua" 2>&1)
         case "$out" in *LeakSanitizer*|*AddressSanitizer*|*"LEAK CHECK FAILED"*) echo "FAIL faulting fuzz cases leave memory ($how): $(printf '%s\n' "$out" | grep -E 'SUMMARY|LEAK CHECK|ERROR' | head -3)"; bad=1 ;;
