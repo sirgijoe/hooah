@@ -41,6 +41,7 @@ main     -           buffer            buffers
 main     -           batch2            batch 2, files and numbers
 main     -           l4                known-bug fixes
 main     -           apps_bugs1        app builders' bugs
+main     -           fault_report      a fault leaves its report in the chosen file
 main     -           fs_confined       files inside one folder
 main     -           http_same         http rules on every system
 main     -           http_reply        http replies and limits

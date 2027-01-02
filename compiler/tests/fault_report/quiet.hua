@@ -1,0 +1,19 @@
+// no fault: nothing is written
+rule set(files fs.Files) Bool
+    files.fault_report("crash.txt").is_pass
+end
+
+rule boom(files fs.Files, i Int) Int
+    _ = files.fault_report("crash.txt")
+    xs = [1]
+    xs[i]
+end
+
+>> set(fs.fake({}))
+>> boom(fs.fake({}), 5) == 0
+
+rule main(sys) fails fs.Error
+    sys.files.fault_report(sys.args[0])?
+    sys.print("done")
+    Pass(Nothing)
+end

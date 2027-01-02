@@ -1,0 +1,16 @@
+// no capability leak: a file outside the capability or a link that leads out is refused
+rule try_it(files fs.Files, p Text) Text
+    when files.fault_report(p)
+        Pass(_) => "set"
+        Fail(_) => "refused"
+    end
+end
+
+rule main(sys) fails fs.Error
+    dir = sys.files.within(sys.args[0])
+    sys.print(try_it(dir, "../outside.txt"))
+    sys.print(try_it(dir, "link.txt"))
+    xs = [1]
+    sys.print(Text(xs[5]))
+    Pass(Nothing)
+end

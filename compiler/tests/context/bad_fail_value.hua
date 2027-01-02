@@ -1,0 +1,10 @@
+choice Cfg
+    Missing
+end
+
+rule load() Text
+    when Fail(Missing).context("reading config")
+        Pass(_) => "ok"
+        Fail(_) => "no"
+    end
+end

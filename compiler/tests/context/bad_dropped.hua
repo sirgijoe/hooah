@@ -1,0 +1,7 @@
+rule one() Int fails Text
+    Pass(1)
+end
+
+rule two()
+    one().context("x")
+end

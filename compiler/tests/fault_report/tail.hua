@@ -1,0 +1,12 @@
+rule spin(n Int) Int
+    if n < 0
+        return 0
+    end
+    spin(n + 1)
+end
+
+rule main(sys) fails fs.Error
+    sys.files.fault_report(sys.args[0])?
+    sys.print(Text(spin(0)))
+    Pass(Nothing)
+end

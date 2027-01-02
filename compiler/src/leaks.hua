@@ -103,7 +103,7 @@ rule _peel(prog ast.ProgramAst, id Int) Int
             if _valid(prog, callee)
                 when prog.exprs[callee].kind
                     ast.EField(b, m) =>
-                        if m in ["or", "or_err", "ok_or"] and _valid(prog, b) and not prog.exprs[b].ty.contains("Mod:")
+                        if m in ["or", "or_err", "ok_or", "context"] and _valid(prog, b) and not prog.exprs[b].ty.contains("Mod:")
                             return _peel(prog, b)
                         end
                     _ => return id
@@ -125,7 +125,7 @@ rule _is_result(prog ast.ProgramAst, id Int) Bool
         ast.ECall(callee, _, _) =>
             if _valid(prog, callee)
                 when prog.exprs[callee].kind
-                    ast.EField(_, m) => return m in ["open", "connect", "connect_start", "listen", "accept", "udp_bind", "or_err", "ok_or"]
+                    ast.EField(_, m) => return m in ["open", "connect", "connect_start", "listen", "accept", "udp_bind", "or_err", "ok_or", "context"]
                     _ => return false
                 end
             end

@@ -61,7 +61,7 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "result:default"
         return "0"
     end
-    if key == "result:err"
+    if key == "result:err" or key == "result:msg"
         return "\"err\""
     end
     if key == "core_notes:i" or key == "lists:i" or key == "bytes:i" or key == "time:ms" or key == "ui:ms" or key == "ui:x" or key == "ui:y" or key == "ui:n" or key == "ui:scale" or key == "ui:color" or key == "ui:fg" or key == "ui:bg" or key == "ui:radius" or key in ["ui:x1", "ui:y1", "ui:x2", "ui:y2", "ui:thickness"]
@@ -564,6 +564,8 @@ rule _build_call(chunk Text, raw_call Text) CallBuild
     recv_expr = head
     if chunk == "result" and raw_call.starts_with("x.or_err(")
         recv_expr = "Pass(1).or_err"
+    else if chunk == "result" and raw_call.starts_with("x.context(")
+        recv_expr = "Pass(1).context"
     else if chunk == "json" and raw_call.starts_with("jv.or(")
         recv_expr = "jvo.or"
         params.add("jvo json.Value?")

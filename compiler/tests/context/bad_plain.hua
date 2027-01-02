@@ -1,0 +1,4 @@
+rule twice(n Int) Int fails Text
+    m = n * 2
+    Pass(m.context("reading")?)
+end

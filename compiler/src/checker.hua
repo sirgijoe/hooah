@@ -557,7 +557,7 @@ end
 rule _wrap_ops(kind Text) [Text]
     when kind
         "option" => return ["or(1)", "ok_or(1)", "is_hold", "is_absent", "is_pass", "is_fail"]
-        "result" => return ["or(1)", "or_err(1)", "is_pass", "is_fail", "is_hold", "is_absent"]
+        "result" => return ["or(1)", "or_err(1)", "context(1)", "is_pass", "is_fail", "is_hold", "is_absent"]
         _ => return [Text]()
     end
 end
@@ -2249,6 +2249,42 @@ rule _check_dropped(prog ast.ProgramAst, body [Int], tail Bool, rule_fails Bool,
     prog
 end
 
+// `.context` is a method of a Result, not of a module: `impact.context(..)` calls that module's rule.
+rule cb_is_value(bt Text) Bool
+    not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
+end
+
+rule _check_context(prog ast.ProgramAst, ln Int, base Int, bt Text, args [Int]) ast.ProgramAst
+    if args.len != 1
+        prog.errors.add(f"line {ln}: `.context(msg)` takes one Text, found {args.len} arguments")
+        return prog
+    end
+    at = prog.exprs[args[0]].ty
+    if _known_ty(at) and at != "Text"
+        prog.errors.add(f"line {ln}: argument 1 of `.context` must be Text, found {_ty_show(at)}")
+    end
+    ce = _context_err(prog, base, bt)
+    if ce != "Text" and ce != "?" and ce != "_"
+        prog.errors.add(f"line {ln}: `.context(msg)` puts a message in front of a `Text` error, but this fails with {_ty_show(ce)}; give it a Text error first (`.or_err(msg)`), or handle it with `when`")
+    end
+    prog
+end
+
+// The error type of the Result that `.context(..)` is called on, "?" when it is not known.
+rule _context_err(prog ast.ProgramAst, base Int, bt Text) Text
+    if _top_bang(bt) > 0
+        return _res_side(bt, "Fail")
+    end
+    if bt == "Fail"
+        return _half_ty(prog, base)
+    end
+    et = _call_err_ty(prog, base)
+    if et == ""
+        return "?"
+    end
+    et
+end
+
 // `?` inside an inline rule leaves the inline rule, not the rule it is written in.
 rule _check_try_inline(prog ast.ProgramAst, env Env, inner Int, ln Int) ast.ProgramAst
     if env.cur_err == "" and not _is_opt(env.cur_ret)
@@ -3133,6 +3169,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "opt.or" => return "V"
         "opt.ok_or" => return "ER"
         "opt.or_err" => return "ER"
+        "opt.context" => return "T"
         "sys.print" => return "A"
         "sys.warn" => return "A"
         "sys.exit" => return "I"
@@ -3439,6 +3476,7 @@ rule _fs_sig(name Text) Text
         "temp_folder" => return "T"
         "remove_temp" => return "T"
         "make_runnable" => return "T"
+        "fault_report" => return "T"
         "within" => return "T"
         "append" => return "T,T"
         "exists" => return "T"
@@ -4883,7 +4921,7 @@ rule _cap_effect(cty Text, m Text) Bool
         return false
     end
     if cty == "fs.Files"
-        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "open_write", "open_update", "write_chunk", "seek", "seek_end", "write_from", "set_modified", "temp_file", "temp_folder", "remove_temp"]
+        return m in ["write", "append", "make_dir", "move", "remove", "write_bytes", "copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "fault_report", "open_write", "open_update", "write_chunk", "seek", "seek_end", "write_from", "set_modified", "temp_file", "temp_folder", "remove_temp"]
     end
     if cty == "time.Clock"
         return m == "sleep"
@@ -7378,6 +7416,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     if wrap_k in ["option", "result"] and not _wrap_op_ok(wrap_k, mname, args.len)
                         if mname == "ok_or" and wrap_k == "result"
                             prog.errors.add(f"line {ln}: `.ok_or(e)` is for an Option (`T?`), not a Result (`{_ty_show(bt)}`); a Result already carries its failure: unwrap it with `?`, change the error with `.or_err(e)`, or give a default with `.or(d)`")
+                        else if mname == "context" and wrap_k == "option"
+                            prog.errors.add(f"line {ln}: `.context(..)` is for a Result (`T fails Text`), not an Option (`{_ty_show(bt)}`); turn it into a failure with `.ok_or(msg)?`")
                         else if mname != "or_err"
                             prog.errors.add(f"line {ln}: " + _wrap_msg(prog, base_id, f"`.{mname}`", _op_need(mname), bt))
                         end
@@ -7410,6 +7450,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     end
                     if mname == "or_err" and bt.len > 1 and _is_opt(bt) and not (_top_bang(bt) > 0) and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:")
                         prog.errors.add(f"line {ln}: `.or_err(..)` is for a Result (`T fails E`), not an Option ({bt}); write `.ok_or(e)?` to turn an Option into a failure")
+                    end
+                    if mname == "context" and cb_is_value(bt) and (_top_bang(bt) > 0 or bt in ["Pass", "Fail"] or _yields_result(prog, base_id))
+                        prog = _check_context(prog, ln, base_id, bt, args)
                     end
                     if mname == "or" and args.len == 1 and not bt.starts_with("StdMod:") and not bt.starts_with("UserMod:") and bt != "json.Value"
                         // `.or(d)` on a Result (`T fails E`, or a call the checker types as its payload `T`): the default must be a `T`
@@ -8059,7 +8102,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bytes!fs.Error"
                     else if mname == "realpath" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read")
                         ty = "Text!fs.Error"
-                    else if mname in ["copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "set_modified"] and (bt == "System" or bt == "fs.Files")
+                    else if mname in ["copy", "sync", "write_private", "write_new", "make_private", "make_runnable", "set_modified", "fault_report"] and (bt == "System" or bt == "fs.Files")
                         ty = "Nothing!fs.Error"
                     else if mname == "write_bytes" and (bt == "System" or bt == "fs.Files" or bt == "?")
                         ty = "Nothing!fs.Error"
@@ -8161,6 +8204,27 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                                 ty = or_val
                             end
                         end
+                    else if mname == "context" and cb_is_value(bt) and (_top_bang(bt) > 0 or bt in ["Pass", "Fail"] or _yields_result(prog, base_id))
+                        // always the whole Result type, so `?`, `==` and a dropped value are checked from the type alone
+                        ct = bt
+                        if _top_bang(bt) > 0
+                            ct = _res_side(bt, "Pass")
+                        else if bt == "Pass"
+                            ct = _half_ty(prog, base_id)
+                        else if bt == "Fail"
+                            ct = "?"
+                        end
+                        if not _known_ty(ct)
+                            ct = "_"
+                        end
+                        // a refused error type is left unknown, so `?` does not report it a second time
+                        ce = _context_err(prog, base_id, bt)
+                        if ce in ["Text", "?", "_", ""]
+                            ce = "Text"
+                        else
+                            ce = "_"
+                        end
+                        ty = _res_of(ct, ce)
                     else if mname == "ok_or" or mname == "or_err"
                         ty = _opt_inner(bt)
                         if _is_opt(bt) and _known_ty(bt) and _top_bang(bt) < 0 and args.len == 1 and _known_ty(prog.exprs[args[0]].ty) and _known_ty(ty)
@@ -14630,6 +14694,7 @@ rule builtin_signatures() [Text]
         "`x.or(default)` -> `T`",
         "`x.ok_or(err)` -> `T fails E`",
         "`x.or_err(err)` -> `T fails E`",
+        "`x.context(msg)` -> `T fails Text`",
         "`xs.add(x)` -> `Nothing`",
         "`xs.remove_at(i)` -> `T`",
         "`xs.pop()` -> `T?`",
@@ -14751,6 +14816,7 @@ rule builtin_signatures() [Text]
         "`files.temp_folder(name)` -> `Text fails fs.Error`",
         "`files.remove_temp(p)` -> `Nothing fails fs.Error`",
         "`files.make_runnable(p)` -> `Nothing fails fs.Error`",
+        "`files.fault_report(p)` -> `Nothing fails fs.Error`",
         "`files.exists(p)` -> `Bool`",
         "`files.list(dir)` -> `[Text] fails fs.Error`",
         "`files.make_dir(dir)` -> `Nothing fails fs.Error`",

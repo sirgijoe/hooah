@@ -1,0 +1,4 @@
+rule load(files fs.Files) Text fails fs.Error
+    t = files.read("cfg").context("reading config")?
+    Pass(t)
+end

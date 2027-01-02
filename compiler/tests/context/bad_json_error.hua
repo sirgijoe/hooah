@@ -1,0 +1,4 @@
+rule load(s Text) Int fails json.Error
+    n = json.parse<Int>(s).context("reading config")?
+    Pass(n)
+end

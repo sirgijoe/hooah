@@ -1,0 +1,11 @@
+// the program chooses the file, through a Files capability it holds
+rule pick(xs [Int], i Int) Int
+    xs[i]
+end
+
+rule main(sys) fails fs.Error
+    dir = sys.files.within(sys.args[0])
+    dir.fault_report("crash.txt")?
+    sys.print(Text(pick([1, 2], 9)))
+    Pass(Nothing)
+end

@@ -3021,3 +3021,22 @@ support	compiler/tests/plugins/plugin_generic_cap/plugins/demo/FM-demo.md
 support	compiler/tests/plugins/plugin_generic_cap/plugins/demo/demo.hua
 support	compiler/tests/plugins/plugin_generic_cap/plugins/demo/plugin.json
 pass	compiler/tests/generics/generic_data.hua
+# `.context("msg")` on a Result with a Text error; a typed error is refused
+pass compiler/tests/context/ok.hua
+reject	compiler/tests/context/bad_choice.hua	this fails with Cfg
+reject	compiler/tests/context/bad_module_error.hua	this fails with fs.Error
+reject	compiler/tests/context/bad_json_error.hua	this fails with json.Error
+reject	compiler/tests/context/bad_fail_value.hua	this fails with Cfg
+reject	compiler/tests/context/bad_option.hua	.ok_or(msg)
+reject	compiler/tests/context/bad_plain.hua	`Int` has no method `.context(..)`
+reject	compiler/tests/context/bad_message.hua	argument 1 of `.context` must be Text
+reject	compiler/tests/context/bad_dropped.hua	the failure is dropped
+# fault report to a file: compiler/tests/fault_report/run.sh builds these
+probe compiler/tests/fault_report/env.hua
+probe compiler/tests/fault_report/prog.hua
+probe compiler/tests/fault_report/deep.hua
+probe compiler/tests/fault_report/tail.hua
+probe compiler/tests/fault_report/refused.hua
+support compiler/tests/fault_report/quiet.hua
+reject	compiler/tests/fault_report/bad_read_only.hua	fs.Read
+reject	compiler/tests/context/bad_no_message.hua	takes one Text

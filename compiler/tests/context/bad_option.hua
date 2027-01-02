@@ -1,0 +1,3 @@
+rule first(xs [Int]) Int fails Text
+    Pass(xs.first.context("reading")?)
+end

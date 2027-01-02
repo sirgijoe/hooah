@@ -1,0 +1,9 @@
+rule down(n Int) Int
+    1 + down(n + 1)
+end
+
+rule main(sys) fails fs.Error
+    sys.files.fault_report(sys.args[0])?
+    sys.print(Text(down(0)))
+    Pass(Nothing)
+end

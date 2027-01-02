@@ -5893,7 +5893,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "set_modified" and args.len == 2 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
                         return f"hua_cap_set_modified({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
-                    if mname in ["within", "make_private", "make_runnable"] and args.len == 1 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
+                    if mname in ["within", "make_private", "make_runnable", "fault_report"] and args.len == 1 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
                         return f"hua_cap_{mname}({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname in ["write_private", "write_new"] and args.len == 2 and ctx.prog.exprs[base_id].ty in ["System", "fs.Files"]
@@ -6081,6 +6081,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if mname == "or_err" and args.len == 1
                         return f"hua_or_err({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "context" and args.len == 1 and not ctx.prog.exprs[base_id].ty.contains("Mod:")
+                        return f"hua_context({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "ok_or" and args.len == 1
                         return f"hua_ok_or({be}, {_emit_expr(ctx, args[0])})"

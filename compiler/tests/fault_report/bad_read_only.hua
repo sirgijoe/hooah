@@ -1,0 +1,3 @@
+rule set(files fs.Read) Bool
+    files.fault_report("crash.txt").is_pass
+end

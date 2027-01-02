@@ -1,0 +1,11 @@
+choice Cfg
+    Missing
+end
+
+rule typed() Int fails Cfg
+    Fail(Missing)
+end
+
+rule use_it() Int fails Cfg
+    Pass(typed().context("reading config")?)
+end

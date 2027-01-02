@@ -1,0 +1,78 @@
+// `.context("msg")` on a Result with a Text error: a failure reads "msg: <original>", a success passes through.
+choice Cfg
+    Missing
+end
+
+rule read_n(s Text) Int fails Text
+    if s == ""
+        return Fail("empty")
+    end
+    Pass(Int(s).ok_or("not a number")?)
+end
+
+rule load(s Text) Int fails Text
+    n = read_n(s).context("reading config")?
+    Pass(n + 1)
+end
+
+rule start(s Text) Int fails Text
+    Pass(load(s).context("starting")?)
+end
+
+rule stored(s Text) Text fails Text
+    r = read_n(s)
+    c = r.context("stored")
+    when c
+        Pass(n) => Pass(Text(n))
+        Fail(e) => Pass(e)
+    end
+end
+
+rule after_ok_or(n Int?) Int fails Text
+    Pass(n.ok_or("absent").context("count")?)
+end
+
+rule after_or_err(s Text) Int fails Text
+    Pass(read_n(s).or_err("bad").context("port")?)
+end
+
+rule typed_made_text(ok Bool) Int fails Text
+    Pass(typed(ok).or_err("no file").context("loading")?)
+end
+
+rule typed(ok Bool) Int fails Cfg
+    if ok
+        return Pass(1)
+    end
+    Fail(Missing)
+end
+
+rule with_default(s Text) Int
+    read_n(s).context("x").or(0)
+end
+
+rule message(s Text, what Text) Text
+    when read_n(s).context(f"reading {what}")
+        Pass(_) => "ok"
+        Fail(e) => e
+    end
+end
+
+>> load("1") == Pass(2)
+>> load("") == Fail("reading config: empty")
+>> load("z") == Fail("reading config: not a number")
+>> start("") == Fail("starting: reading config: empty")
+>> stored("7") == Pass("7")
+>> stored("") == Pass("stored: empty")
+>> after_ok_or(Hold(3)) == Pass(3)
+>> after_ok_or(Absent) == Fail("count: absent")
+>> after_or_err("") == Fail("port: bad")
+>> typed_made_text(false) == Fail("loading: no file")
+>> with_default("") == 0
+>> with_default("5") == 5
+>> message("", "port") == "reading port: empty"
+>> message("1", "port") == "ok"
+>> Pass(1).context("a") == Pass(1)
+>> Fail("b").context("a") == Fail("a: b")
+>> read_n("").context("a").context("b") == Fail("b: a: empty")
+>> read_n("").context("") == Fail(": empty")

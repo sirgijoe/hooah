@@ -309,6 +309,9 @@ static void case_free(size_t mark) {
 
 static void copy_stats(void);
 static void fr_cleanup(void);
+static char* g_fault_file = NULL;
+static HuaVal g_fault_cap, g_fault_path;   /* zeroed: tag HUA_NOTHING */
+static FILE* rt_fopen(const char* path, const char* mode);
 static void data_pool_drain(void);
 void hua_rt_check_leaks(void) {
     hua_rt_jobs_shutdown();
@@ -322,6 +325,9 @@ void hua_rt_check_leaks(void) {
         g_temp_cap = 0;
     }
 #ifdef HUA_LEAK_CHECK
+    hua_set(&g_fault_cap, hua_nothing());
+    hua_set(&g_fault_path, hua_nothing());
+    free(g_fault_file);
     fr_cleanup();   /* a file still open on a fake holds that fake */
     int64_t leaked = g_live_allocs - g_immortal_allocs;
     if (leaked != 0) {
@@ -343,6 +349,7 @@ int32_t hua_rule_line[HUA_MAX_DEPTH + 1];
 char* hua_stack_floor = NULL;
 
 static void depth_trace_exit(void);
+static void fault_report(const char* code, const char* msg);
 void hua_depth_fault(void) {
     if (hua_test_jmp) {   /* group 18: inside a `>>` example this ends only the example, as a FAIL line naming it (was: the whole test run stopped) */
         char m[200];
@@ -351,6 +358,7 @@ void hua_depth_fault(void) {
     }
     hua_stack_floor = NULL;   /* the trace below needs a little stack */
     fprintf(stderr, "fault[R815]: recursion too deep (more than %d nested rule calls, a large rule counts for several, or the stack is full)\n", HUA_MAX_DEPTH);
+    fault_report("R815", "recursion too deep (nested rule calls, or the stack is full)");
     depth_trace_exit();
 }
 
@@ -369,6 +377,7 @@ void hua_tail_fault(void) {
     }
     hua_stack_floor = NULL;
     fprintf(stderr, "fault[R815]: recursion too deep (more than %d calls in a row of a rule that ends by calling itself)\n", HUA_MAX_TAIL);
+    fault_report("R815", "recursion too deep (calls in a row of a rule that ends by calling itself)");
     depth_trace_exit();
 }
 
@@ -508,7 +517,43 @@ void hua_fault(const char* code, const char* msg) {
     char where[640];
     fault_where(where, sizeof where);
     if (where[0]) fprintf(stderr, "  %s\n", where);
+    fault_report(code, msg);
     exit(1);
+}
+
+/* Fault report to a file: the user's (HUA_FAULT_FILE, read once at start so the program cannot set it for itself) and the one the
+   program chose with `files.fault_report(path)`. That one is written by the capability's own append, so every check it makes
+   (inside its folder, no link that leads out) is made again at the fault. Reports are added to the end. */
+
+HuaVal hua_cap_fault_report(HuaVal cap, HuaVal path) {
+    HuaVal r = hua_cap_append(cap, path, hua_text(""));   /* refuses now what it would refuse later; makes the file */
+    /* a `>>` example or a fuzz case writes no report, and its values do not outlive it */
+    if (r.tag == HUA_RES && r.as.res.ok && !hua_test_jmp && !hua_fuzz_jmp) {
+        hua_set(&g_fault_cap, cap);
+        hua_set(&g_fault_path, path);
+    }
+    return r;
+}
+
+static void fault_report(const char* code, const char* msg) {
+    static bool busy = false;   /* a fault while writing the report does not write another */
+    if (busy || (!g_fault_file && g_fault_cap.tag == HUA_NOTHING)) return;
+    busy = true;
+    char where[640], when[32], text[1400];
+    fault_where(where, sizeof where);
+    time_t now = time(NULL);
+    struct tm* tm = gmtime(&now);
+    if (!tm || !strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ", tm)) snprintf(when, sizeof when, "unknown");
+    snprintf(text, sizeof text, "hooah fault report\ntime: %s\nfault[%s]: %.500s\n  %s\n", when, code, msg, where);
+    if (g_fault_file) {
+        FILE* f = rt_fopen(g_fault_file, "ab");
+        if (f) { fputs(text, f); fclose(f); }
+        else fprintf(stderr, "  (cannot write the fault report to HUA_FAULT_FILE)\n");
+    }
+    if (g_fault_cap.tag != HUA_NOTHING) {
+        HuaVal r = hua_cap_append(g_fault_cap, g_fault_path, hua_text(text));
+        if (r.tag == HUA_RES && !r.as.res.ok) fprintf(stderr, "  (cannot write the fault report to the file the program chose)\n");
+    }
 }
 
 void hua_fuzz_begin(void) {
@@ -3372,6 +3417,15 @@ HuaVal hua_or_err(HuaVal r, HuaVal e) {
     return hua_fail(e);
 }
 
+/* `.context(msg)`: a failure becomes "msg: <its Text>", a success passes through. */
+HuaVal hua_context(HuaVal r, HuaVal msg) {
+    if (r.tag == HUA_RES && r.as.res.ok) return hua_pass(*r.as.res.val);
+    if (r.tag != HUA_RES) hua_tag_fault("a result", r);
+    NEED_TEXT(msg);
+    NEED_TEXT(*r.as.res.val);
+    return hua_fail(hua_text_cat(hua_text_cat(msg, hua_text(": ")), *r.as.res.val));
+}
+
 HuaVal hua_ok_or(HuaVal o, HuaVal e) {
     if (o.tag == HUA_OPT && o.as.opt.has) return hua_pass(*o.as.opt.inner);
     return hua_fail(e);
@@ -3870,6 +3924,13 @@ static void tmp_at_exit(void);
 void hua_sys_init(int argc, char** argv) {
     atexit(tmp_at_exit);   /* first in, so it runs last: files are closed by then */
     hua_stack_init();
+#ifdef _WIN32
+    const wchar_t* ff = _wgetenv(L"HUA_FAULT_FILE");
+    if (ff && *ff) g_fault_file = rt_utf8_malloc(ff);
+#else
+    const char* ff = getenv("HUA_FAULT_FILE");
+    if (ff && *ff) g_fault_file = strdup(ff);
+#endif
     g_argc = argc;
     g_argv = argv;
 #ifndef _WIN32
