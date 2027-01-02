@@ -1,0 +1,21 @@
+// inside a result
+rule quiet()
+    _ = 0
+end
+
+rule plain() [rule()]
+    [() => quiet()]
+end
+
+rule go(rs [rule()])
+    each r from rs
+        r()
+    end
+end
+
+rule main(sys)
+    out = sys.out
+    act = () => out.print("x")
+    x = [Pass(plain()), Pass([act])]
+    go(x[1].or(plain()))
+end

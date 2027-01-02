@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "caphand",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "caphand"
+  ],
+  "fm": "FM-caphand.md",
+  "fake": "",
+  "files": {
+    "caphand.hua": "sha256:beaf1c145a6275e16023edfb82644b729f4a80136390ec228831de8d155204ba",
+    "FM-caphand.md": "sha256:783c66a600f62de4171d613d699c1a1c568da3f39c041a6051ec60537f0dd561"
+  }
+}

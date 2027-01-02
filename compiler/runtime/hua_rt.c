@@ -533,6 +533,7 @@ void hua_fault(const char* code, const char* msg) {
    (inside its folder, no link that leads out) is made again at the fault. Reports are added to the end. */
 
 HuaVal hua_cap_fault_report(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     HuaVal r = hua_cap_append(cap, path, hua_text(""));   /* refuses now what it would refuse later; makes the file */
     /* a `>>` example or a fuzz case writes no report, and its values do not outlive it */
     if (r.tag == HUA_RES && r.as.res.ok && !hua_test_jmp && !hua_fuzz_jmp) {
@@ -750,6 +751,19 @@ HuaVal hua_cell_set(HuaVal c, HuaVal v) {
 void hua_tag_fault(const char* want, HuaVal got) {
     char msg[160];
     snprintf(msg, sizeof msg, "expected %s, found %s", want, tag_kind_name(got));
+    hua_fault("R813", msg);
+}
+
+/* A capability method works only on a capability of its own kind. The checker says so first; a value that got past it stops here. */
+static const char* cap_kind_name(int kind) {
+    static const char* const names[] = {"", "io.Out", "fs.Files", "time.Clock", "rand.Source", "ai.Model", "http.Client", "proc.Runner", "jobs.Runner", "dialogs.Picker",
+        "net.Net", "signal.Watch", "env.Env", "keyring.Keyring", "ui.Ui", "event.Loop", "sound.Out", "sound.Mic", "sound.Midi", "local.Local"};
+    return kind > 0 && kind < (int)(sizeof names / sizeof *names) ? names[kind] : "another capability";
+}
+void hua_cap_need(HuaVal v, HuaCapKind kind) {
+    if (v.tag == HUA_CAP && v.as.cap && v.as.cap->kind == kind) return;
+    char msg[96];
+    snprintf(msg, sizeof msg, "expected %s, found %s", cap_kind_name(kind), v.tag == HUA_CAP && v.as.cap ? cap_kind_name(v.as.cap->kind) : tag_kind_name(v));
     hua_fault("R813", msg);
 }
 
@@ -4593,6 +4607,7 @@ HuaVal hua_io_fake_out(void) {
 /* out.write_bytes(b): the bytes go to standard output exactly as they are (no newline added, no text conversion; Windows
    standard output is already in binary mode, see hua_sys_init). On a fake, they are kept for out.written. */
 void hua_cap_out_write_bytes(HuaVal cap, HuaVal b) {
+    hua_cap_need(cap, CAP_OUT);
     NEED_BYTES(b);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_written) {
         HuaVal joined = hua_bytes_concat(*cap.as.cap->fake_written, b);
@@ -4606,6 +4621,7 @@ void hua_cap_out_write_bytes(HuaVal cap, HuaVal b) {
 }
 
 HuaVal hua_cap_written(HuaVal cap) {
+    hua_cap_need(cap, CAP_OUT);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_written) return *cap.as.cap->fake_written;
     return hua_bytes_n("", 0);
 }
@@ -4626,6 +4642,7 @@ static void fake_out_add(HuaVal* kept, HuaVal v) {
 }
 
 void hua_cap_print(HuaVal cap, HuaVal v) {
+    hua_cap_need(cap, CAP_OUT);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_printed) {
         hua_sys_print(v);
         return;
@@ -4634,6 +4651,7 @@ void hua_cap_print(HuaVal cap, HuaVal v) {
 }
 
 void hua_cap_warn(HuaVal cap, HuaVal v) {
+    hua_cap_need(cap, CAP_OUT);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_printed) {
         hua_sys_warn(v);
         return;
@@ -4642,11 +4660,13 @@ void hua_cap_warn(HuaVal cap, HuaVal v) {
 }
 
 HuaVal hua_cap_printed(HuaVal cap) {
+    if (cap.tag != HUA_CAP || cap.as.cap->kind != CAP_MODEL) hua_cap_need(cap, CAP_OUT);   /* `m.asked` of an ai.Model keeps its prompts in the same list */
     if (cap.tag == HUA_CAP && cap.as.cap->fake_printed) return hua_clone(*cap.as.cap->fake_printed);
     return hua_list_new();
 }
 
 HuaVal hua_cap_warned(HuaVal cap) {
+    hua_cap_need(cap, CAP_OUT);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_printed) return hua_clone(*cap.as.cap->fake_headers);
     return hua_list_new();
 }
@@ -5655,8 +5675,8 @@ static HuaVal fs_denied(HuaVal path) {
 }
 
 HuaVal hua_cap_read(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
-    if (cap.tag != HUA_CAP) return hua_sys_read(path);
     if (cap_confined(cap)) return cf_read(cap, path, false);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
@@ -5666,8 +5686,8 @@ HuaVal hua_cap_read(HuaVal cap, HuaVal path) {
 }
 
 HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
-    if (cap.tag != HUA_CAP) return hua_sys_write(path, content);
     if (cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
         const char* fn[1] = { "path" };
@@ -5682,8 +5702,8 @@ HuaVal hua_cap_write(HuaVal cap, HuaVal path, HuaVal content) {
 }
 
 HuaVal hua_cap_read_bytes(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
-    if (cap.tag != HUA_CAP) return sys_read_impl(path, path, true);
     if (cap_confined(cap)) return cf_read(cap, path, true);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
@@ -5693,9 +5713,9 @@ HuaVal hua_cap_read_bytes(HuaVal cap, HuaVal path) {
 }
 
 HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     NEED_BYTES(content);
-    if (cap.tag != HUA_CAP) return sys_write_raw(path, content.as.y->data, (size_t)content.as.y->len, path);
     if (cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
         const char* fn[1] = { "path" };
@@ -5710,8 +5730,8 @@ HuaVal hua_cap_write_bytes(HuaVal cap, HuaVal path, HuaVal content) {
 }
 
 HuaVal hua_cap_exists(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     if (fs_bad_name(cap, path)) return hua_bool(false);
-    if (cap.tag != HUA_CAP) return hua_fs_exists(path);
     if (cap_confined(cap)) {
         CfSt st;
         return hua_bool(cf_what(cap, path.as.t, &st) && !st.dir);
@@ -5757,8 +5777,8 @@ static HuaVal cap_narrow(HuaVal cap, HuaVal dir, bool read_only) {
     return v;
 }
 
-HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir) { return cap_narrow(cap, dir, true); }
-HuaVal hua_cap_within(HuaVal cap, HuaVal dir) { return cap_narrow(cap, dir, false); }
+HuaVal hua_cap_read_only(HuaVal cap, HuaVal dir) { hua_cap_need(cap, CAP_FILES); return cap_narrow(cap, dir, true); }
+HuaVal hua_cap_within(HuaVal cap, HuaVal dir) { hua_cap_need(cap, CAP_FILES); return cap_narrow(cap, dir, false); }
 
 /* The names inside a real folder (not the folder itself or its parent), sorted. */
 static HuaVal list_real_dir(const char* d, HuaVal orig) {
@@ -5812,6 +5832,7 @@ static HuaVal list_real_dir(const char* d, HuaVal orig) {
 }
 
 HuaVal hua_cap_list(HuaVal cap, HuaVal dir) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, dir);
     HuaVal names = hua_list_new();
     if (cap_confined(cap)) return cf_names(cap, dir);
@@ -6103,6 +6124,7 @@ static HuaVal real_move(const char* s, const char* d, HuaVal orig) {
 }
 
 HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
@@ -6111,7 +6133,6 @@ HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
     }
     NEED_TEXT(content);
     size_t n = strlen(content.as.t);
-    if (cap.tag != HUA_CAP) return sys_put_raw(path, content.as.t, n, path, true);
     if (cap_confined(cap)) return cf_write(cap, path, content.as.t, n, true);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
@@ -6123,13 +6144,13 @@ HuaVal hua_cap_append(HuaVal cap, HuaVal path, HuaVal content) {
 /* append_text: real append (never rewrites the file), parent folders are made, flushed to the OS on every call so a crash
    loses nothing already written. A fake disk behaves like append. */
 HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
         const char* fn[1] = { "path" };
         return hua_fail(hua_data("fs.Denied", 1, 1, fn, fv, NULL));
     }
-    if (cap.tag != HUA_CAP) return hua_cap_append(cap, path, content);
     if (cap_confined(cap)) return hua_cap_append(cap, path, content);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
@@ -6164,6 +6185,7 @@ HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content) {
 }
 
 HuaVal hua_cap_remove(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { path };
@@ -6184,6 +6206,7 @@ HuaVal hua_cap_remove(HuaVal cap, HuaVal path) {
 }
 
 HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, src);
     WIN_NAME(cap, dst);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
@@ -6210,6 +6233,7 @@ HuaVal hua_cap_move(HuaVal cap, HuaVal src, HuaVal dst) {
 }
 
 HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, src);
     WIN_NAME(cap, dst);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
@@ -6239,6 +6263,7 @@ HuaVal hua_cap_replace(HuaVal cap, HuaVal src, HuaVal dst) {
 }
 
 HuaVal hua_cap_make_dir(HuaVal cap, HuaVal dir) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, dir);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { dir };
@@ -6353,13 +6378,17 @@ HuaVal hua_time_fake_clock(int64_t ms) {
     return v;
 }
 
-int64_t hua_clock_now_ms(HuaVal cap) {
-    if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_ms;
+static int64_t real_now_ms(void) {
     struct timespec ts;
     if (timespec_get(&ts, TIME_UTC) == TIME_UTC) {
         return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
     }
     return (int64_t)time(NULL) * 1000LL;
+}
+
+int64_t hua_clock_now_ms(HuaVal cap) {
+    hua_cap_need(cap, CAP_CLOCK);
+    return cap.as.cap->has_fake_ms ? cap.as.cap->fake_ms : real_now_ms();
 }
 
 /* clock.mono_ms(): milliseconds on a clock that only moves forward (never set back by a clock change); the zero point is
@@ -6382,10 +6411,12 @@ static int64_t rt_mono_us(void) {
 #endif
 }
 int64_t hua_clock_mono_ms(HuaVal cap) {
+    hua_cap_need(cap, CAP_CLOCK);
     if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return cap.as.cap->fake_mono;
     return rt_mono_us() / 1000;
 }
 int64_t hua_clock_mono_us(HuaVal cap) {
+    hua_cap_need(cap, CAP_CLOCK);
     if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return hua_imul(cap.as.cap->fake_mono, 1000);
     return rt_mono_us();
 }
@@ -6453,6 +6484,7 @@ static void rt_wait_us(int64_t us, int wake) {
 /* clock.sleep(ms): a real clock waits (console and Joe programs only, never inside a window loop); a fake clock
    moves its time forward and returns at once. Negative values count as 0. */
 void hua_clock_sleep(HuaVal cap, int64_t ms) {
+    hua_cap_need(cap, CAP_CLOCK);
     if (ms < 0) ms = 0;
     if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) { cap.as.cap->fake_ms = hua_iadd(cap.as.cap->fake_ms, ms); cap.as.cap->fake_mono = hua_iadd(cap.as.cap->fake_mono, ms); return; }
     if (ms == 0 || rt_nap(ms)) return;
@@ -6481,7 +6513,7 @@ static int64_t g_ui_tick_next = 0;
 
 void hua_ui_tick(int64_t ms) {
     g_ui_tick_ms = ms > 0 ? ms : 0;
-    g_ui_tick_next = g_ui_tick_ms > 0 ? hua_clock_now_ms(hua_nothing()) + g_ui_tick_ms : 0;
+    g_ui_tick_next = g_ui_tick_ms > 0 ? real_now_ms() + g_ui_tick_ms : 0;
 }
 
 int hua_ui_tick_poll(int64_t now_ms, int ring_empty) {
@@ -6494,6 +6526,7 @@ int hua_ui_tick_poll(int64_t now_ms, int ring_empty) {
 /* Minutes this PC's local time is ahead of Zulu at the given instant (negative = behind), daylight saving included.
    A fake clock has no time zone, so it answers 0. */
 int64_t hua_clock_offset_min(HuaVal cap, int64_t ms) {
+    hua_cap_need(cap, CAP_CLOCK);
     if (cap.tag == HUA_CAP && cap.as.cap->has_fake_ms) return 0;
 #ifdef _WIN32
     ULARGE_INTEGER u;
@@ -6584,6 +6617,7 @@ static uint64_t rand_u64(HuaVal cap) {
 }
 
 int64_t hua_rand_int(HuaVal cap, int64_t lo, int64_t hi) {
+    hua_cap_need(cap, CAP_RAND);
     if (lo > hi) hua_fault("R809", "invalid random range");
     /* all arithmetic in unsigned values: hi - lo can exceed the signed range (full-range rng.int is not UB) */
     uint64_t span = (uint64_t)hi - (uint64_t)lo + 1ULL;
@@ -6596,11 +6630,13 @@ int64_t hua_rand_int(HuaVal cap, int64_t lo, int64_t hi) {
 }
 
 double hua_rand_float(HuaVal cap) {
+    hua_cap_need(cap, CAP_RAND);
     uint64_t r = rand_u64(cap) >> 11;
     return (double)r / 9007199254740992.0;
 }
 
 HuaVal hua_rand_pick(HuaVal cap, HuaVal list) {
+    hua_cap_need(cap, CAP_RAND);
     int64_t len = hua_list_len(list);
     if (len == 0) return hua_absent();
     int64_t idx = hua_rand_int(cap, 0, len - 1);
@@ -6611,6 +6647,7 @@ HuaVal hua_rand_pick(HuaVal cap, HuaVal list) {
    draws of its seeded stream, 8 bytes each, low byte first, so the same seed gives the same bytes on every system. */
 #define HUA_RAND_BYTES_MAX 67108864
 HuaVal hua_rand_bytes(HuaVal cap, int64_t n) {
+    hua_cap_need(cap, CAP_RAND);
     if (n < 0) hua_fault("R814", "rng.bytes needs n of 0 or more");
     if (n > HUA_RAND_BYTES_MAX) hua_fault("R809", "too many random bytes (rng.bytes above 67108864)");
     uint8_t* buf = (uint8_t*)xmalloc((size_t)n + 1);
@@ -7678,6 +7715,7 @@ HuaVal hua_map_remove(HuaVal* m, HuaVal k) {
 }
 
 HuaVal hua_rand_shuffled(HuaVal cap, HuaVal list) {
+    hua_cap_need(cap, CAP_RAND);
     HuaVal out = hua_list_new();
     if (list.tag != HUA_LIST || !list.as.l) return out;
     for (int64_t i = 0; i < list.as.l->len; i++) hua_list_add(&out, list.as.l->items[i]);
@@ -7697,8 +7735,8 @@ static void rand_secret(HuaVal cap) {
     if (!cap.as.cap->rng_real)
         hua_fault("R811", "a secret needs the operating system's random source (sys.random); this source is rand.fake, whose numbers can be guessed");
 }
-HuaVal hua_rand_secret_bytes(HuaVal cap, int64_t n) { rand_secret(cap); return hua_rand_bytes(cap, n); }
-int64_t hua_rand_secret_int(HuaVal cap, int64_t lo, int64_t hi) { rand_secret(cap); return hua_rand_int(cap, lo, hi); }
+HuaVal hua_rand_secret_bytes(HuaVal cap, int64_t n) { hua_cap_need(cap, CAP_RAND); rand_secret(cap); return hua_rand_bytes(cap, n); }
+int64_t hua_rand_secret_int(HuaVal cap, int64_t lo, int64_t hi) { hua_cap_need(cap, CAP_RAND); rand_secret(cap); return hua_rand_int(cap, lo, hi); }
 
 HuaVal hua_sys_model(void) {
     return make_cap(CAP_MODEL);
@@ -7734,6 +7772,7 @@ static HuaVal ai_big_reply(HuaVal v, const char* tn, HuaVal raw);
      Int, Float, Bool, [T], {K: V}, a data type   the reply must be JSON of that kind
    anything else is ai.BadReply(reason, reply), never a crash; no reply left is ai.Unavailable. */
 HuaVal hua_ai_ask(HuaVal cap, HuaVal prompt, const char* expect_kind, int64_t nvariants, ...) {
+    hua_cap_need(cap, CAP_MODEL);
     ai_record_prompt(cap, prompt);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_replies ||
         cap.as.cap->reply_idx >= hua_list_len(*cap.as.cap->fake_replies)) {
@@ -8566,6 +8605,7 @@ static HuaVal ai_big_reply(HuaVal v, const char* tn, HuaVal raw) {
 
 /* model.ask<Record>: the (fake) reply is JSON and is checked against the record exactly like json.parse<T>. */
 HuaVal hua_ai_ask_as(HuaVal cap, HuaVal prompt, const char* type_text, const char* scope, const char* defs) {
+    hua_cap_need(cap, CAP_MODEL);
     ai_record_prompt(cap, prompt);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_replies ||
         cap.as.cap->reply_idx >= hua_list_len(*cap.as.cap->fake_replies)) {
@@ -9277,7 +9317,7 @@ static int64_t ui_move_due(const PxMove* m, int64_t now_ms, int64_t best) {
 }
 static int64_t ui_tick_due(void) {
     if (g_ui_tick_ms <= 0) return -1;
-    int64_t left = (g_ui_tick_next - hua_clock_now_ms(hua_nothing())) * 1000;
+    int64_t left = (g_ui_tick_next - real_now_ms()) * 1000;
     return left < 0 ? 0 : left;
 }
 
@@ -10554,7 +10594,8 @@ static void px_new_fake(HuaCap* cap) {
 }
 
 static void px_use(HuaVal ui) {
-    if (!g_px_fake || ui.tag != HUA_CAP) return;
+    hua_cap_need(ui, CAP_UI);
+    if (!g_px_fake) return;
     PxFake* s = ui.as.cap->is_fake ? (PxFake*)ui.as.cap->ptr : g_px_newest;
     if (!s || s == g_px_owner) return;
     if (g_px_owner) px_park(g_px_owner);
@@ -11857,7 +11898,7 @@ static bool ui_take(char ev[PX_EV_LEN]) {
     }
     px_unlock();
     if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
-    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) { strcpy(ev, "tick"); return true; }
+    if (hua_ui_tick_poll(real_now_ms(), 1)) { strcpy(ev, "tick"); return true; }
     return false;
 }
 
@@ -12258,7 +12299,7 @@ static bool ui_take(char ev[PX_EV_LEN]) {
         if (g_sw[i].open && hua_px_event_count() == 0 && hua_px_move_flush(&g_sw[i].mv, now, 0, ev, PX_EV_LEN)) sw_push(i, ev, g_sw_mods);
     }
     if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
-    if (hua_ui_tick_poll(hua_clock_now_ms(hua_nothing()), 1)) { strcpy(ev, "tick"); return true; }
+    if (hua_ui_tick_poll(real_now_ms(), 1)) { strcpy(ev, "tick"); return true; }
     return false;
 }
 
@@ -14451,6 +14492,7 @@ HuaVal hua_env_fake(HuaVal vars) {
 }
 
 HuaVal hua_env_get(HuaVal cap, HuaVal name) {
+    hua_cap_need(cap, CAP_ENV);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_env) {
         HuaVal o = hua_map_get(*cap.as.cap->fake_env, name);
         if (o.as.opt.has) return hua_hold(hua_to_text(*o.as.opt.inner));
@@ -14589,6 +14631,7 @@ static void hua_map_set_all(HuaVal* into, HuaVal from) {
    names (runner.env), nothing is launched. A name that is empty or holds "=" makes every call on that runner fail
    (run / run_args: Fail("proc: bad environment name"), start / start_rw: id 0). */
 HuaVal hua_proc_with_env(HuaVal cap, HuaVal over) {
+    hua_cap_need(cap, CAP_PROC);
     HuaVal v = make_cap(CAP_PROC);
     if (cap.tag == HUA_CAP) {
         HuaCap* c = cap.as.cap;
@@ -14617,6 +14660,7 @@ HuaVal hua_proc_with_env(HuaVal cap, HuaVal over) {
 
 /* runner.with_only_env(vars): the child's environment is exactly these names; nothing of the parent's is passed on. */
 HuaVal hua_proc_with_only_env(HuaVal cap, HuaVal only) {
+    hua_cap_need(cap, CAP_PROC);
     HuaVal v = hua_proc_with_env(cap, hua_nothing());
     v.as.cap->proc_env_only = true;
     HuaVal ks = hua_map_keys(*v.as.cap->proc_env);   /* what an earlier with_env added goes too */
@@ -14627,6 +14671,7 @@ HuaVal hua_proc_with_only_env(HuaVal cap, HuaVal only) {
 
 /* runner.env -> {Text: Text}: the names this runner adds to its children's environment (empty for a plain runner) */
 HuaVal hua_proc_env(HuaVal cap) {
+    hua_cap_need(cap, CAP_PROC);
     if (cap.tag == HUA_CAP && cap.as.cap->proc_env) return hua_clone(*cap.as.cap->proc_env);
     return hua_map_new();
 }
@@ -14736,6 +14781,7 @@ static void proc_envp_free(char** envp) {
 #endif
 
 HuaVal hua_proc_run(HuaVal cap, HuaVal cmd) {
+    hua_cap_need(cap, CAP_PROC);
     const char* cstr = (cmd.tag == HUA_TEXT && cmd.as.t) ? cmd.as.t : "";
     if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
         HuaVal opt = hua_map_get(*cap.as.cap->fake_procs, cmd);
@@ -15332,6 +15378,7 @@ static void pw_tell(int64_t pid, int64_t born) {
 #endif
 
 HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms) {
+    hua_cap_need(cap, CAP_PROC);
     const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
     int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
     int64_t tmo = (timeout_ms.tag == HUA_INT) ? timeout_ms.as.i : 0;
@@ -15933,8 +15980,8 @@ static HuaVal proc_start_impl(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd, b
     return hua_int((s->gen << PS_ID_BITS) | (slot + 1));
 }
 
-HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, false); }
-HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { return proc_start_impl(cap, exe, args, cwd, true); }
+HuaVal hua_proc_start(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { hua_cap_need(cap, CAP_PROC); return proc_start_impl(cap, exe, args, cwd, false); }
+HuaVal hua_proc_start_rw(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) { hua_cap_need(cap, CAP_PROC); return proc_start_impl(cap, exe, args, cwd, true); }
 
 /* ---------------------------------------------------------------- proc: programs that outlive ours (start_detached / adopt)
    start_detached gives a token that names the process for good: its id and when it started (Linux: and which start of the system).
@@ -16123,6 +16170,7 @@ static void ad_no_room(void) { hua_fault("R809", "out of memory"); }
 static void ad_unknown(void) { hua_fault("R809", "proc: cannot tell whether the program runs (the system has no file handle or memory left)"); }
 
 HuaVal hua_proc_adopt(HuaVal cap, HuaVal token) {
+    hua_cap_need(cap, CAP_PROC);
     const char* t = (token.tag == HUA_TEXT && token.as.t) ? token.as.t : "";
     HuaVal id;
     if (cap.tag == HUA_CAP && cap.as.cap->fake_procs) {
@@ -16216,6 +16264,7 @@ static bool open_has_program(const wchar_t* w) {
 }
 #endif
 HuaVal hua_proc_open_default(HuaVal cap, HuaVal target) {
+    hua_cap_need(cap, CAP_PROC);
     NEED_TEXT(target);
     const char* t = (target.tag == HUA_TEXT && target.as.t) ? target.as.t : "";
     if (!t[0]) return hua_fail(hua_text("open: nothing named"));
@@ -16292,6 +16341,7 @@ HuaVal hua_proc_open_default(HuaVal cap, HuaVal target) {
 }
 
 HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) {
+    hua_cap_need(cap, CAP_PROC);
     const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
     const char* wd = (cwd.tag == HUA_TEXT && cwd.as.t) ? cwd.as.t : "";
     int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
@@ -16402,6 +16452,7 @@ HuaVal hua_proc_start_detached(HuaVal cap, HuaVal exe, HuaVal args, HuaVal cwd) 
 }
 
 HuaVal hua_proc_poll(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s || s->adopted) return hua_text("");
@@ -16419,6 +16470,7 @@ static int64_t rb_max(HuaVal max);
 static int64_t rb_end(HuaVal ms);
 static int rb_left(int64_t end, int most);
 HuaVal hua_proc_read_bytes(HuaVal cap, HuaVal id, HuaVal max, HuaVal ms) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     size_t want = (size_t)rb_max(max);
     int64_t end = rb_end(ms);
@@ -16473,6 +16525,7 @@ static void ps_wait_data(PsSlot* s) {
    then the last line that had no newline, and after that Absent for good. An unknown or closed id is Absent. A line longer than
    8 MB is given in 8 MB pieces. On a fake, the lines of its answer one at a time. */
 HuaVal hua_proc_read_line(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s || s->adopted) return hua_absent();
@@ -16506,6 +16559,7 @@ HuaVal hua_proc_read_line(HuaVal cap, HuaVal id) {
 /* proc.wait(id) -> Int?: waits for the program to end and gives its exit code; Absent for an unknown id, a program that was
    killed and an adopted one (waited for all the same). Output nobody has read yet stays for read_line (up to 8 MB; beyond that it is dropped so the program never blocks). */
 HuaVal hua_proc_wait(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s) return hua_absent();
@@ -16529,6 +16583,7 @@ HuaVal hua_proc_wait(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_proc_state(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s) {
@@ -16546,6 +16601,7 @@ HuaVal hua_proc_state(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_proc_kill(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (s && s->adopted) ad_kill(s);
@@ -16557,6 +16613,7 @@ HuaVal hua_proc_kill(HuaVal cap, HuaVal id) {
    the reasons of Ctrl-C, SIGTERM for the others, to the program and what it started. Windows: the event the program made in sig_install;
    a program without one is ended at once, as Ctrl-Break ends it. A fake ends with its code. */
 HuaVal hua_proc_ask_stop(HuaVal cap, HuaVal id, HuaVal reason) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s || s->adopted) return hua_nothing();
@@ -16579,6 +16636,7 @@ HuaVal hua_proc_ask_stop(HuaVal cap, HuaVal id, HuaVal reason) {
 }
 
 HuaVal hua_proc_close(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (s) ps_release(s);
@@ -16616,6 +16674,7 @@ static void proc_data_of(HuaVal v, const char** p, size_t* n) {
 }
 
 HuaVal hua_proc_write(HuaVal cap, HuaVal id, HuaVal data) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s) return hua_fail(hua_text("proc: no such process"));
@@ -16703,6 +16762,7 @@ HuaVal hua_proc_write(HuaVal cap, HuaVal id, HuaVal data) {
 }
 
 HuaVal hua_proc_close_input(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_PROC);
     (void)cap;
     PsSlot* s = ps_get(id);
     if (!s || !s->rw || s->in_closed) return hua_nothing();
@@ -16823,14 +16883,16 @@ static int sig_get(HuaVal cap) {
     return (int)g_sig_which;
 }
 
-HuaVal hua_signal_requested(HuaVal cap) { return hua_bool(sig_get(cap) != 0); }
+HuaVal hua_signal_requested(HuaVal cap) { hua_cap_need(cap, CAP_SIGNAL); return hua_bool(sig_get(cap) != 0); }
 
 HuaVal hua_signal_reason(HuaVal cap) {
+    hua_cap_need(cap, CAP_SIGNAL);
     int w = sig_get(cap);
     return hua_text(g_sig_names[(w >= 0 && w <= 6) ? w : 6]);
 }
 
 HuaVal hua_signal_wait(HuaVal cap, HuaVal ms) {
+    hua_cap_need(cap, CAP_SIGNAL);
     int64_t t = (ms.tag == HUA_INT) ? ms.as.i : 0;
     int64_t t0 = rt_mono_ms();
     for (;;) {
@@ -16849,6 +16911,7 @@ static int usr_index(const char* nm) {
 
 /* true: the system can send it to this program (a fake says true everywhere, so tests run the same) */
 HuaVal hua_signal_catch(HuaVal cap, HuaVal name) {
+    hua_cap_need(cap, CAP_SIGNAL);
     int i = usr_index((name.tag == HUA_TEXT && name.as.t) ? name.as.t : "");
     if (i < 0) hua_fault("R814", "signal catch: the name is SIGHUP, SIGUSR1 or SIGUSR2");
     if (cap.tag == HUA_CAP && cap.as.cap->is_fake) { cap.as.cap->sig_caught |= 1 << i; return hua_bool(true); }
@@ -16874,6 +16937,7 @@ static int usr_pending(const HuaVal* watch) {
 }
 
 HuaVal hua_signal_trigger(HuaVal cap, HuaVal name) {
+    hua_cap_need(cap, CAP_SIGNAL);
     const char* nm = (name.tag == HUA_TEXT && name.as.t) ? name.as.t : "";
     int w = 6;
     int u = usr_index(nm);
@@ -17202,10 +17266,11 @@ static HuaVal fw_open(HuaVal cap, HuaVal path, bool update) {
     return hua_pass(hua_int((s->gen << FR_ID_BITS) | (slot + 1)));
 }
 
-HuaVal hua_cap_open_write(HuaVal cap, HuaVal path) { return fw_open(cap, path, false); }
-HuaVal hua_cap_open_update(HuaVal cap, HuaVal path) { return fw_open(cap, path, true); }
+HuaVal hua_cap_open_write(HuaVal cap, HuaVal path) { hua_cap_need(cap, CAP_FILES); return fw_open(cap, path, false); }
+HuaVal hua_cap_open_update(HuaVal cap, HuaVal path) { hua_cap_need(cap, CAP_FILES); return fw_open(cap, path, true); }
 
 HuaVal hua_cap_write_chunk(HuaVal cap, HuaVal id, HuaVal data) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     FrSlot* s = fr_get(id);
     if (!s) return fr_failed("", "no such open file");
@@ -17256,6 +17321,7 @@ static int64_t fr_move(FrSlot* s, int64_t to, bool from_end) {
 }
 
 HuaVal hua_cap_seek(HuaVal cap, HuaVal id, HuaVal pos) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     if (pos.as.i < 0) hua_fault("R814", "seek: the position cannot be negative");
     FrSlot* s = fr_get(id);
@@ -17264,6 +17330,7 @@ HuaVal hua_cap_seek(HuaVal cap, HuaVal id, HuaVal pos) {
 }
 
 HuaVal hua_cap_seek_end(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     FrSlot* s = fr_get(id);
     if (!s) return fr_failed("", "no such open file");
@@ -17272,6 +17339,7 @@ HuaVal hua_cap_seek_end(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_cap_pos(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     FrSlot* s = fr_get(id);
     if (!s) return fr_failed("", "no such open file");
@@ -17289,6 +17357,7 @@ HuaVal hua_cap_pos(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     bool den = false;
     HuaVal full = (cap.tag == HUA_CAP && !cap_confined(cap)) ? cap_join(cap, path.as.t, &den) : path;
@@ -17336,6 +17405,7 @@ HuaVal hua_cap_open(HuaVal cap, HuaVal path) {
 }
 
 HuaVal hua_cap_read_at(HuaVal cap, HuaVal path, HuaVal offset, HuaVal max) {
+    hua_cap_need(cap, CAP_FILES);
     if (offset.as.i < 0 || max.as.i < 0) hua_fault("R814", "read_at: the offset and max cannot be negative");
     if (max.as.i > (int64_t)8 * 1024 * 1024) hua_fault("R814", "read_at: max is at most 8388608 bytes; read a longer stretch in parts");
     HuaVal opened = hua_cap_open(cap, path);
@@ -17369,6 +17439,7 @@ HuaVal hua_cap_read_at(HuaVal cap, HuaVal path, HuaVal offset, HuaVal max) {
 }
 
 HuaVal hua_cap_read_chunk(HuaVal cap, HuaVal id, HuaVal max) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     FrSlot* s = fr_get(id);
     if (!s) return fr_failed("", "no such open file");
@@ -17398,6 +17469,7 @@ HuaVal hua_cap_read_chunk(HuaVal cap, HuaVal id, HuaVal max) {
 }
 
 HuaVal hua_cap_read_line(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     FrSlot* s = fr_get(id);
     if (!s) return fr_failed("", "no such open file");
@@ -17432,6 +17504,7 @@ HuaVal hua_cap_read_line(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_cap_close_file(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     FrSlot* s = fr_get(id);
     if (s) fr_release(s);
@@ -17449,6 +17522,7 @@ static void fr_span(HuaVal buf, int64_t at, int64_t n) {
 }
 
 HuaVal hua_cap_read_into(HuaVal cap, HuaVal id, HuaVal buf, HuaVal at, HuaVal max) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     fr_span(buf, at.as.i, max.as.i);
     FrSlot* s = fr_get(id);
@@ -17479,6 +17553,7 @@ HuaVal hua_cap_read_into(HuaVal cap, HuaVal id, HuaVal buf, HuaVal at, HuaVal ma
 }
 
 HuaVal hua_cap_write_from(HuaVal cap, HuaVal id, HuaVal buf, HuaVal at, HuaVal count) {
+    hua_cap_need(cap, CAP_FILES);
     (void)cap;
     fr_span(buf, at.as.i, count.as.i);
     FrSlot* s = fr_get(id);
@@ -17622,6 +17697,14 @@ static bool ns_pend_push(NsSlot* ls, int64_t id) {
     return true;
 }
 
+/* A fake local.Local runs on the calls of the fake net.Net. */
+static void need_net(HuaVal cap) {
+    if (cap.tag != HUA_CAP || cap.as.cap->kind != CAP_LOCAL || !cap.as.cap->is_fake) hua_cap_need(cap, CAP_NET);
+}
+/* For the calls that net.Net and local.Local share: the id says which of the two it belongs to (ns_get). */
+static void need_sockets(HuaVal cap) {
+    if (cap.tag != HUA_CAP || cap.as.cap->kind != CAP_LOCAL) hua_cap_need(cap, CAP_NET);
+}
 static bool ns_cap_fake(HuaVal cap) { return cap.tag == HUA_CAP && cap.as.cap->is_fake; }
 
 /* the slot of an id that belongs to this capability (a real id never answers a fake and the other way round) */
@@ -17906,6 +17989,7 @@ static ns_sock ns_inherited(const char* addr, int port) {
 /* n.share(listener): lets programs started from now on take the listening socket over, and gives the text for their HUA_LISTEN; "" for
    what is not a listener of sys.net. A fake gives "address=0". */
 HuaVal hua_net_share(HuaVal cap, HuaVal id) {
+    need_net(cap);
     NsSlot* s = ns_get(cap, id, NULL);
     if (!s || s->kind != 1 || s->local || strchr(s->asked, ';')) return hua_text("");
     unsigned long long h = 0;
@@ -17923,6 +18007,7 @@ HuaVal hua_net_share(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
+    need_net(cap);
     const char* a = ns_addr_text(addr);
     char host[100]; int port = 0;
     if (!ns_parse_addr(a, host, sizeof host, &port)) return NS_BAD_ADDR(a);
@@ -17985,6 +18070,7 @@ HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
 }
 
 HuaVal hua_net_local_port(HuaVal cap, HuaVal id) {
+    need_net(cap);
     NsSlot* s = ns_get(cap, id, NULL);
     if (!s) return hua_int(0);
     const char* c = strrchr(s->name, ':');
@@ -17992,11 +18078,13 @@ HuaVal hua_net_local_port(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_net_peer(HuaVal cap, HuaVal id) {
+    need_net(cap);
     NsSlot* s = ns_get(cap, id, NULL);
     return hua_text(s ? s->peer : "");
 }
 
 HuaVal hua_net_close(HuaVal cap, HuaVal id) {
+    need_sockets(cap);
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     if (s) ns_release(sl);
@@ -18004,6 +18092,7 @@ HuaVal hua_net_close(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
+    need_sockets(cap);
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
@@ -18055,6 +18144,7 @@ HuaVal hua_net_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
 }
 
 HuaVal hua_net_connect(HuaVal cap, HuaVal addr, HuaVal timeout) {
+    need_net(cap);
     const char* a = ns_addr_text(addr);
     char host[100]; int port = 0;
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
@@ -18150,6 +18240,7 @@ static bool ns_try_next(NsSlot* s, int* last) {
 
 /* Like connect, but it does not wait: connect_poll says when the connection is open. Looking a host NAME up still waits. */
 HuaVal hua_net_connect_start(HuaVal cap, HuaVal addr) {
+    need_net(cap);
     if (ns_cap_fake(cap)) return hua_net_connect(cap, addr, hua_int(0));
     const char* a = ns_addr_text(addr);
     char host[100]; int port = 0;
@@ -18171,6 +18262,7 @@ HuaVal hua_net_connect_start(HuaVal cap, HuaVal addr) {
 
 /* true: open. false: still trying after ms. A Fail closes the id. */
 HuaVal hua_net_connect_poll(HuaVal cap, HuaVal id, HuaVal timeout) {
+    need_net(cap);
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
@@ -18215,6 +18307,7 @@ HuaVal hua_net_connect_poll(HuaVal cap, HuaVal id, HuaVal timeout) {
 #define NS_STILL_CONNECTING(s) NS_FAILED((s)->peer, "still connecting; call connect_poll first")
 
 HuaVal hua_net_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
+    need_sockets(cap);
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t mx = (max.tag == HUA_INT) ? max.as.i : 0;
@@ -18311,6 +18404,7 @@ static int ns_wait_write(ns_sock sock, int64_t* idle) {
 }
 
 HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
+    need_sockets(cap);
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
@@ -18352,6 +18446,7 @@ HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
 
 /* Send what the peer will take and say how many bytes went; 0 when nothing could go within ms. */
 HuaVal hua_net_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) {
+    need_sockets(cap);
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
@@ -18443,8 +18538,8 @@ static HuaVal ns_udp_bind(HuaVal cap, HuaVal addr, bool shared) {
     return hua_pass(hua_int(ns_id_of(sl)));
 }
 
-HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) { return ns_udp_bind(cap, addr, false); }
-HuaVal hua_net_udp_bind_shared(HuaVal cap, HuaVal addr) { return ns_udp_bind(cap, addr, true); }
+HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) { need_net(cap); return ns_udp_bind(cap, addr, false); }
+HuaVal hua_net_udp_bind_shared(HuaVal cap, HuaVal addr) { need_net(cap); return ns_udp_bind(cap, addr, true); }
 
 /* A multicast group address, without a port, brackets allowed: 4 or 6, or 0 when it is none. */
 static int ns_group_of(const char* g, unsigned char out[16], char text[48]) {
@@ -18476,6 +18571,7 @@ static void ns_fake_deliver(NsSlot* to, const char* from, const char* p, size_t 
 }
 
 HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
+    need_net(cap);
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     const char* a = ns_addr_text(addr);
@@ -18533,6 +18629,7 @@ HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
 }
 
 HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
+    need_net(cap);
     int sl = -1;
     NsSlot* s = ns_get(cap, id, &sl);
     int64_t mx = (max.tag == HUA_INT) ? max.as.i : 0;
@@ -18600,6 +18697,7 @@ HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
 
 /* Finish sending: the peer reads the end after what was sent; this side goes on reading. Again does no harm. */
 HuaVal hua_net_close_write(HuaVal cap, HuaVal id) {
+    need_net(cap);
     NsSlot* s = ns_get(cap, id, NULL);
     if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
     if (s->pending) return NS_STILL_CONNECTING(s);
@@ -18619,6 +18717,7 @@ HuaVal hua_net_close_write(HuaVal cap, HuaVal id) {
 
 /* set_option(id, name, value): nodelay and keepalive of a connection; broadcast, multicast_ttl and multicast_loop of a UDP socket */
 HuaVal hua_net_set_option(HuaVal cap, HuaVal id, HuaVal name, HuaVal value) {
+    need_net(cap);
     static const char* const names[5] = { "nodelay", "keepalive", "broadcast", "multicast_ttl", "multicast_loop" };
     NsSlot* s = ns_get(cap, id, NULL);
     if (!s) return ns_none(cap, id, "no such socket");
@@ -18710,11 +18809,12 @@ static HuaVal ns_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface, bool j
     return hua_pass(hua_nothing());
 }
 
-HuaVal hua_net_join_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface) { return ns_group(cap, id, group, iface, true); }
-HuaVal hua_net_leave_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface) { return ns_group(cap, id, group, iface, false); }
+HuaVal hua_net_join_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface) { need_net(cap); return ns_group(cap, id, group, iface, true); }
+HuaVal hua_net_leave_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface) { need_net(cap); return ns_group(cap, id, group, iface, false); }
 
 /* Which interface this socket's multicast datagrams leave by. */
 HuaVal hua_net_multicast_via(HuaVal cap, HuaVal id, HuaVal iface) {
+    need_net(cap);
     NsSlot* s = ns_get(cap, id, NULL);
     if (!s || s->kind != 3) return ns_none(cap, id, "no such socket");
     const char* t = ns_addr_text(iface);
@@ -18738,6 +18838,7 @@ static bool ns_fake_ready(NsSlot* s) {
 }
 
 HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
+    need_sockets(cap);
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
     HuaVal out = hua_list_new();
     int64_t n = (ids.tag == HUA_LIST && ids.as.l) ? ids.as.l->len : 0;
@@ -18809,7 +18910,8 @@ HuaVal hua_sys_events(void) { return make_cap(CAP_EVENTS); }
 
 static void ev_loop_gone(HuaCap* c);
 HuaVal hua_event_fake(HuaVal clock) {
-    if (clock.tag != HUA_CAP || !clock.as.cap->has_fake_ms) hua_fault("R814", "event.fake needs a fake clock: event.fake(time.fake_clock(0))");
+    hua_cap_need(clock, CAP_CLOCK);
+    if (!clock.as.cap->has_fake_ms) hua_fault("R814", "event.fake needs a fake clock: event.fake(time.fake_clock(0))");
     HuaVal v = make_cap(CAP_EVENTS);
     EvLoop* lp = (EvLoop*)xmalloc(sizeof *lp);
     memset(lp, 0, sizeof *lp);
@@ -18832,7 +18934,7 @@ static void ev_loop_gone(HuaCap* c) {
 }
 
 static EvLoop* ev_loop(HuaVal cap) {
-    if (cap.tag != HUA_CAP || cap.as.cap->kind != CAP_EVENTS) hua_tag_fault("an event loop", cap);
+    hua_cap_need(cap, CAP_EVENTS);
     return cap.as.cap->ptr ? (EvLoop*)cap.as.cap->ptr : &g_ev;
 }
 
@@ -18877,6 +18979,7 @@ static void ev_same_kind(EvLoop* lp, bool fake, const char* what) {
 
 HuaVal hua_event_watch_ui(HuaVal cap, HuaVal ui) {
     EvLoop* lp = ev_loop(cap);
+    hua_cap_need(ui, CAP_UI);
     ev_same_kind(lp, g_px_fake, "window");
     if (ev_find(lp, EV_UI, 0)) return hua_nothing();
     EvSrc* s = ev_add(lp, EV_UI, 0);
@@ -18887,6 +18990,7 @@ HuaVal hua_event_watch_ui(HuaVal cap, HuaVal ui) {
 
 HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id) {
     EvLoop* lp = ev_loop(cap);
+    need_sockets(net);
     ev_same_kind(lp, ns_cap_fake(net), net.as.cap->kind == CAP_LOCAL ? "local socket" : "network");
     if (ev_find(lp, EV_NET, id.as.i)) return hua_nothing();
     EvSrc* s = ev_add(lp, EV_NET, id.as.i);
@@ -18897,6 +19001,7 @@ HuaVal hua_event_watch_net(HuaVal cap, HuaVal net, HuaVal id) {
 
 HuaVal hua_event_watch_proc(HuaVal cap, HuaVal runner, HuaVal id) {
     EvLoop* lp = ev_loop(cap);
+    hua_cap_need(runner, CAP_PROC);
     ev_same_kind(lp, runner.tag == HUA_CAP && runner.as.cap->fake_procs != NULL, "runner");
     if (ev_find(lp, EV_PROC, id.as.i)) return hua_nothing();
     EvSrc* s = ev_add(lp, EV_PROC, id.as.i);
@@ -18907,6 +19012,7 @@ HuaVal hua_event_watch_proc(HuaVal cap, HuaVal runner, HuaVal id) {
 
 HuaVal hua_event_watch_signal(HuaVal cap, HuaVal watch) {
     EvLoop* lp = ev_loop(cap);
+    hua_cap_need(watch, CAP_SIGNAL);
     ev_same_kind(lp, watch.tag == HUA_CAP && watch.as.cap->is_fake, "stop signal");
     if (!lp->clock) {
         if (ev_find(lp, EV_SIGNAL, 0)) return hua_nothing();
@@ -18930,6 +19036,7 @@ HuaVal hua_event_watch(HuaVal cap, HuaVal id) {
 /* The reverse of the watch calls. What is not watched, or was closed, is left alone. */
 HuaVal hua_event_unwatch_net(HuaVal cap, HuaVal net, HuaVal id) {
     EvLoop* lp = ev_loop(cap);
+    need_sockets(net);
     EvSrc* s = ev_find(lp, EV_NET, id.as.i);
     NsSlot* n = ns_get(net, id, NULL);
     if (!s || (!s->unknown && !n)) return hua_nothing();   /* an id of another network is not this one's to take off */
@@ -18943,7 +19050,7 @@ HuaVal hua_event_unwatch_net(HuaVal cap, HuaVal net, HuaVal id) {
 HuaVal hua_event_unwatch_proc(HuaVal cap, HuaVal runner, HuaVal id) {
     EvLoop* lp = ev_loop(cap);
     EvSrc* s = ev_find(lp, EV_PROC, id.as.i);
-    (void)runner;
+    hua_cap_need(runner, CAP_PROC);
     if (s) ev_drop(lp, s);
     return hua_nothing();
 }
@@ -18968,7 +19075,7 @@ static EvLoop* ev_fake_loop(HuaVal cap, const char* what) {
     return NULL;
 }
 
-HuaVal hua_event_fake_source(HuaVal cap) { return hua_int(++ev_fake_loop(cap, "fake_source")->fakes); }
+HuaVal hua_event_fake_source(HuaVal cap) { hua_cap_need(cap, CAP_EVENTS); return hua_int(++ev_fake_loop(cap, "fake_source")->fakes); }
 
 static HuaVal ev_post(EvLoop* lp, int64_t id, int64_t n, int64_t ms) {
     if (id < 1 || id > lp->fakes) hua_fault("R814", "fake_post: no fake_source of this loop gave this id");
@@ -18988,8 +19095,8 @@ static HuaVal ev_post(EvLoop* lp, int64_t id, int64_t n, int64_t ms) {
     p->due = ev_now(lp) + (ms > 1000000000000LL ? 1000000000000LL : ms) * 1000;
     return hua_nothing();
 }
-HuaVal hua_event_fake_post(HuaVal cap, HuaVal id, HuaVal n) { return ev_post(ev_fake_loop(cap, "fake_post"), id.as.i, n.as.i, 0); }
-HuaVal hua_event_fake_post_in(HuaVal cap, HuaVal id, HuaVal n, HuaVal ms) { return ev_post(ev_fake_loop(cap, "fake_post_in"), id.as.i, n.as.i, ms.as.i); }
+HuaVal hua_event_fake_post(HuaVal cap, HuaVal id, HuaVal n) { hua_cap_need(cap, CAP_EVENTS); return ev_post(ev_fake_loop(cap, "fake_post"), id.as.i, n.as.i, 0); }
+HuaVal hua_event_fake_post_in(HuaVal cap, HuaVal id, HuaVal n, HuaVal ms) { hua_cap_need(cap, CAP_EVENTS); return ev_post(ev_fake_loop(cap, "fake_post_in"), id.as.i, n.as.i, ms.as.i); }
 
 /* What was posted to a fake source and is due; with `take` it is forgotten. *due (may be NULL): when its next post comes, -1 for none. */
 static int64_t ev_posted(EvLoop* lp, int64_t id, int64_t now, bool take, int64_t* due) {
@@ -20854,6 +20961,7 @@ static uint8_t* z_read_archive(HuaVal cap, const char* rp, HuaVal zpath, size_t*
 }
 
 HuaVal hua_cap_zip_list(HuaVal cap, HuaVal zpath) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, zpath);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return zfake_list(cap, zpath);
     bool den = false;
@@ -20986,6 +21094,7 @@ static int z_cmp_keys(const void* a, const void* b) {
 }
 
 HuaVal hua_cap_unzip(HuaVal cap, HuaVal zpath, HuaVal dest) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, zpath);
     WIN_NAME(cap, dest);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
@@ -21188,6 +21297,7 @@ static void z_put16(SB* sb, uint32_t v) { char c[2] = { (char)(v & 255), (char)(
 static void z_put32(SB* sb, uint32_t v) { z_put16(sb, v & 0xFFFF); z_put16(sb, v >> 16); }
 
 HuaVal hua_cap_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, dest);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) {
         HuaVal fv[1] = { dest };
@@ -21555,6 +21665,7 @@ static HuaVal ffs_info(HuaVal* mpp, const char* full, HuaVal orig) {
 }
 
 HuaVal hua_cap_info(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (cap_confined(cap)) return cf_info(cap, path);
     bool den = false;
@@ -21627,6 +21738,7 @@ static HuaVal ffs_realpath(HuaVal* mpp, const char* full, HuaVal orig) {
 }
 
 HuaVal hua_cap_realpath(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (cap_confined(cap)) return cf_realpath(cap, path);
     bool den = false;
@@ -21723,6 +21835,7 @@ static HuaVal ffs_copy(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal
 }
 
 HuaVal hua_cap_copy(HuaVal cap, HuaVal src, HuaVal dst) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, src);
     WIN_NAME(cap, dst);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(src);
@@ -21818,6 +21931,7 @@ static HuaVal ffs_sync(HuaVal* mpp, const char* full, HuaVal orig) {
 }
 
 HuaVal hua_cap_sync(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (cap.tag == HUA_CAP && cap.as.cap->read_only) return fs_denied(path);
     if (cap_confined(cap)) return cf_sync(cap, path);
@@ -23080,6 +23194,7 @@ static HuaVal cf_set_rights(HuaVal cap, HuaVal path, bool runnable) {
 }
 
 HuaVal hua_cap_write_new(HuaVal cap, HuaVal path, HuaVal data) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return cf_write_new(cap, path, data);
@@ -23093,6 +23208,7 @@ HuaVal hua_cap_write_new(HuaVal cap, HuaVal path, HuaVal data) {
 }
 
 HuaVal hua_cap_write_private(HuaVal cap, HuaVal path, HuaVal data) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return cf_write_private(cap, path, data);
@@ -23414,10 +23530,11 @@ static HuaVal tmp_new(HuaVal cap, HuaVal name, bool folder) {
     return r;
 }
 
-HuaVal hua_cap_temp_file(HuaVal cap, HuaVal name) { return tmp_new(cap, name, false); }
-HuaVal hua_cap_temp_folder(HuaVal cap, HuaVal name) { return tmp_new(cap, name, true); }
+HuaVal hua_cap_temp_file(HuaVal cap, HuaVal name) { hua_cap_need(cap, CAP_FILES); return tmp_new(cap, name, false); }
+HuaVal hua_cap_temp_folder(HuaVal cap, HuaVal name) { hua_cap_need(cap, CAP_FILES); return tmp_new(cap, name, true); }
 
 HuaVal hua_cap_remove_temp(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) return ffs_remove_temp(cap, path);
     size_t i = g_tmp_n;
@@ -23474,6 +23591,7 @@ static int cf_space(const CfAt* a, bool dir, int64_t* free_b, int64_t* total) {
 }
 
 HuaVal hua_cap_space(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     int64_t f = 0, t = 0;
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
@@ -23553,6 +23671,7 @@ static int cf_set_time(const CfAt* a, int64_t ms) {
 }
 
 HuaVal hua_cap_set_modified(HuaVal cap, HuaVal path, HuaVal ms) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_files) {
@@ -23587,12 +23706,14 @@ HuaVal hua_cap_set_modified(HuaVal cap, HuaVal path, HuaVal ms) {
 }
 
 HuaVal hua_cap_make_private(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     return cap.tag == HUA_CAP && cap.as.cap->fake_files ? ffs_set_rights(cap, path, false) : cf_set_rights(cap, path, false);
 }
 
 HuaVal hua_cap_make_runnable(HuaVal cap, HuaVal path) {
+    hua_cap_need(cap, CAP_FILES);
     WIN_NAME(cap, path);
     if (CF_READ_ONLY(cap)) return fs_denied(path);
     return cap.tag == HUA_CAP && cap.as.cap->fake_files ? ffs_set_rights(cap, path, true) : cf_set_rights(cap, path, true);
@@ -23666,6 +23787,7 @@ static bool lc_addr(const char* a, struct sockaddr_un* un) {
 }
 
 HuaVal hua_local_listen(HuaVal cap, HuaVal name) {
+    hua_cap_need(cap, CAP_LOCAL);
     const char* a = ns_addr_text(name);
     struct sockaddr_un un;
     if (ns_cap_fake(cap)) return lc_fake_listen(cap.as.cap->world, a);
@@ -23701,6 +23823,7 @@ HuaVal hua_local_listen(HuaVal cap, HuaVal name) {
 }
 
 HuaVal hua_local_connect(HuaVal cap, HuaVal name, HuaVal timeout) {
+    hua_cap_need(cap, CAP_LOCAL);
     const char* a = ns_addr_text(name);
     struct sockaddr_un un;
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
@@ -23730,11 +23853,11 @@ HuaVal hua_local_connect(HuaVal cap, HuaVal name, HuaVal timeout) {
     }
 }
 
-HuaVal hua_local_accept(HuaVal cap, HuaVal id, HuaVal timeout) { return hua_net_accept(cap, id, timeout); }
-HuaVal hua_local_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) { return hua_net_read(cap, id, max, timeout); }
-HuaVal hua_local_write(HuaVal cap, HuaVal id, HuaVal data) { return hua_net_write(cap, id, data); }
-HuaVal hua_local_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) { return hua_net_write_some(cap, id, data, timeout); }
-HuaVal hua_local_wait(HuaVal cap, HuaVal ids, HuaVal timeout) { return hua_net_wait(cap, ids, timeout); }
+HuaVal hua_local_accept(HuaVal cap, HuaVal id, HuaVal timeout) { hua_cap_need(cap, CAP_LOCAL); return hua_net_accept(cap, id, timeout); }
+HuaVal hua_local_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) { hua_cap_need(cap, CAP_LOCAL); return hua_net_read(cap, id, max, timeout); }
+HuaVal hua_local_write(HuaVal cap, HuaVal id, HuaVal data) { hua_cap_need(cap, CAP_LOCAL); return hua_net_write(cap, id, data); }
+HuaVal hua_local_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) { hua_cap_need(cap, CAP_LOCAL); return hua_net_write_some(cap, id, data, timeout); }
+HuaVal hua_local_wait(HuaVal cap, HuaVal ids, HuaVal timeout) { hua_cap_need(cap, CAP_LOCAL); return hua_net_wait(cap, ids, timeout); }
 
 #else
 #define LC_BACKLOG 8          /* pipes of a listener that wait for a client; more clients at once wait for their turn */
@@ -23838,6 +23961,7 @@ static DWORD lc_one_more(struct NsLocal* l, bool first) {
 }
 
 HuaVal hua_local_listen(HuaVal cap, HuaVal name) {
+    hua_cap_need(cap, CAP_LOCAL);
     const char* a = ns_addr_text(name);
     if (ns_cap_fake(cap)) return lc_fake_listen(cap.as.cap->world, a);
     if (!lc_name_ok(a)) return NS_BAD_ADDR(a);
@@ -23860,6 +23984,7 @@ HuaVal hua_local_listen(HuaVal cap, HuaVal name) {
 }
 
 HuaVal hua_local_connect(HuaVal cap, HuaVal name, HuaVal timeout) {
+    hua_cap_need(cap, CAP_LOCAL);
     const char* a = ns_addr_text(name);
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
     if (ns_cap_fake(cap)) return lc_fake_connect(cap.as.cap->world, a);
@@ -23926,6 +24051,7 @@ static bool lc_wait(NsSlot** s, int n, LcWrite* out, int64_t dl) {
 static int64_t lc_ms(HuaVal timeout) { return ns_deadline(timeout.tag == HUA_INT ? timeout.as.i : 0); }
 
 HuaVal hua_local_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
+    hua_cap_need(cap, CAP_LOCAL);
     if (ns_cap_fake(cap)) return hua_net_accept(cap, id, timeout);
     NsSlot* s = ns_get(cap, id, NULL);
     if (!s || s->kind != 1) return ns_none(cap, id, "no such listener");
@@ -23948,6 +24074,7 @@ HuaVal hua_local_accept(HuaVal cap, HuaVal id, HuaVal timeout) {
 }
 
 HuaVal hua_local_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
+    hua_cap_need(cap, CAP_LOCAL);
     static HANDLE done = NULL;
     if (ns_cap_fake(cap)) return hua_net_read(cap, id, max, timeout);
     NsSlot* s = ns_get(cap, id, NULL);
@@ -24001,6 +24128,7 @@ static DWORD lc_put(struct NsLocal* l, const char* p, size_t n, size_t most, DWO
 }
 
 HuaVal hua_local_write(HuaVal cap, HuaVal id, HuaVal data) {
+    hua_cap_need(cap, CAP_LOCAL);
     if (ns_cap_fake(cap)) return hua_net_write(cap, id, data);
     NsSlot* s = ns_get(cap, id, NULL);
     if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
@@ -24018,6 +24146,7 @@ HuaVal hua_local_write(HuaVal cap, HuaVal id, HuaVal data) {
 }
 
 HuaVal hua_local_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) {
+    hua_cap_need(cap, CAP_LOCAL);
     if (ns_cap_fake(cap)) return hua_net_write_some(cap, id, data, timeout);
     NsSlot* s = ns_get(cap, id, NULL);
     if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
@@ -24033,6 +24162,7 @@ HuaVal hua_local_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) 
 }
 
 HuaVal hua_local_wait(HuaVal cap, HuaVal ids, HuaVal timeout) {
+    hua_cap_need(cap, CAP_LOCAL);
     if (ns_cap_fake(cap)) return hua_net_wait(cap, ids, timeout);
     HuaVal out = hua_list_new();
     int64_t n = (ids.tag == HUA_LIST && ids.as.l) ? ids.as.l->len : 0;
@@ -26031,6 +26161,7 @@ static HuaVal http_client_like(HuaVal cap) {
 
 /* client.with_timeout(ms): the same client, but a whole request (redirects and all) may take at most ms; 0 or less = no limit. */
 HuaVal hua_http_with_timeout(HuaVal cap, HuaVal ms) {
+    hua_cap_need(cap, CAP_HTTP);
     HuaVal v = http_client_like(cap);
     v.as.cap->http_timeout_ms = (ms.tag == HUA_INT && ms.as.i > 0) ? ms.as.i : 0;
     return v;
@@ -26038,6 +26169,7 @@ HuaVal hua_http_with_timeout(HuaVal cap, HuaVal ms) {
 
 /* client.no_redirects(): a 3xx reply is given back as it is and nothing else is contacted. */
 HuaVal hua_http_no_redirects(HuaVal cap) {
+    hua_cap_need(cap, CAP_HTTP);
     HuaVal v = http_client_like(cap);
     v.as.cap->http_no_redirects = true;
     return v;
@@ -26045,6 +26177,7 @@ HuaVal hua_http_no_redirects(HuaVal cap) {
 
 /* client.public_only: every address connected to, a redirect's too, must be public. */
 HuaVal hua_http_public_only(HuaVal cap) {
+    hua_cap_need(cap, CAP_HTTP);
     HuaVal v = http_client_like(cap);
     v.as.cap->http_public_only = true;
     return v;
@@ -26055,6 +26188,7 @@ HuaVal hua_http_public_only(HuaVal cap) {
 
 /* client.with_max_bytes(n): a reply with a longer body (packed or unpacked) fails; 0 = the default again. */
 HuaVal hua_http_with_max_bytes(HuaVal cap, HuaVal n) {
+    hua_cap_need(cap, CAP_HTTP);
     if (n.tag == HUA_INT && n.as.i < 0) hua_fault("R814", "http: with_max_bytes needs 0 or more");
     HuaVal v = http_client_like(cap);
     v.as.cap->http_max_bytes = n.tag == HUA_INT ? n.as.i : 0;
@@ -26193,6 +26327,7 @@ static WhJob* wh_limited(const WhReq* q, int64_t limit, int* late) {
 #endif
 
 HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers) {
+    hua_cap_need(cap, CAP_HTTP);
     const char* bptr; size_t blen;
     http_body_of(body, &bptr, &blen);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_http) {
@@ -26256,10 +26391,12 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
 }
 
 HuaVal hua_http_get(HuaVal cap, HuaVal url) {
+    hua_cap_need(cap, CAP_HTTP);
     return hua_http_request(cap, hua_text("GET"), url, hua_text(""), hua_map_new());
 }
 
 HuaVal hua_http_post(HuaVal cap, HuaVal url, HuaVal body, HuaVal content_type) {
+    hua_cap_need(cap, CAP_HTTP);
     HuaVal hdrs = hua_map_new();
     const char* ct = (content_type.tag == HUA_TEXT && content_type.as.t && content_type.as.t[0])
         ? content_type.as.t : "application/json";
@@ -26405,6 +26542,7 @@ static void rt_stream_pump(RtStream* s) {
 #endif
 
 HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVal headers) {
+    hua_cap_need(cap, CAP_HTTP);
     int slot = -1;
     for (int i = 0; i < g_stream_cap; i++) if (!g_streams[i]->used) { slot = i; break; }
     if (slot < 0) {
@@ -26515,6 +26653,7 @@ static int rb_left(int64_t end, int most) {
 static int64_t rb_end(HuaVal ms) { return ms.as.i < 0 ? -1 : rt_mono_ms() + (ms.as.i > 1000000000000LL ? 1000000000000LL : ms.as.i); }
 
 HuaVal hua_http_read_bytes(HuaVal cap, HuaVal id, HuaVal max, HuaVal ms) {
+    hua_cap_need(cap, CAP_HTTP);
     (void)cap;
     size_t want = (size_t)rb_max(max);
     int64_t end = rb_end(ms);
@@ -26562,6 +26701,7 @@ static size_t http_utf8_piece(const char* buf, size_t n, int state) {
 }
 
 HuaVal hua_http_read(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_HTTP);
     (void)cap;
     RtStream* s = rt_stream_get(id);
     if (!s) return hua_text("");
@@ -26584,6 +26724,7 @@ HuaVal hua_http_read(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_http_state(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_HTTP);
     (void)cap;
     RtStream* s = rt_stream_get(id);
     if (!s) return hua_text("failed:no such stream");
@@ -26599,6 +26740,7 @@ HuaVal hua_http_state(HuaVal cap, HuaVal id) {
 
 /* client.status(id): Absent until the head of the final reply is here */
 HuaVal hua_http_status(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_HTTP);
     (void)cap;
     RtStream* s = rt_stream_get(id);
     if (!s) return hua_absent();
@@ -26617,6 +26759,7 @@ HuaVal hua_http_status(HuaVal cap, HuaVal id) {
 
 /* client.header(id, name): the same lookup as resp.header, on a stream. The head does not change once it is here. */
 HuaVal hua_http_header(HuaVal cap, HuaVal id, HuaVal name) {
+    hua_cap_need(cap, CAP_HTTP);
     if (!hua_http_status(cap, id).as.opt.has) return hua_absent();
     RtStream* s = rt_stream_get(id);
     return http_header_find(http_headers_of(s->head, s->headn), name);
@@ -26634,6 +26777,7 @@ static void rt_stream_close(RtStream* s) {
 }
 
 HuaVal hua_http_close(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_HTTP);
     (void)cap;
     RtStream* s = rt_stream_get(id);
     if (s) rt_stream_close(s);
@@ -26810,6 +26954,7 @@ HuaVal hua_jobs_fake(HuaVal routes) {
 /* .copy(src, dst) -> id (0 = no free job slot or, on a fake runner, no route for src). A real copy that cannot
    start gives a job that is already "failed:<why>". The copy goes to dst + ".part" and is renamed when complete. */
 HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst) {
+    hua_cap_need(cap, CAP_JOBS);
     const char* s = (src.tag == HUA_TEXT && src.as.t) ? src.as.t : "";
     const char* d = (dst.tag == HUA_TEXT && dst.as.t) ? dst.as.t : "";
     int slot = 0;
@@ -26864,6 +27009,7 @@ HuaVal hua_jobs_copy(HuaVal cap, HuaVal src, HuaVal dst) {
 }
 
 HuaVal hua_jobs_read(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_JOBS);
     (void)cap;
     RtJob* j = job_get(id);
     if (!j) return hua_text("");
@@ -26881,6 +27027,7 @@ HuaVal hua_jobs_read(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_jobs_state(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_JOBS);
     (void)cap;
     RtJob* j = job_get(id);
     if (!j) return hua_text("failed:no such job");
@@ -26893,6 +27040,7 @@ HuaVal hua_jobs_state(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_jobs_cancel(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_JOBS);
     (void)cap;
     RtJob* j = job_get(id);
     if (j && j->state == 0) job_fail(j, "cancelled");
@@ -26900,6 +27048,7 @@ HuaVal hua_jobs_cancel(HuaVal cap, HuaVal id) {
 }
 
 HuaVal hua_jobs_close(HuaVal cap, HuaVal id) {
+    hua_cap_need(cap, CAP_JOBS);
     (void)cap;
     RtJob* j = job_get(id);
     if (j) job_release(j);
@@ -27252,6 +27401,7 @@ static HuaVal dlg_posix_one(int what, HuaVal title, HuaVal deflt, HuaVal exts) {
 #endif
 
 HuaVal hua_dialogs_available(HuaVal cap) {
+    hua_cap_need(cap, CAP_DIALOGS);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return hua_bool(!dlg_fake_unavailable(cap));
 #ifdef _WIN32
     return hua_bool(true);
@@ -27262,6 +27412,7 @@ HuaVal hua_dialogs_available(HuaVal cap) {
 
 
 HuaVal hua_dialogs_open_file(HuaVal cap, HuaVal title, HuaVal exts) {
+    hua_cap_need(cap, CAP_DIALOGS);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return dlg_fake_next(cap, "open", 0);
 #ifdef _WIN32
     wchar_t* file = (wchar_t*)xmalloc(DLG_BUF * sizeof(wchar_t));
@@ -27275,6 +27426,7 @@ HuaVal hua_dialogs_open_file(HuaVal cap, HuaVal title, HuaVal exts) {
 }
 
 HuaVal hua_dialogs_save_file(HuaVal cap, HuaVal title, HuaVal deflt, HuaVal exts) {
+    hua_cap_need(cap, CAP_DIALOGS);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return dlg_fake_next(cap, "save", 1);
 #ifdef _WIN32
     wchar_t* file = (wchar_t*)xmalloc(DLG_BUF * sizeof(wchar_t));
@@ -27288,6 +27440,7 @@ HuaVal hua_dialogs_save_file(HuaVal cap, HuaVal title, HuaVal deflt, HuaVal exts
 }
 
 HuaVal hua_dialogs_open_files(HuaVal cap, HuaVal title, HuaVal exts) {
+    hua_cap_need(cap, CAP_DIALOGS);
     HuaVal list = hua_list_new();
     if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) {
         HuaVal opt = hua_map_get(*cap.as.cap->fake_dialogs, hua_text("files"));
@@ -27329,6 +27482,7 @@ HuaVal hua_dialogs_open_files(HuaVal cap, HuaVal title, HuaVal exts) {
 }
 
 HuaVal hua_dialogs_pick_folder(HuaVal cap, HuaVal title) {
+    hua_cap_need(cap, CAP_DIALOGS);
     if (cap.tag == HUA_CAP && cap.as.cap->fake_dialogs) return dlg_fake_next(cap, "folder", 2);
 #ifdef _WIN32
     HuaVal out = hua_absent();
@@ -28733,7 +28887,7 @@ int hua_hp_sound_arg(HuaVal cap, HuaCapKind kind, int fails, HuaVal* fail_out) {
 int hua_hp_path_arg(HuaVal cap, HuaVal rel, int fails, const char** path, int32_t* writable, HuaVal* fail_out) {
     HUA_WANT_TEXT(rel);
     bool den = false;
-    if (cap.tag != HUA_CAP || !cap.as.cap) hua_tag_fault("a file capability", cap);
+    hua_cap_need(cap, CAP_FILES);
     if (cap.as.cap->fake_files) {
         if (!fails) hp_unfailable(NULL, "this plugin needs real files; use its fake");
         *fail_out = hp_native_error_c(-3, "this plugin needs real files; use its fake");

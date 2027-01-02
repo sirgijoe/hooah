@@ -5838,7 +5838,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 end
                                 return parts[0] + f"hua_ui_on_{mname}({be}{sep}" + parts[1..].join(head)
                             end
-                            return f"((void)({be}), {ui_code})"
+                            return f"(hua_cap_need({be}, CAP_UI), {ui_code})"
                         end
                     end
                     if ctx.prog.exprs[base_id].ty == "dialogs.Picker"

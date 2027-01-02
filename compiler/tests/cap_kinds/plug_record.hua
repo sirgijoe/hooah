@@ -1,0 +1,11 @@
+// also inside a record of the program
+use capgen
+
+data Tool
+    n Int
+    f fs.Files
+end
+
+rule main(sys)
+    sys.print(capgen.count([Tool(1, sys.files)]))
+end

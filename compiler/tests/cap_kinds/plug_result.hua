@@ -1,0 +1,6 @@
+// so do the types of a result
+use caphand
+
+rule main(sys)
+    sys.print(caphand.reader()(sys.files))
+end

@@ -1,0 +1,5 @@
+// capinline: an inline rule that takes a capability
+rule count() Int
+    f = (x fs.Files) => x.exists("a.txt")
+    [f].len
+end

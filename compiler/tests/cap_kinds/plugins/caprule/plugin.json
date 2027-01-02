@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "caprule",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "caprule"
+  ],
+  "fm": "FM-caprule.md",
+  "fake": "",
+  "files": {
+    "caprule.hua": "sha256:559c840ca4d2e4cbcb50bbf14806111325013fa924967faa4f3d2659b9008f26",
+    "FM-caprule.md": "sha256:46a2a7147a45d1cf3915388e11b1c543d0338dfa2b01f0fcf5de399b6731ac54"
+  }
+}

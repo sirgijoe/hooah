@@ -1,0 +1,41 @@
+// Rules and actions in one literal: every item can be called, in the order written.
+use io
+
+rule quiet()
+    _ = 0
+end
+
+rule plain() [rule()]
+    [() => quiet()]
+end
+
+rule calls(rs [[action()]]) Int
+    n = 0
+    each row from rs
+        each r from row
+            r()
+            n += 1
+        end
+    end
+    n
+end
+
+rule said() [Text]
+    out = io.fake_out()
+    act = () => out.print("a")
+    m = {"p": plain(), "q": [act]}
+    each k from m.keys
+        each r from m[k]
+            r()
+        end
+    end
+    n = calls([plain(), [act]]) + calls([[act], [], plain()])
+    out.print(f"{n}")
+    out.printed
+end
+
+>> said() == ["a", "a", "a", "4"]
+
+rule main(sys)
+    sys.print(said().len)
+end

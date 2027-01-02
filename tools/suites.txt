@@ -34,6 +34,7 @@ main     alone       events            one event loop
 main     -           plugin_threads    plugins with threads
 main     alone       sound_caps        sound, microphone, MIDI
 main     -           plugin_action     plugins that take actions
+main     -           cap_kinds         a capability method takes only its own kind of capability
 main     -           local_socks       local sockets
 main     -           stream_plugin     stream plugin
 main     alone       plugin_window     a plugin and the window

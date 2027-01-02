@@ -3096,3 +3096,39 @@ reject	compiler/tests/embed/no_use.hua	add `use embed`
 support	compiler/tests/embed/sub/mod.hua
 # input-method composition and the candidate place, with the fake window
 pass	compiler/tests/ui_ime/ime_fake.hua	5 examples: 5 passed
+
+# a capability stays what it is: in literals, generic rules, modules and plugins; the runtime side is compiler/tests/cap_kinds/run.sh
+reject	compiler/tests/cap_kinds/lit_list.hua	expects [[rule()]], found [[action()]]
+reject	compiler/tests/cap_kinds/lit_list_first.hua	expects [[rule()]], found [[action()]]
+reject	compiler/tests/cap_kinds/lit_empty.hua	expects [[rule()]], found [[action()]]
+reject	compiler/tests/cap_kinds/lit_map.hua	expects [rule()], found [action()]
+reject	compiler/tests/cap_kinds/lit_deep.hua	expects [[rule()]], found [[action()]]
+reject	compiler/tests/cap_kinds/lit_option.hua	expects [rule()], found [action()]
+reject	compiler/tests/cap_kinds/lit_result.hua	holds [action()]
+reject	compiler/tests/cap_kinds/lit_read.hua	list items must all have the same type, found [fs.Files] and [fs.Read]
+reject	compiler/tests/cap_kinds/or_read.hua	`fs.Read` has no method `.write(..)`
+reject	compiler/tests/cap_kinds/or_list.hua	expects [rule()], found [action()]
+pass	compiler/tests/cap_kinds/lit_ok.hua	1 examples: 1 passed
+reject	compiler/tests/cap_kinds/name_same.hua	has no method `.write(..)`
+support	compiler/tests/cap_kinds/kit.hua
+support	compiler/tests/cap_kinds/own.hua
+reject	compiler/tests/cap_kinds/mod_item.hua	`Text` has no method `.write(..)`
+reject	compiler/tests/cap_kinds/mod_third.hua	`Text` has no method `.write(..)`
+reject	compiler/tests/cap_kinds/mod_other_cap.hua	has no method `.write(..)`
+reject	compiler/tests/cap_kinds/mod_equal.hua	holds a capability (`io.Out`)
+reject	compiler/tests/cap_kinds/mod_name.hua	names read the same inside the compiler; rename one of them
+support	compiler/tests/cap_kinds/plugins/capgen/capgen.hua
+reject	compiler/tests/cap_kinds/plug_generic.hua	plugin `capgen` is given `fs.Read` in generic rule `look` but plugin.json needs only []; add "fs" to needs
+reject	compiler/tests/cap_kinds/plug_record.hua	plugin `capgen` is given `[entry.Tool]` in generic rule `count` but plugin.json needs only []; add "fs" to needs
+reject	compiler/tests/cap_kinds/plug_out.hua	generic rule `count` is given `[io.Out]`; a plugin gets authority only through the capabilities in `needs`
+reject	compiler/tests/cap_kinds/plug_action.hua	generic rule `count` is given `[action()]`, which is or holds an `action`
+pass	compiler/tests/cap_kinds/plug_ok.hua	5 examples: 5 passed
+support	compiler/tests/cap_kinds/plugins/capneeds/capneeds.hua
+support	compiler/tests/cap_kinds/plugins/caprule/caprule.hua
+reject	compiler/tests/cap_kinds/plug_rule.hua	plugin `caprule` takes `rule(fs.Files) Int` in rule `takes` but plugin.json needs only []; add "fs" to needs
+support	compiler/tests/cap_kinds/plugins/caphand/caphand.hua
+reject	compiler/tests/cap_kinds/plug_result.hua	plugin `caphand` returns `rule(fs.Files) Text` in rule `reader` but plugin.json needs only []; add "fs" to needs
+support	compiler/tests/cap_kinds/plugins/capact/capact.hua
+reject	compiler/tests/cap_kinds/plug_result_action.hua	plugin `capact`: rule `caller` returns `rule(action()) Int`, which is or holds an `action`
+support	compiler/tests/cap_kinds/plugins/capinline/capinline.hua
+reject	compiler/tests/cap_kinds/plug_inline.hua	plugin `capinline` has `rule(fs.Files) Bool` in the inline rule on line 3 but plugin.json needs only []; add "fs" to needs

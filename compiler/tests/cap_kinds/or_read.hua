@@ -1,0 +1,10 @@
+// the default of `.or` does not change what the option holds
+use fs
+
+rule save(r fs.Read?) Bool
+    r.or(fs.fake({"a": ""})).write("a.txt", "a").is_pass
+end
+
+rule main(sys)
+    sys.print(save(Hold(sys.files)))
+end

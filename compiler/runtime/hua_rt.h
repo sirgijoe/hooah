@@ -855,6 +855,7 @@ HuaVal hua_sys_files(void);
 HuaVal hua_sys_clock(void);
 HuaVal hua_sys_random(void);
 HuaVal hua_io_fake_out(void);
+void hua_cap_need(HuaVal v, HuaCapKind kind);   /* faults (R813) unless v is a capability of this kind */
 void hua_cap_print(HuaVal cap, HuaVal v);
 void hua_cap_warn(HuaVal cap, HuaVal v);
 HuaVal hua_cap_printed(HuaVal cap);

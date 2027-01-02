@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "capact",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "capact"
+  ],
+  "fm": "FM-capact.md",
+  "fake": "",
+  "files": {
+    "capact.hua": "sha256:558b711ebfbe77bf8cb6ca8ce86691d26beee9199fcdbf2fe750ab81988105af",
+    "FM-capact.md": "sha256:d8894e821bb8faacfad1f165cac748f7801a789afafc6a945615aa3766a51210"
+  }
+}

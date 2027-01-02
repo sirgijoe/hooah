@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "capgen",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "capgen"
+  ],
+  "fm": "FM-capgen.md",
+  "fake": "",
+  "files": {
+    "capgen.hua": "sha256:57ee1e2683ae06bbdc8067c75dc7b63488f654636434955f0d1278f9525ac2bd",
+    "FM-capgen.md": "sha256:bc73a2d5eb04af2fa31fdbe65a7d2eb9a2eb956da876aabbef429c4c47688285"
+  }
+}

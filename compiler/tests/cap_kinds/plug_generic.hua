@@ -1,0 +1,6 @@
+// a generic rule of a plugin is given only what the plugin needs
+use capgen
+
+rule main(sys)
+    sys.print(capgen.look(sys.files.read_only(".")))
+end

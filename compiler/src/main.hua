@@ -1231,45 +1231,71 @@ rule plugin_root(env_root Text?, app_dir Text) Text
     path.join(path.parent(app_dir), "plugins")
 end
 
-// The capability a parameter type stands for, in the words of plugin.json `needs` ("" if it is not one).
+// A character of a name in a type text, or a space for any other.
+rule _name_char(c Text) Text
+    if c.is_letters or c.is_digits or c == "_" or c == "."
+        return c
+    end
+    " "
+end
+
+// What the rule types written in the type text `t` take: every parameter type, as a type text.
+>> _rule_params("[rule(=Int|rule(=*Nothing)|<Text>)]?") == ["rule(=*Nothing)", "[Text]"]
+>> _rule_params("m.Pair(=Int|Text)") == [] and _rule_params("rule(=rule(=Int|Bool))") == ["Bool"]
+rule _rule_params(t Text) [Text]
+    found = [Text]()
+    parts = t.split("rule(=")
+    at = parts[0].len
+    each i from 1..parts.len
+        // the type ends where its own parenthesis does
+        depth = 0
+        stop = t.len
+        each j from at + 4..t.len
+            if t[j..j + 1] == "("
+                depth += 1
+            else if t[j..j + 1] == ")"
+                depth -= 1
+                if depth == 0
+                    stop = j + 1
+                    break
+                end
+            end
+        end
+        found = found.concat(ast.rule_ty_parts(t[at..stop]).params)
+        at += 6 + parts[i].len
+    end
+    found
+end
+
 // The type names inside a type text, with the fields of every record and choice among them. A name means what it means where it is
-// written: `Conn` is the module's own, `tls.Conn` the one of module `tls`.
+// written: `Conn` is the module's own, `tls.Conn` the one of module `tls`. An `action` adds the word "action", and "takes action" too when it
+// is, or is inside, what a rule value takes: whoever calls that rule hands one over.
+>> _type_words([ast.LoadedModule](), "m", "[rule(=Nothing|<fs.Files~>)]?") == ["rule", "Nothing", "fs.Files"]
+>> _type_words([ast.LoadedModule](), "m", "{Text: m.Box(=rule(=*env.Env^Int))}") == ["action", "Text", "m.Box", "rule", "env.Env", "Int"]
+>> "takes action" in _type_words([ast.LoadedModule](), "m", "rule(=Int|<rule(=*Int)>)") and not ("takes action" in _type_words([ast.LoadedModule](), "m", "rule(=*Int|Int)"))
 rule _type_words(mods [ast.LoadedModule], home Text, ty Text) [Text]
     words = [Text]()
     seen = [Text]()
-    queue = [[home, ty]]
+    queue = [[home, ty, ""]]
     while queue.len > 0
         at = queue[queue.len - 1][0]
         t = queue[queue.len - 1][1]
+        within = queue[queue.len - 1][2]
         queue.remove_at(queue.len - 1)
-        // the types inside `Box<fs.Files>` count as well, at any depth
-        if t.contains("(=") and not ast.is_rule_ty(t)
-            if t.ends_with("?")
-                queue.add([at, t[0..t.len - 1]])
-                continue
-            end
-            if t.starts_with("[") and t.ends_with("]")
-                queue.add([at, t[1..t.len - 1]])
-                continue
-            end
-            if t.starts_with("{") and t.contains(": ")
-                mid = t.index_of(": ").or(0)
-                queue.add([at, t[1..mid]])
-                queue.add([at, t[mid + 2..t.len - 1]])
-                continue
-            end
-            each ga from ast.gen_data_args(t)
-                queue.add([at, ga])
-            end
-            t = ast.gen_data_base(t)
-        end
         // an `action` type is written `rule(=*..` inside
         if t.contains("rule(=*") and not ("action" in words)
             words.add("action")
         end
-        each punct from ["[", "]", "{", "}", "(", ")", "?", ",", ":"]
-            t = t.replace(punct, " ")
+        if within != "" and t.contains("rule(=*") and not ("takes action" in words)
+            words.add("takes action")
         end
+        if t.contains("rule(=")
+            each rp from _rule_params(t)
+                queue.add([at, rp, "rule"])
+            end
+        end
+        // whatever stands between two names is a mark, also inside `Box<fs.Files>` and `rule(fs.Files)`, which are kept as one word
+        t = t.chars.map(c => _name_char(c)).join("")
         each w from t.split(" ")
             if w == ""
                 continue
@@ -1283,10 +1309,10 @@ rule _type_words(mods [ast.LoadedModule], home Text, ty Text) [Text]
             if parts.len == 2 and mods.any(x => x.name == parts[0])
                 owner = parts[0]
             end
-            if f"{owner}/{short}" in seen
+            if f"{owner}/{short}/{within}" in seen
                 continue
             end
-            seen.add(f"{owner}/{short}")
+            seen.add(f"{owner}/{short}/{within}")
             each lm from mods
                 if lm.name != owner
                     continue
@@ -1294,7 +1320,7 @@ rule _type_words(mods [ast.LoadedModule], home Text, ty Text) [Text]
                 each d from lm.prog.datas
                     if d.name == short
                         each f from d.fields
-                            queue.add([owner, f.ty])
+                            queue.add([owner, f.ty, within])
                         end
                     end
                 end
@@ -1302,7 +1328,7 @@ rule _type_words(mods [ast.LoadedModule], home Text, ty Text) [Text]
                     if c.name == short
                         each v from c.variants
                             each f2 from v.fields
-                                queue.add([owner, f2.ty])
+                                queue.add([owner, f2.ty, within])
                             end
                         end
                     end
@@ -1313,6 +1339,7 @@ rule _type_words(mods [ast.LoadedModule], home Text, ty Text) [Text]
     words
 end
 
+// The capability a type stands for, in the words of plugin.json `needs` ("" if it is not one).
 rule _cap_word(ty Text) Text
     when ty
         "fs.Files" => return "fs"
@@ -1335,6 +1362,100 @@ rule _cap_word(ty Text) Text
         "ai.Model" => return "model"
         _ => return ""
     end
+end
+
+// The type of what the rule `r` hands back: `T`, or `T!E` when it can fail.
+rule _whole_result(r ast.RuleDecl) Text
+    if r.err_ty == ""
+        return r.ret_ty
+    end
+    f"{r.ret_ty}!{r.err_ty}"
+end
+
+data NeedsRes
+    errs [Text]
+    used [Text]
+end
+
+// What the type `ty` in module `home` of plugin `m` asks for beyond its `needs`. `who` and `does` say where it stands: "rule `go`", "takes".
+rule _needs_errors(mods [ast.LoadedModule], m Manifest, home Text, who Text, does Text, ty Text) NeedsRes
+    res = NeedsRes([Text](), [Text]())
+    shown = ast.show_types(ty)
+    part = "it"
+    if does == "takes"
+        part = "the parameter"
+    end
+    // an action that the plugin makes holds what the plugin already has; one that it is handed may hold anything
+    act_word = "takes action"
+    if does in ["takes", "is given"]
+        act_word = "action"
+    end
+    // every type inside counts: `fs.Files?`, `[proc.Runner]`, `rule(fs.Files)`, a record that holds one
+    each tw from _type_words(mods, home, ty)
+        if tw == "System" or tw == "io.Out"
+            res.errs.add(f"plugin `{m.name}`: {who} {does} `{shown}`; a plugin gets authority only through the capabilities in `needs`")
+        end
+        if tw == "dialogs.Picker"
+            res.errs.add(f"plugin `{m.name}`: {who} {does} `{shown}`; a plugin cannot open dialogs")
+        end
+        if tw == act_word
+            // what it holds is said by the call that hands it over, so the manifest has to say that it takes one
+            if "action" in m.needs
+                res.used.add("action")
+            else
+                res.errs.add(f"plugin `{m.name}`: {who} {does} `{shown}`, which is or holds an `action`; an action may hold any capability: add \"action\" to needs, or take a `rule` value")
+            end
+        end
+        cw = _cap_word(tw)
+        if cw != ""
+            if not (cw in m.needs)
+                res.errs.add(f"plugin `{m.name}` {does} `{shown}` in {who} but plugin.json needs only {m.needs}; add \"{cw}\" to needs or remove {part}")
+            end
+            res.used.add(cw)
+        end
+    end
+    res
+end
+
+// The same rule for what only the check knows: the types a generic rule of a plugin was called with, and the inline rules in its code.
+rule _plugin_use_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
+    bad = [Text]()
+    each m from ms
+        each lm from mods
+            if lm.origin != m.name
+                continue
+            end
+            each r from lm.prog.rules
+                if not r.name.contains("__M_")
+                    continue
+                end
+                shown = r.name.split("__M_")[0]
+                each pa from r.params
+                    bad = bad.concat(_needs_errors(mods, m, lm.name, f"generic rule `{shown}`", "is given", pa.ty).errs)
+                end
+                bad = bad.concat(_needs_errors(mods, m, lm.name, f"generic rule `{shown}`", "returns", _whole_result(r)).errs)
+            end
+            each e from lm.prog.exprs
+                when e.kind
+                    ast.EInline(_, _, _) =>
+                        if e.ty.contains(".") or e.ty.contains("rule(=*")
+                            bad = bad.concat(_needs_errors(mods, m, lm.name, f"the inline rule on line {e.line}", "has", e.ty).errs)
+                        end
+                    _ => _ = 0
+                end
+            end
+        end
+    end
+    bad.unique
+end
+
+// check_bundle_mode, and then what the plugins' `needs` say about the types it found.
+rule _check_with_needs(bundle ast.ModuleBundle, ms [Manifest], mode Text) ast.ModuleBundle
+    bundle = checker.check_bundle_mode(bundle, mode)
+    if bundle.errors.len == 0
+        bundle.errors = _plugin_use_errors(bundle.modules, ms)
+    end
+    bundle
 end
 
 // Plugin rules: no `main`, no `sys`, no `dialogs`, `ui` only when `needs` lists it, capability parameters only for what `needs` lists,
@@ -1368,31 +1489,14 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
                     bad.add(f"plugin `{m.name}`: module `{lm.name}` has a rule named `main`; only a program has `main`")
                 end
                 each pa from r.params
-                    // every type inside the parameter's type counts: `fs.Files?`, `[proc.Runner]`, a record that holds one
-                    each tw from _type_words(mods, lm.name, pa.ty)
-                        if tw == "System" or tw == "io.Out"
-                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{ast.show_types(pa.ty)}`; a plugin gets authority only through the capabilities in `needs`")
-                        end
-                        if tw == "dialogs.Picker"
-                            bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{ast.show_types(pa.ty)}`; a plugin cannot open dialogs")
-                        end
-                        if tw == "action"
-                            // what it holds is said by the call that hands it over, so the manifest has to say that it takes one
-                            if "action" in m.needs
-                                used.add("action")
-                            else
-                                bad.add(f"plugin `{m.name}`: rule `{r.name}` takes `{ast.show_types(pa.ty)}`, which is or holds an `action`; an action may hold any capability: add \"action\" to needs, or take a `rule` value")
-                            end
-                        end
-                        cw = _cap_word(tw)
-                        if cw != ""
-                            if not (cw in m.needs)
-                                bad.add(f"plugin `{m.name}` takes `{ast.show_types(pa.ty)}` in rule `{r.name}` but plugin.json needs only {m.needs}; add \"{cw}\" to needs or remove the parameter")
-                            end
-                            used.add(cw)
-                        end
-                    end
+                    nr = _needs_errors(mods, m, lm.name, f"rule `{r.name}`", "takes", pa.ty)
+                    bad = bad.concat(nr.errs)
+                    used = used.concat(nr.used)
                 end
+                // a rule value or a record that it hands out can ask for a capability too
+                rr = _needs_errors(mods, m, lm.name, f"rule `{r.name}`", "returns", _whole_result(r))
+                bad = bad.concat(rr.errs)
+                used = used.concat(rr.used)
             end
         end
         each nd from m.needs
@@ -4172,7 +4276,7 @@ rule main(sys) fails Text
             st.bundle.modules = _drop_listed_tests(sys.files, st.bundle.modules, base_dir, sys.env("HUA_TEST_LISTED"), is_windows)
         end
         t_check = sys.clock.mono_ms()
-        bundle = checker.check_bundle_mode(st.bundle, mode)
+        bundle = _check_with_needs(st.bundle, st.manifests, mode)
         ms_check += sys.clock.mono_ms() - t_check
         if bundle.errors.len == 0 and pass_no == 1
             all_w = _all_warnings(bundle.modules, entry_name)
@@ -4553,7 +4657,7 @@ rule _mcp_check_inproc(files fs.Files, app_dir Text, env_root Text?, is_win Bool
         if st.bundle.errors.len > 0
             return Fail("fallback")
         end
-        bundle = checker.check_bundle_mode(st.bundle, "check")
+        bundle = _check_with_needs(st.bundle, st.manifests, "check")
         if bundle.errors.len == 0 and pass_no == 1
             n_warn += _all_warnings(bundle.modules, entry_name).len
         end

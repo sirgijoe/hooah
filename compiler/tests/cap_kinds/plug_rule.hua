@@ -1,0 +1,6 @@
+// the types inside a rule type count
+use caprule
+
+rule main(sys)
+    sys.print(caprule.takes(f => 1))
+end

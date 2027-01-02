@@ -6,7 +6,8 @@
   "hua": "3.0",
   "needs": [
     "net",
-    "random"
+    "random",
+    "event"
   ],
   "requires": [
     "stream 0.1.0"

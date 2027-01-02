@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "capinline",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [],
+  "requires": [],
+  "modules": [
+    "capinline"
+  ],
+  "fm": "FM-capinline.md",
+  "fake": "",
+  "files": {
+    "capinline.hua": "sha256:cf915bff3c4634a263d6cd4f6f01698a26ee6c7541eb1f0ac4ca87c607dcc2fb",
+    "FM-capinline.md": "sha256:bf913be498ecffefbdd861d0ac076c03aacbb64d9dcf98c2bc03566b167fc7b7"
+  }
+}

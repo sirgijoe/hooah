@@ -1,0 +1,11 @@
+// a module's generic rule takes the caller's `Item`, not its own
+use kit
+
+data Item
+    n Int
+    to Text
+end
+
+rule main(sys)
+    sys.print(kit.put(Item(1, "x")))
+end

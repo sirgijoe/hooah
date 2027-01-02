@@ -1,0 +1,5 @@
+// A record named like one of `kit`; used by the other files here.
+data Item
+    n Int
+    to Text
+end

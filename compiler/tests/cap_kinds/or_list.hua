@@ -1,0 +1,21 @@
+// the same in a list, and for a map read with `.get`
+rule quiet()
+    _ = 0
+end
+
+rule plain() [rule()]
+    [() => quiet()]
+end
+
+rule go(rs [rule()])
+    each r from rs
+        r()
+    end
+end
+
+rule main(sys)
+    out = sys.out
+    act = () => out.print("x")
+    m = {"a": [act]}
+    go(m.get("b").or(plain()))
+end

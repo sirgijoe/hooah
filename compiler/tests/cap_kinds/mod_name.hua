@@ -1,0 +1,10 @@
+// two types whose names read the same in the compiler's own name for a generic rule
+use kit
+
+data Thing
+    t Text
+end
+
+rule main(sys)
+    sys.print(kit.count(Thing("a")) + kit.count(kit.entry_D_Thing(1)))
+end

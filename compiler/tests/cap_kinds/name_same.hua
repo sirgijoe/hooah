@@ -1,0 +1,13 @@
+// Two types whose names read the same in the compiler's own name for a generic rule are still two types.
+data fs_D_Files
+    t Text
+end
+
+rule put<T>(x T) Bool
+    x.write("a.txt", "a").is_pass
+end
+
+rule main(sys)
+    sys.print(put(sys.files.within("build")))
+    sys.print(put(fs_D_Files("x")))
+end

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "capneeds",
+  "version": "1.0.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "fs"
+  ],
+  "requires": [],
+  "modules": [
+    "capneeds"
+  ],
+  "fm": "FM-capneeds.md",
+  "fake": "",
+  "files": {
+    "capneeds.hua": "sha256:e5e7e7c9cbc619666a6a921afcaa87ba29db85f837027ddfcb98b95fc822045f",
+    "FM-capneeds.md": "sha256:ec83d2782d4b227e743993af927515e2d669ff6c3b161134d350b8be83f75bd8"
+  }
+}

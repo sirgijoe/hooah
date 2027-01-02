@@ -1,0 +1,7 @@
+// the same for the `Item` of a third module
+use kit
+use own
+
+rule main(sys)
+    sys.print(kit.put(own.Item(1, "x")))
+end

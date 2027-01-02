@@ -1,0 +1,23 @@
+// Generic rules with a record of their own; used by the other files here.
+use fs
+
+data Item
+    n Int
+    to fs.Files
+end
+
+data entry_D_Thing
+    n Int
+end
+
+rule put<T>(x T) Bool
+    x.to.write("a.txt", "a").is_pass
+end
+
+rule count<T>(x T) Int
+    [x].len
+end
+
+rule same<T>(a T, b T) Bool
+    a == b
+end

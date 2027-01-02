@@ -1,0 +1,6 @@
+// io.Out is never handed to a plugin
+use capgen
+
+rule main(sys)
+    sys.print(capgen.count([sys.out]))
+end

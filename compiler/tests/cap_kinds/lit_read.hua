@@ -1,0 +1,5 @@
+// a list of lists takes one type: fs.Read does not become fs.Files
+rule main(sys)
+    x = [[sys.files], [sys.files.read_only(".")]]
+    _ = x[1][0].write("a.txt", "a")
+end

@@ -1,0 +1,8 @@
+// an action needs the word
+use capgen
+
+rule main(sys)
+    out = sys.out
+    act = () => out.print("a")
+    sys.print(capgen.count([act]))
+end

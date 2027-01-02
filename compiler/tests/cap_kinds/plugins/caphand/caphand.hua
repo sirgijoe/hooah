@@ -1,0 +1,4 @@
+// caphand: hands out a rule value that takes a capability
+rule reader() rule(fs.Files) Text
+    (f) => f.read("a.txt").or("?")
+end

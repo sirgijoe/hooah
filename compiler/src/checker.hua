@@ -805,6 +805,53 @@ rule _type_compat(got Text, want Text) Bool
     false
 end
 
+// The type of a list or map that holds an item of type `a` and one of type `b`: where one of the two is an `action` and the other a rule, at any
+// depth, it is an `action`, which both fit. Else `a`.
+>> _with_actions("[rule(=Int)]", "[rule(=*Int)]") == "[rule(=*Int)]"
+>> _with_actions("{Text: [rule(=*Int)]?}", "{Text: [rule(=Int)]?}") == "{Text: [rule(=*Int)]?}"
+>> _with_actions("rule(=Int)!Text", "rule(=*Int)!Text") == "rule(=*Int)!Text"
+>> _with_actions("[Int]", "[rule(=*Int)]") == "[Int]"
+rule _with_actions(a Text, b Text) Text
+    if a == b or not b.contains("rule(=*")
+        return a
+    end
+    if a == "?"
+        return b   // an empty `[]` beside it
+    end
+    if ast.is_rule_ty(a)
+        if ast.is_action_ty(b) and ast.as_action(a) == b
+            return b
+        end
+        return a
+    end
+    at = _top_bang(a)
+    if at > 0 and _top_bang(b) > 0
+        return _with_actions(_res_side(a, "Pass"), _res_side(b, "Pass")) + "!" + _with_actions(_res_side(a, "Fail"), _res_side(b, "Fail"))
+    end
+    if at > 0 or _top_bang(b) > 0
+        return a
+    end
+    if _is_opt(a) and _is_opt(b) and a != "Option?" and b != "Option?"
+        return _opt_of(_with_actions(_opt_inner(a), _opt_inner(b)))
+    end
+    if _is_list(a) and _is_list(b)
+        return "[" + _with_actions(_elem_type(a), _elem_type(b)) + "]"
+    end
+    if _is_map(a) and _is_map(b)
+        return "{" + _map_key_type(a) + ": " + _with_actions(_map_val_type(a), _map_val_type(b)) + "}"
+    end
+    a
+end
+
+// Does an item of type `t` not fit a list or map of `held` because of a rule or a capability inside? The literal takes one type for all its
+// items, so an item that only fits the other way round would be used as more than it is.
+>> _unsafe_item("[rule(=*Int)]", "[rule(=Int)]") and not _unsafe_item("[rule(=Int)]", "[rule(=*Int)]")
+>> _unsafe_item("[fs.Read]", "[fs.Files]") and not _unsafe_item("[fs.Files]", "[fs.Read]")
+>> not _unsafe_item("Int", "Text")
+rule _unsafe_item(t Text, held Text) Bool
+    (ast.has_rule_ty(t) or t.contains("fs.Read")) and _known_ty(t) and _known_ty(held) and not _open_ty(t) and not _open_ty(held) and not _type_compat(t, held)
+end
+
 // What a list, set or map already holds cannot be wrapped on the way in, so a bare `T` never fits where `T!E` items are kept.
 >> not _stored_compat("Int", "Int!Text")
 >> _stored_compat("Int!Text", "Int!Text")
@@ -6451,9 +6498,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             each it2 from items
                 t2 = prog.exprs[it2].ty
                 // one action among rules makes it a list of actions
-                if ast.is_action_ty(t2) and ast.is_rule_ty(ety)
-                    ety = ast.as_action(ety)
-                end
+                ety = _with_actions(ety, t2)
                 if t2 == "Option?" or _is_absent(prog, it2)
                     absent_at = true
                 end
@@ -6535,6 +6580,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             if mixed
                 ety = "?"
             end
+            each it7 from items
+                if prog.errors.len == 0 and _unsafe_item(prog.exprs[it7].ty, ety)
+                    prog.errors.add(f"line {prog.exprs[it7].line}: list items must all have the same type, found {ety} and {prog.exprs[it7].ty}")
+                end
+            end
             if ety == "?" and _is_list(want)
                 ty = want
             else
@@ -6594,9 +6644,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             each mi from 0..ks.len
                 k2 = prog.exprs[ks[mi]].ty
                 v2 = prog.exprs[vs[mi]].ty
-                if ast.is_action_ty(v2) and ast.is_rule_ty(vty)
-                    vty = ast.as_action(vty)
-                end
+                vty = _with_actions(vty, v2)
                 if _never_key(k2) and (first_key == "" or not _known_ty(k2))
                     prog.errors.add(f"line {prog.exprs[ks[mi]].line}: {_bad_key_msg(env, k2, "")}")
                 end
@@ -6679,6 +6727,11 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
             end
             if mixed_vals
                 vty = "?"
+            end
+            each vi5 from vs
+                if prog.errors.len == 0 and _unsafe_item(prog.exprs[vi5].ty, vty)
+                    prog.errors.add(f"line {prog.exprs[vi5].line}: map values must all have the same type, found {vty} and {prog.exprs[vi5].ty}")
+                end
             end
             if kty == "?" and _is_map(want)
                 ty = want
@@ -8433,9 +8486,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         if _is_opt(bt) and _top_bang(bt) < 0 and _top_bang(_opt_inner(bt)) > 0
                             ty = _merged(_opt_inner(bt), _stored_ty(prog, args[0]))
                         end
-                        // an action, or a rule when there is none: an action
-                        if ast.is_rule_ty(ty) and _is_opt(bt) and ast.is_action_ty(_opt_inner(bt))
-                            ty = ast.as_action(ty)
+                        // what the Option holds says the type, not the default, which may fit more places: an `action` or a rule is an `action`
+                        if _is_opt(bt) and _known_ty(bt) and _top_bang(bt) < 0 and (_opt_inner(bt).contains("fs.Read") or _opt_inner(bt).contains("rule(=*")) and _type_compat(ty, _opt_inner(bt))
+                            ty = _opt_inner(bt)
                         end
                         // `v.as_list.or([])`: an open default (`[]`, `{}`) takes the Option's json.Value type
                         if _is_opt(bt) and _known_ty(bt) and not bt.contains("!") and not _known_ty(ty) and _opt_inner(bt).contains("json.Value")
@@ -10413,13 +10466,18 @@ rule _count_insts(prog ast.ProgramAst, rname Text) Int
     n
 end
 
-rule _resolve_mono_collision(prog ast.ProgramAst, mname Text, rd_line Int) Text
+// Is `r` the generic rule `rd` with the type arguments `subs`? A name alone does not say so: two types can read the same in it (`a.B` and `a_D_B`).
+rule _is_inst_of(r ast.RuleDecl, rd ast.RuleDecl, subs {Text: Text}) Bool
+    r.line == rd.line and r.tparams.len == 0 and r.params.len == rd.params.len and (0..rd.params.len).all(i => r.params[i].ty == _subst_ty(rd.params[i].ty, subs))
+end
+
+rule _resolve_mono_collision(prog ast.ProgramAst, mname Text, rd ast.RuleDecl, subs {Text: Text}) Text
     cand = mname
     tries = 0
     while tries < 32
         clash = false
         each r from prog.rules
-            if r.name == cand and r.line != rd_line
+            if r.name == cand and not _is_inst_of(r, rd, subs)
                 clash = true
                 break
             end
@@ -11024,7 +11082,7 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
     end
     mname = _mono_name("", rd.name, rd.tparams, msubs)
     if src_mod == ""
-        mname = _resolve_mono_collision(prog, mname, rd.line)
+        mname = _resolve_mono_collision(prog, mname, rd, ur.subs)
         if not _prog_has_rule(prog, mname) and _count_insts(prog, rd.name) >= 32
             prog.errors.add(f"line {ln}: generic rule `{dname}` exceeded maximum instantiations (32); reduce type combinations or polymorphic recursion")
             return MonoCallRes(prog, "?")
@@ -11032,7 +11090,7 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
         prog = _mono_instantiate(src, prog, rd, mname, ur.subs, "")
         prog.exprs[callee] = ast.ExprNode(ast.EIdent(mname), prog.exprs[callee].line, "")
     else
-        mname = _resolve_mono_collision(src, mname, rd.line)
+        mname = _resolve_mono_collision(src, mname, rd, msubs)
         // Defer cross-module instantiation to check_bundle so it runs inside `src_mod`'s own scope (private helpers, uses, types).
         xparams = [ast.ParamDecl]()
         each tp_x from rd.tparams
@@ -12713,9 +12771,6 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
                 continue
             end
             tprog = mods[tmod]
-            if _prog_has_rule(tprog, mname)
-                continue
-            end
             found_rd = false
             rd_idx = -1
             each ri from 0..tprog.rules.len
@@ -12731,6 +12786,24 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
             subs = {Text: Text}()
             each xp from xreq.params
                 subs[xp.name] = xp.ty
+            end
+            same = false
+            clash = false
+            each have from tprog.rules
+                if have.name == mname
+                    if _is_inst_of(have, tprog.rules[rd_idx], subs)
+                        same = true
+                    else
+                        clash = true
+                    end
+                end
+            end
+            if clash
+                bundle.errors.add(f"{xreq.tparams[1]}: line {xreq.line}: `{tmod}.{orig_rn}` is used with two types whose names read the same inside the compiler; rename one of them (a name with `_D_` or `_L_` in it, for example)")
+                continue
+            end
+            if same
+                continue
             end
             start_r = tprog.rules.len
             err_before = tprog.errors.len

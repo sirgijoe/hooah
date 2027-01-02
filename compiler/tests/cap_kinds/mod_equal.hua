@@ -1,0 +1,11 @@
+// the capability in the caller's record is seen inside the module too
+use kit
+
+data Mine
+    n Int
+    to io.Out
+end
+
+rule main(sys)
+    sys.print(kit.same(Mine(1, sys.out), Mine(1, sys.out)))
+end

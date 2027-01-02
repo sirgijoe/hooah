@@ -15,6 +15,9 @@ Not released: there is no tag or published release for this work yet.
 - `proc.Runner.run(cmd)` is now `run_shell(cmd)`; the error for `.run` names `.run_shell` and `.run_args`.
 - `u.clip_get()` now returns `Text?` (`Hold("")` when the clipboard is empty, `Absent` when it cannot be read: another program keeps it, or it holds no text).
 - A value whose type the compiler does not know is a compile error where it is used, and large rules reach the recursion limit earlier (both described below).
+- A plugin's `needs` also count what its rules return, the types inside a rule type (`rule(fs.Files)`), its inline rules, and what a generic rule is called with. The shipped `tls` lists `event` now: its streams are handed the event loop they wait on. A program that hands a capability, or a record that holds one, to a generic rule of a plugin that does not list it gets an error.
+- A list or map literal with an `action` inside one item (`[plain, [act]]`) is a list of actions as a whole, so it no longer fits where rules are wanted.
+- A capability method on a value that is not a capability of its kind is fault R813.
 - Printing to a terminal shows control and direction characters as `\u{..}`; `out.write_bytes` stays raw.
 
 ### Language and runtime

@@ -1,0 +1,6 @@
+// and those of an inline rule
+use capinline
+
+rule main(sys)
+    sys.print(capinline.count())
+end

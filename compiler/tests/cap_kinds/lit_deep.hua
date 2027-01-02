@@ -1,0 +1,27 @@
+// at any depth
+rule quiet()
+    _ = 0
+end
+
+rule plain() [rule()]
+    [() => quiet()]
+end
+
+rule go(rs [rule()])
+    each r from rs
+        r()
+    end
+end
+
+rule all(rs [[rule()]])
+    each row from rs
+        go(row)
+    end
+end
+
+rule main(sys)
+    out = sys.out
+    act = () => out.print("x")
+    x = [[plain()], [[act]]]
+    all(x[1])
+end

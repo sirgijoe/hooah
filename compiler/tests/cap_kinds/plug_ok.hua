@@ -1,0 +1,22 @@
+// Plain values go into a plugin's generic rules, and a capability into those of one that needs it.
+use capgen
+use capneeds
+use fs
+
+data Point
+    x Int
+end
+
+rule width(p Point) Int
+    p.x
+end
+
+>> capgen.count([Point(1), Point(2)]) == 2
+>> capgen.each_of(Point(4), width) == 4
+>> capneeds.look(fs.fake({"a.txt": "hi"})) == "hi"
+>> capneeds.reader()(fs.fake({"a.txt": "yo"})) == "yo"
+>> capneeds.reading(fs.fake({"a.txt": "me"}))() == "me"
+
+rule main(sys)
+    sys.print(capgen.count([1]))
+end

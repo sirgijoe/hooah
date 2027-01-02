@@ -1,0 +1,5 @@
+// caprule: a rule value that takes a capability
+rule takes(f rule(fs.Files) Int) Int
+    _ = f
+    1
+end

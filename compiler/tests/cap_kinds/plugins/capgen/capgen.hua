@@ -1,0 +1,12 @@
+// capgen: generic rules, and no needs
+rule look<T>(x T) Text
+    x.read("a.txt").or("?")
+end
+
+rule count<T>(xs [T]) Int
+    xs.len
+end
+
+rule each_of<T>(x T, f rule(T) Int) Int
+    f(x)
+end

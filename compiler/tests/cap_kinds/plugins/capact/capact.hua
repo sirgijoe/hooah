@@ -1,0 +1,4 @@
+// capact: hands out a rule value that takes an action
+rule caller() rule(action()) Int
+    (f) => [f].len
+end

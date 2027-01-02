@@ -1,0 +1,7 @@
+// a rule that takes an action is handed one by whoever calls it
+use capact
+
+rule main(sys)
+    out = sys.out
+    sys.print(capact.caller()(() => out.print("a")))
+end
