@@ -1,0 +1,509 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins hua test plugins/pdf/tests/read.hua
+// Reading: what the writer produces, hand-made files of other layouts (cross-reference and object streams, updates,
+// filters, fonts, columns), and malformed or hostile files, which must give an error and never a fault or a hang.
+use pdf
+
+// ---- making files by hand --------------------------------------------------------------------------------------
+
+rule be(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+rule join(parts [Bytes]) Bytes
+    parts.join(Bytes(""))
+end
+
+rule obj(n Int, body Text) Bytes
+    Bytes(f"{n} 0 obj\n{body}\nendobj\n")
+end
+
+rule stream(n Int, dict Text, blob Bytes) Bytes
+    join([Bytes(f"{n} 0 obj\n<< {dict} /Length {blob.len} >>\nstream\n"), blob, Bytes("\nendstream\nendobj\n")])
+end
+
+rule number_of(ob Bytes) Int
+    k = 0
+    while ob[k] != 32
+        k += 1
+    end
+    head = ob[0..k]
+    Int(head.as_text.or("")).or(0)
+end
+
+rule pad10(n Int) Text
+    Text(n).pad_start(10, "0")
+end
+
+// objects and a classic cross-reference table; extra goes into the trailer
+rule file_of(objs [Bytes], extra Text) Bytes
+    parts = [Bytes("%PDF-1.4\n")]
+    at = parts[0].len
+    offs = {Int: Int}()
+    top = 0
+    each ob from objs
+        n = number_of(ob)
+        offs[n] = at
+        if n > top
+            top = n
+        end
+        parts.add(ob)
+        at += ob.len
+    end
+    x = f"xref\n0 {top + 1}\n0000000000 65535 f \n"
+    each n from 1..top + 1
+        when offs.get(n)
+            Hold(o) => x += f"{pad10(o)} 00000 n \n"
+            Absent => x += "0000000000 65535 f \n"
+        end
+    end
+    x += f"trailer\n<< /Size {top + 1} /Root 1 0 R {extra} >>\nstartxref\n{at}\n%%EOF\n"
+    parts.add(Bytes(x))
+    join(parts)
+end
+
+// one page 200 x 300 showing content with the font object 5
+rule page_objs(content Bytes, font Text) [Bytes]
+    [obj(1, "<< /Type /Catalog /Pages 2 0 R >>"), obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>"), obj(3, "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>"), stream(4, "", content), obj(5, font)]
+end
+
+HELV = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+
+rule simple(content Text) Bytes
+    file_of(page_objs(Bytes(content), HELV), "")
+end
+
+rule read_text(b Bytes) Text
+    when pdf.open_bytes(b)
+        Pass(r) =>
+            when pdf.page_text(r, 0)
+                Pass(t) => t
+                Fail(e) => "error: " + e
+            end
+        Fail(e) => "error: " + e
+    end
+end
+
+rule err(b Bytes, part Text) Bool
+    t = read_text(b)
+    t.starts_with("error: pdf: ") and t.contains(part)
+end
+
+// ---- what the writer produces ----------------------------------------------------------------------------------
+
+rule written() Bytes fails Text
+    d = pdf.new_doc()
+    d = pdf.set_title(d, "Bericht (1) \\ é")?
+    d = pdf.set_author(d, "Zoë")?
+    d = pdf.add_a4(d)?
+    d = pdf.text(d, "Helvetica-Bold", 24.0, 72.0, 760.0, "Hello, PDF € “quoted” (a\\b)")?
+    d = pdf.text(d, "Times-Italic", 12.0, 72.0, 700.0, "Grüße – naïve")?
+    d = pdf.text(d, "Courier", 12.0, 300.0, 680.0, "right")?
+    d = pdf.text(d, "Courier", 12.0, 72.0, 680.0, "left")?
+    d = pdf.add_gray(d, 2, 2, be([0, 255, 255, 0]))?
+    d = pdf.draw_image(d, 0, 10.0, 10.0, 20.0, 20.0)?
+    d = pdf.add_letter(d)?
+    d = pdf.add_page(d, 100.0, 50.5)?
+    d = pdf.text(d, "Helvetica", 8.0, 10.0, 10.0, "third")?
+    pdf.emit(d)
+end
+
+rule round_trip() Text fails Text
+    r = pdf.open_bytes(written()?)?
+    s0 = pdf.page_size(r, 0)?
+    s2 = pdf.page_size(r, 2)?
+    i = pdf.info(r)?
+    title = i.get("Title").or("")
+    author = i.get("Author").or("")
+    t1 = pdf.page_text(r, 1)?
+    t2 = pdf.page_text(r, 2)?
+    n = pdf.count_pages(r)
+    Pass(f"{n} {s0.width} {s0.height} {s2.width} {s2.height} [{title}] [{author}] [{t1}] [{t2}]")
+end
+
+>> round_trip() == Pass("3 595.28 841.89 100.0 50.5 [Bericht (1) \\ é] [Zoë] [] [third]")
+>> read_text(written().or(Bytes(""))) == "Hello, PDF € “quoted” (a\\b)\nGrüße – naïve\nleft right"
+>> pdf.page_size(pdf.open_bytes(written().or(Bytes("")))?, 3).is_fail
+rule _pages_checked() Nothing
+    return
+end
+
+// ---- cross-reference streams and object streams ----------------------------------------------------------------
+
+rule field(n Int, bytes Int) [Int]
+    out = [Int]()
+    v = n
+    each i from 0..bytes
+        out.add(v % 256)
+        v = v div 256
+    end
+    out.reversed
+end
+
+// rows of width w filtered with the PNG predictor kind (0 none, 2 up)
+rule predict(rows [[Int]], kind Int) Bytes
+    out = [Int]()
+    each r from 0..rows.len
+        out.add(kind)
+        each i from 0..rows[r].len
+            up = 0
+            if kind == 2 and r > 0
+                up = rows[r - 1][i]
+            end
+            out.add((rows[r][i] - up + 256) % 256)
+        end
+    end
+    be(out)
+end
+
+// objects 1, 2, 3, 5 inside object stream 6, the index as the cross-reference stream 7
+rule modern(kind Int) Bytes
+    modern_with(kind, "/N 4")
+end
+
+rule modern_with(kind Int, count Text) Bytes
+    inner = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>", "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>", HELV]
+    nums = [1, 2, 3, 5]
+    head = ""
+    body = ""
+    each i from 0..4
+        head += f"{nums[i]} {body.len} "
+        body += inner[i] + " "
+    end
+    packed = gzip.pack_zlib(Bytes(head + body))
+    content = gzip.pack_zlib(Bytes("BT /F1 12 Tf 20 200 Td (compressed objects) Tj ET"))
+    first = Bytes("%PDF-1.5\n")
+    os = stream(6, f"/Type /ObjStm {count} /First {head.len} /Filter /FlateDecode", packed)
+    page = stream(4, "/Filter /FlateDecode", content)
+    at_os = first.len
+    at_page = at_os + os.len
+    at_xref = at_page + page.len
+    rows = [[0, 0, 0, 0], [2, 0, 6, 0], [2, 0, 6, 1], [2, 0, 6, 2], [1, at_page div 256, at_page % 256, 0], [2, 0, 6, 3], [1, at_os div 256, at_os % 256, 0], [1, at_xref div 256, at_xref % 256, 0]]
+    index = gzip.pack_zlib(predict(rows, kind))
+    x = stream(7, "/Type /XRef /Size 8 /W [1 2 1] /Root 1 0 R /Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns 4 >>", index)
+    join([first, os, page, x, Bytes(f"startxref\n{at_xref}\n%%EOF\n")])
+end
+
+>> read_text(modern(0)) == "compressed objects"
+>> read_text(modern(2)) == "compressed objects"
+
+// ---- an incremental update replaces the content; a hybrid file hides the font in an XRefStm ---------------------
+
+rule startxref_of(b Bytes) Int
+    t = b[b.len - 30..b.len].as_text.or("")
+    Int(t.after("startxref\n").split("\n")[0]).or(0)
+end
+
+rule updated(b Bytes, ob Bytes) Bytes
+    prev = startxref_of(b)
+    at = b.len + ob.len
+    n = number_of(ob)
+    x = f"xref\n{n} 1\n{pad10(b.len)} 00000 n \ntrailer\n<< /Size 6 /Root 1 0 R /Prev {prev} /Info << /Title (new) >> >>\nstartxref\n{at}\n%%EOF\n"
+    join([b, ob, Bytes(x)])
+end
+
+>> read_text(updated(simple("BT /F1 12 Tf 20 20 Td (old) Tj ET"), stream(4, "", Bytes("BT /F1 12 Tf 20 20 Td (new) Tj ET")))) == "new"
+
+rule hybrid() Bytes
+    objs = page_objs(Bytes("BT /F1 12 Tf 20 20 Td (hybrid) Tj ET"), HELV)
+    first = Bytes("%PDF-1.5\n")
+    inner = Bytes("5 0 " + HELV)
+    parts = [first]
+    offs = [Int]()
+    at = first.len
+    each i from 0..4
+        offs.add(at)
+        parts.add(objs[i])
+        at += objs[i].len
+    end
+    os = stream(6, "/Type /ObjStm /N 1 /First 4", inner)
+    at_os = at
+    parts.add(os)
+    at += os.len
+    // one row: object 5 is number 0 of object stream 6
+    xs = stream(7, "/Type /XRef /Size 8 /W [1 2 1] /Index [5 1]", be([2, 0, 6, 0]))
+    at_xs = at
+    parts.add(xs)
+    at += xs.len
+    x = "xref\n0 7\n0000000000 65535 f \n"
+    each o from offs
+        x += f"{pad10(o)} 00000 n \n"
+    end
+    x += f"0000000000 00000 f \n{pad10(at_os)} 00000 n \ntrailer\n<< /Size 8 /Root 1 0 R /XRefStm {at_xs} >>\nstartxref\n{at}\n%%EOF\n"
+    parts.add(Bytes(x))
+    join(parts)
+end
+
+>> read_text(hybrid()) == "hybrid"
+
+// junk before the header: offsets count from %PDF
+>> read_text(join([Bytes("junk\r\n"), simple("BT /F1 12 Tf 20 20 Td (shifted) Tj ET")])) == "shifted"
+
+// /Length as a reference, wrong, and one too large by the line end
+rule with_length(length Text) Bytes
+    objs = page_objs(Bytes(""), HELV)
+    objs[3] = Bytes(f"4 0 obj\n<< /Length {length} >>\nstream\r\nBT /F1 12 Tf 20 20 Td (length) Tj ET\nendstream\nendobj\n")
+    objs.add(obj(6, "36"))
+    file_of(objs, "")
+end
+
+>> read_text(with_length("6 0 R")) == "length"
+>> read_text(with_length("5")) == "length"
+>> read_text(with_length("999999999999999999999")) == "length"
+>> read_text(with_length("4 0 R")) == "length"
+
+// ---- filters ---------------------------------------------------------------------------------------------------
+
+rule filtered(filter Text, blob Bytes) Bytes
+    objs = page_objs(Bytes(""), HELV)
+    objs[3] = stream(4, f"/Filter {filter}", blob)
+    file_of(objs, "")
+end
+
+SHOW = "BT /F1 12 Tf 20 20 Td (ok) Tj ET"
+
+rule a85(b Bytes) Bytes
+    out = ""
+    chars = "!\"#\$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstu".chars
+    i = 0
+    while i < b.len
+        v = 0
+        n = 0
+        each k from 0..4
+            v = v * 256
+            if i + k < b.len
+                v += b[i + k]
+                n += 1
+            end
+        end
+        five = [""]
+        five.pop()
+        x = v
+        each k from 0..5
+            five.add(chars[x % 85])
+            x = x div 85
+        end
+        five = five.reversed
+        out += five[0..n + 1].join("")
+        i += 4
+    end
+    Bytes(out + "~>")
+end
+
+>> read_text(filtered("/FlateDecode", gzip.pack_zlib(Bytes(SHOW)))) == "ok"
+>> read_text(filtered("/ASCIIHexDecode", Bytes(hex.encode(Bytes(SHOW)) + ">"))) == "ok"
+>> read_text(filtered("/ASCII85Decode", a85(Bytes(SHOW)))) == "ok"
+>> read_text(filtered("[/ASCII85Decode /FlateDecode]", a85(gzip.pack_zlib(Bytes(SHOW))))) == "ok"
+>> err(filtered("/LZWDecode", Bytes("x")), "LZWDecode' is not supported")
+>> err(filtered("/FlateDecode", Bytes("not zlib")), "damaged")
+>> err(filtered("/ASCII85Decode", Bytes("{{{{{")), "ASCII85")
+
+// ---- fonts and encodings ---------------------------------------------------------------------------------------
+
+rule with_font(font Text, content Text) Text
+    read_text(file_of(page_objs(Bytes(content), font), ""))
+end
+
+>> with_font("<< /Type /Font /Subtype /Type1 /BaseFont /X /Encoding /MacRomanEncoding >>", "BT /F1 9 Tf 5 5 Td <8A 9F D2 D3> Tj ET") == "äü“”"
+>> with_font("<< /Type /Font /Subtype /Type1 /BaseFont /X >>", "BT /F1 9 Tf 5 5 Td <27 AE AF D0 FB> Tj ET") == "’ﬁﬂ—ß"
+>> with_font("<< /Type /Font /Subtype /Type1 /BaseFont /X /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [65 /Euro /uni4E2D /fi /nonsense /a.sc] >> >>", "BT /F1 9 Tf 5 5 Td (ABCDEF) Tj ET") == "€中fi\u{FFFD}aF"
+
+CMAP = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) >> def\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n2 beginbfchar <0001> <0048> <0002> <D83DDE00> endbfchar\n2 beginbfrange <0010> <0012> <0061> <0020> <0021> [<00660069> <4E2D>] endbfrange\nendcmap end end"
+
+rule type0(encoding Text, cmap Text, content Text) Bytes
+    objs = page_objs(Bytes(content), f"<< /Type /Font /Subtype /Type0 /BaseFont /X /Encoding {encoding} /DescendantFonts [6 0 R] {cmap} >>")
+    objs.add(obj(6, "<< /Type /Font /Subtype /CIDFontType2 /DW 500 /W [1 [600 600] 16 18 400] >>"))
+    objs.add(stream(7, "/Filter /FlateDecode", gzip.pack_zlib(Bytes(CMAP))))
+    file_of(objs, "")
+end
+
+>> read_text(type0("/Identity-H", "/ToUnicode 7 0 R", "BT /F1 10 Tf 5 5 Td <00010002001000110012 00200021> Tj ET")) == "H😀abcfi中"
+>> read_text(type0("/Identity-H", "", "BT /F1 10 Tf 5 5 Td <00410042> Tj ET")) == "\u{FFFD}\u{FFFD}"
+>> read_text(type0("/UniJIS-UCS2-H", "", "BT /F1 10 Tf 5 5 Td <65E5672C> Tj ET")) == "日本"
+// a gap made by TJ is a space, kerning is not
+>> with_font(HELV, "BT /F1 10 Tf 5 5 Td [(Hel) 20 (lo) -300 (world)] TJ ET") == "Hello world"
+// ' and " move to the next line
+>> with_font(HELV, "BT /F1 10 Tf 12 TL 5 100 Td (one) Tj (two) ' 1 2 (three) \" ET") == "one\ntwo\nthree"
+
+>> with_font("<< /Type /Font /Subtype /Type1 /BaseFont /X /Encoding << /Differences [65 /fl /caron /oe /trademark /eacute /braceleft] >> >>", "BT /F1 9 Tf 5 5 Td (ABCDEF) Tj ET") == "flˇœ™é{"
+>> err(file_of(page_objs(Bytes("BT /F1 9 Tf (a) Tj ET"), "<< /Type /Font /Subtype /Type3 /FontMatrix [] /Widths [1] >>"), ""), "FontMatrix")
+
+// ---- reading order and layout ----------------------------------------------------------------------------------
+
+rule show(x Int, y Int, s Text) Text
+    f"BT /F1 10 Tf {x} {y} Td ({s}) Tj ET "
+end
+
+// drawn bottom up: the order comes from the page, not from the file
+>> with_font(HELV, show(20, 100, "second") + show(20, 200, "first")) == "first\nsecond"
+
+rule columns() Text
+    s = show(20, 280, "A title that runs across both of the columns")
+    each i from 0..4
+        y = 250 - i * 14
+        s += show(110, y, f"right column {i}") + show(20, y, f"left column {i}")
+    end
+    s
+end
+
+>> with_font(HELV, columns()) == "A title that runs across both of the columns\nleft column 0\nleft column 1\nleft column 2\nleft column 3\nright column 0\nright column 1\nright column 2\nright column 3"
+
+// a table keeps its rows
+rule table() Text
+    s = ""
+    each i from 0..4
+        y = 250 - i * 14
+        s += show(20, y, f"item {i}") + show(160, y, f"{i}.00")
+    end
+    s
+end
+
+>> with_font(HELV, table()) == "item 0 0.00\nitem 1 1.00\nitem 2 2.00\nitem 3 3.00"
+
+// a form draws text where its matrix and the page's put it; q/Q restore; an inline image is stepped over
+rule forms() Bytes
+    objs = page_objs(Bytes(""), HELV)
+    objs[2] = obj(3, "<< /Type /Page /Parent 2 0 R /Rotate 90 /Resources << /Font << /F1 5 0 R >> /XObject << /X0 6 0 R >> >> /Contents [4 0 R 7 0 R] >>")
+    objs[3] = stream(4, "", Bytes("q 1 0 0 1 100 0 cm /X0 Do Q BI /W 2 /H 1 /CS /G /BPC 8 ID )( EI"))
+    objs.add(stream(6, "/Type /XObject /Subtype /Form /Matrix [1 0 0 1 20 0] /Resources << /Font << /F1 5 0 R >> >> ", Bytes("BT /F1 10 Tf 0 50 Td (form) Tj ET /X0 Do")))
+    objs.add(stream(7, "", Bytes("BT /F1 10 Tf 40 50 Td (page) Tj ET")))
+    file_of(objs, "")
+end
+
+rule rotated() Text fails Text
+    r = pdf.open_bytes(forms())?
+    s = pdf.page_size(r, 0)?
+    t = pdf.page_text(r, 0)?
+    Pass(f"{s.width} {s.height} {t}")
+end
+
+>> rotated() == Pass("300.0 200.0 page\nform")
+
+// document information in UTF-16 and UTF-8
+rule info_of() Text fails Text
+    b = file_of(page_objs(Bytes(""), HELV), "/Info << /Title <FEFF004800E9D83DDE00> /Subject (\\357\\273\\277\\303\\251) /Trapped /False /Keywords (\\200) >>")
+    r = pdf.open_bytes(b)?
+    i = pdf.info(r)?
+    Pass(f"{i}")
+end
+
+>> info_of() == Pass("{\"Title\": \"Hé😀\", \"Subject\": \"é\", \"Keywords\": \"•\"}")
+
+// ---- encrypted and malformed -----------------------------------------------------------------------------------
+
+>> err(file_of(page_objs(Bytes(""), HELV), "/Encrypt 9 0 R"), "encrypted")
+>> err(Bytes(""), "not a PDF")
+>> err(Bytes("hello"), "not a PDF")
+>> err(Bytes("%PDF-1.7\n"), "startxref")
+>> err(Bytes("%PDF-1.7\nstartxref\n999999999999999999999999\n%%EOF"), "past the end")
+>> pdf.open_file(fs.fake_read({"a.pdf": simple("")}), "b.pdf").is_fail
+>> pdf.open_file(fs.fake_read({"a.pdf": simple("")}), "a.pdf").is_pass
+
+rule replaced(i Int, ob Bytes) Bytes
+    objs = page_objs(Bytes(SHOW), HELV)
+    objs[i] = ob
+    file_of(objs, "")
+end
+
+// loops
+>> err(replaced(1, obj(2, "<< /Type /Pages /Kids [2 0 R] >>")), "loops")
+>> err(replaced(1, obj(2, "<< /Type /Pages /Kids [3 0 R 3 0 R] >>")), "twice")
+>> err(replaced(0, obj(1, "1 0 R")), "")
+>> err(replaced(0, obj(1, "<< /Pages 9 0 R >>")), "missing")
+>> err(replaced(3, obj(4, "4 0 R")), "")
+>> err(file_of(page_objs(Bytes(SHOW), HELV), "/Prev 9"), "")
+>> read_text(replaced(2, obj(3, "<< /Type /Page /Resources 3 0 R /Contents 4 0 R >>"))) == ""
+
+rule prev_loop() Bytes
+    b = file_of(page_objs(Bytes(SHOW), HELV), "/Prev 000000000")
+    at = startxref_of(b)
+    t = b.as_text.or("")
+    Bytes(t.replace("/Prev 000000000", f"/Prev {at}"))
+end
+
+>> err(prev_loop(), "loop")
+
+// bombs and deep nesting
+>> err(replaced(0, obj(1, "<< /Pages 2 0 R /A " + "[".repeat(100000) + " >>")), "nested")
+>> err(replaced(0, obj(1, "<< /A [" + "0 ".repeat(600000) + "] >>")), "too many values")
+>> err(filtered("/FlateDecode", gzip.pack_zlib(Bytes(" ".repeat(70000000)))), "bomb")
+
+rule self_forms(n Int) Bytes
+    objs = page_objs(Bytes("/X0 Do"), HELV)
+    objs[2] = obj(3, "<< /Type /Page /Resources << /XObject << /X0 6 0 R >> >> /Contents 4 0 R >>")
+    // form k draws form k + 1 a hundred times: 100 to the power n invocations without a budget
+    each k from 0..n
+        draw = "/X0 Do ".repeat(100)
+        objs.add(stream(6 + k, f"/Subtype /Form /Resources << /XObject << /X0 {7 + k} 0 R >> >>", Bytes(draw)))
+    end
+    file_of(objs, "")
+end
+
+>> err(self_forms(9), "too often")
+
+// what would take memory without end: a huge string, a huge info entry, a code that maps to a huge text
+>> err(simple("(" + "a".repeat(5000000) + ") Tj"), "string is too long")
+>> err(simple("BT /F1 9 Tf (" + "a".repeat(70000) + ") Tj ET"), "too long")
+>> pdf.info(pdf.open_bytes(file_of(page_objs(Bytes(""), HELV), "/Info << /Title (" + "a".repeat(5000) + ") >>"))?).is_fail
+
+>> err(modern_with(0, "/N 9999999999"), "object stream")
+>> err(modern_with(0, "/N 400"), "object stream")
+
+// every truncation and many single-byte changes: an error or a result, never a fault
+rule survive(b Bytes) Bool
+    when pdf.open_bytes(b)
+        Pass(r) =>
+            _ = pdf.info(r)
+            each i from 0..pdf.count_pages(r)
+                _ = pdf.page_text(r, i)
+            end
+            true
+        Fail(e) => e.starts_with("pdf: ")
+    end
+end
+
+rule truncations(b Bytes) Int
+    bad = 0
+    each n from 0..b.len
+        if not survive(b[0..n])
+            bad += 1
+        end
+    end
+    bad
+end
+
+// cut before the end of the last "startxref" line a file must not open
+rule cut_fails(b Bytes) Bool
+    each n from 0..b.len - 20
+        if pdf.open_bytes(b[0..n]).is_pass
+            return false
+        end
+    end
+    true
+end
+
+rule mutations(b Bytes, step Int) Int
+    bad = 0
+    values = [0, 32, 40, 47, 48, 57, 60, 62, 91, 93, 255]
+    k = 0
+    i = 0
+    while i < b.len
+        buf = Buffer(b)
+        buf[i] = values[k % values.len]
+        if not survive(buf.to_bytes)
+            bad += 1
+        end
+        i += step
+        k += 1
+    end
+    bad
+end
+
+>> truncations(modern(2)) == 0
+>> truncations(hybrid()) == 0
+>> truncations(type0("/Identity-H", "/ToUnicode 7 0 R", "BT /F1 10 Tf 5 5 Td <0001> Tj ET")) == 0
+>> cut_fails(modern(0))
+>> cut_fails(simple(SHOW))
+>> mutations(modern(0), 1) == 0
+>> mutations(hybrid(), 1) == 0
+>> mutations(forms(), 1) == 0
+>> mutations(type0("/Identity-H", "/ToUnicode 7 0 R", "BT /F1 10 Tf 5 5 Td <0001> Tj ET"), 1) == 0

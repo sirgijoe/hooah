@@ -1,0 +1,2298 @@
+// pdf_read: the reading half of the pdf plugin (programs call it through `use pdf`), in pure Hooah. A file may be hostile, so every loop, recursion and allocation that it can
+// steer has a limit below, bytes are read through _at (no fault past the end) and numbers from the file are cut before
+// they meet Int arithmetic. Errors are Text starting with "pdf: ".
+MAX_FILE = 268435456         // 256 MiB of input
+MAX_STREAM = 67108864        // one decoded stream
+MAX_WORK = 268435456         // bytes parsed and decoded by one call
+MAX_ITEMS = 500000           // values in one object
+MAX_STRING = 4194304         // bytes of one string
+MAX_NAME = 4096              // bytes of one name, of one document info entry
+MAX_TEXT = 8388608           // bytes of text on one page
+MAX_NEST = 64                // arrays and dictionaries inside each other
+MAX_OBJECTS = 1000000
+MAX_PAGES = 100000
+MAX_SECTIONS = 1000          // cross-reference sections of an updated file
+MAX_CMAP = 200000            // codes in one ToUnicode map
+MAX_RUNS = 200000            // strings drawn on one page
+MAX_FORMS = 10               // forms inside forms
+MAX_DRAWS = 100000           // forms and images drawn on one page
+FONT_COST = 65536            // charged against MAX_WORK for each font loaded
+BIG = 1000000000000.0        // numbers are cut to +-BIG
+
+choice _V
+    VNull
+    VBool(x Bool)
+    VNum(n Float)
+    VName(s Text)
+    VStr(s Bytes)
+    VArr(a [_V])
+    VDict(d {Text: _V})
+    VRef(num Int)
+    VOp(s Text)
+end
+
+// where an object is: kind 1 at offset `at` of the file, kind 2 in object stream `at`; kind 0 is a free number
+data _Ent
+    kind Int
+    at Int
+end
+
+data _OStm
+    blob Bytes
+    offs {Int: Int}
+end
+
+data _Page
+    width Float
+    height Float
+    rotate Int
+    num Int
+    res_num Int      // the object whose /Resources applies to this page, 0 for none
+end
+
+// An opened file. A value: it holds the bytes and the object index, no handle.
+data File
+    b Bytes
+    base Int
+    xref {Int: _Ent}
+    ostm {Int: _OStm}
+    trailer {Text: _V}
+    pages [_Page]
+end
+
+// A page as a viewer shows it (MediaBox, turned by /Rotate), in points.
+data Size
+    width Float
+    height Float
+end
+
+// a read position in some bytes, with what may still be allocated and parsed
+data _Src
+    b Bytes
+    at Cell<Int>
+    items Cell<Int>
+    work Cell<Int>
+end
+
+// `stream` is where the stream's data starts, -1 without a stream
+data _Obj
+    val _V
+    stream Int
+end
+
+// ---- bytes and text --------------------------------------------------------------------------------------------
+
+rule _at(b Bytes, i Int) Int
+    if i < 0 or i >= b.len
+        return -1
+    end
+    b[i]
+end
+
+rule _is_ws(c Int) Bool
+    c == 32 or c == 10 or c == 13 or c == 9 or c == 12 or c == 0
+end
+
+rule _is_regular(c Int) Bool
+    if c < 0 or _is_ws(c)
+        return false
+    end
+    not (c == 40 or c == 41 or c == 60 or c == 62 or c == 91 or c == 93 or c == 123 or c == 125 or c == 47 or c == 37)
+end
+
+rule _is_digit(c Int) Bool
+    c >= 48 and c <= 57
+end
+
+rule _hexval(c Int) Int
+    if c >= 48 and c <= 57
+        return c - 48
+    end
+    if c >= 65 and c <= 70
+        return c - 55
+    end
+    if c >= 97 and c <= 102
+        return c - 87
+    end
+    -1
+end
+
+// does the text `word` stand at i?
+rule _is_at(b Bytes, i Int, word Bytes) Bool
+    if i < 0 or i + word.len > b.len
+        return false
+    end
+    each k from 0..word.len
+        if b[i + k] != word[k]
+            return false
+        end
+    end
+    true
+end
+
+rule _find(b Bytes, start Int, word Bytes) Int
+    i = start
+    first = word[0]
+    while i + word.len <= b.len
+        if b[i] == first and _is_at(b, i, word)
+            return i
+        end
+        i += 1
+    end
+    -1
+end
+
+// skip white space and comments
+rule _skip(b Bytes, i Int) Int
+    p = i
+    while p < b.len
+        c = b[p]
+        if _is_ws(c)
+            p += 1
+        else if c == 37
+            while p < b.len and b[p] != 10 and b[p] != 13
+                p += 1
+            end
+        else
+            break
+        end
+    end
+    p
+end
+
+// one code point as Text; "" for NUL, U+FFFD for what is no character
+rule _chr(cp Int) Text
+    if cp == 0
+        return ""
+    end
+    n = cp
+    if n < 0 or n > 1114111 or (n >= 55296 and n < 57344)
+        n = 65533
+    end
+    xs = [Int]()
+    if n < 128
+        xs = [n]
+    else if n < 2048
+        xs = [192 + n div 64, 128 + n % 64]
+    else if n < 65536
+        xs = [224 + n div 4096, 128 + (n div 64) % 64, 128 + n % 64]
+    else
+        xs = [240 + n div 262144, 128 + (n div 4096) % 64, 128 + (n div 64) % 64, 128 + n % 64]
+    end
+    b = Bytes(xs).or(Bytes(""))
+    b.as_text.or("")
+end
+
+rule _latin(b Bytes) Text
+    parts = [Text]()
+    each i from 0..b.len
+        parts.add(_chr(b[i]))
+    end
+    parts.join("")
+end
+
+rule _utf16(b Bytes, skip Int) Text
+    parts = [Text]()
+    i = skip
+    while i + 1 < b.len
+        u = b[i] * 256 + b[i + 1]
+        i += 2
+        if u >= 55296 and u < 56320 and i + 1 < b.len
+            v = b[i] * 256 + b[i + 1]
+            if v >= 56320 and v < 57344
+                u = 65536 + (u - 55296) * 1024 + (v - 56320)
+                i += 2
+            end
+        end
+        parts.add(_chr(u))
+    end
+    parts.join("")
+end
+
+// a text string of the document information: UTF-16BE, UTF-8 or PDFDocEncoding
+rule _text_string(b Bytes) Text
+    if _at(b, 0) == 254 and _at(b, 1) == 255
+        return _utf16(b, 2)
+    end
+    if _at(b, 0) == 239 and _at(b, 1) == 187 and _at(b, 2) == 191
+        rest = b[3..b.len]
+        return rest.as_text.or(_latin(rest))
+    end
+    high = "•†‡…—–ƒ⁄‹›−‰„“”‘’‚™ﬁﬂŁŒŠŸŽıłœšž".codes
+    parts = [Text]()
+    each i from 0..b.len
+        c = b[i]
+        if c >= 128 and c < 128 + high.len
+            parts.add(_chr(high[c - 128]))
+        else if c == 160
+            parts.add("€")
+        else
+            parts.add(_chr(c))
+        end
+    end
+    parts.join("")
+end
+
+// ---- objects ---------------------------------------------------------------------------------------------------
+
+rule _src(b Bytes, pos Int, work Cell<Int>) _Src
+    _Src(b, Cell(pos), Cell(MAX_ITEMS), work)
+end
+
+rule _spend(work Cell<Int>, n Int) Nothing fails Text
+    left = work.get - n
+    if left < 0
+        return Fail("pdf: the file needs too much work to read (looping objects or a decompression bomb)")
+    end
+    work.set(left)
+    Pass(Nothing)
+end
+
+rule _digits(b Bytes, i Int) Int
+    p = i
+    while p < b.len and _is_digit(b[p])
+        p += 1
+    end
+    p
+end
+
+// the unsigned whole number in b[i..j], cut at BIG
+rule _uint(b Bytes, i Int, j Int) Int
+    n = 0
+    each k from i..j
+        if n < 1000000000000
+            n = n * 10 + (b[k] - 48)
+        end
+    end
+    n
+end
+
+// a number, and "12 0 R" when refs is set
+rule _number(s _Src, start Int, refs Bool) _V
+    b = s.b
+    p = start
+    neg = false
+    plain = true
+    while _at(b, p) == 43 or _at(b, p) == 45
+        if b[p] == 45
+            neg = true
+        end
+        plain = false
+        p += 1
+    end
+    v = 0.0
+    while _is_digit(_at(b, p))
+        if v < BIG
+            v = v * 10.0 + Float(b[p] - 48)
+        end
+        p += 1
+    end
+    if _at(b, p) == 46
+        plain = false
+        p += 1
+        frac = 0.0
+        scale = 1.0
+        while _is_digit(_at(b, p))
+            if scale < BIG
+                frac = frac * 10.0 + Float(b[p] - 48)
+                scale = scale * 10.0
+            end
+            p += 1
+        end
+        v = (v * scale + frac) / scale
+    end
+    while _is_regular(_at(b, p))
+        plain = false
+        p += 1
+    end
+    s.at.set(p)
+    if refs and plain and v <= 10000000.0
+        q = _skip(b, p)
+        r = _digits(b, q)
+        if r > q
+            t = _skip(b, r)
+            if _at(b, t) == 82 and not _is_regular(_at(b, t + 1))
+                s.at.set(t + 1)
+                return VRef(_uint(b, start, p))
+            end
+        end
+    end
+    if neg
+        v = -v
+    end
+    VNum(v)
+end
+
+rule _literal(s _Src, start Int) _V fails Text
+    b = s.b
+    p = start + 1
+    depth = 1
+    out = [Int]()
+    while p < b.len
+        c = b[p]
+        p += 1
+        if c == 92
+            e = _at(b, p)
+            p += 1
+            if e == 110
+                out.add(10)
+            else if e == 114
+                out.add(13)
+            else if e == 116
+                out.add(9)
+            else if e == 98
+                out.add(8)
+            else if e == 102
+                out.add(12)
+            else if e >= 48 and e <= 55
+                v = e - 48
+                k = 0
+                while k < 2 and _at(b, p) >= 48 and _at(b, p) <= 55
+                    v = v * 8 + (b[p] - 48)
+                    p += 1
+                    k += 1
+                end
+                out.add(v % 256)
+            else if e == 13
+                if _at(b, p) == 10
+                    p += 1
+                end
+            else if e != 10 and e >= 0
+                out.add(e)
+            end
+            continue
+        end
+        if out.len >= MAX_STRING
+            return Fail("pdf: a string is too long")
+        end
+        if c == 40
+            depth += 1
+        else if c == 41
+            depth -= 1
+            if depth == 0
+                s.at.set(p)
+                return Pass(VStr(Bytes(out).or(Bytes(""))))
+            end
+        end
+        out.add(c)
+    end
+    Fail("pdf: a string never ends (the file is cut short?)")
+end
+
+rule _hex_string(s _Src, start Int) _V fails Text
+    b = s.b
+    p = start + 1
+    out = [Int]()
+    half = -1
+    while p < b.len
+        c = b[p]
+        p += 1
+        if c == 62
+            if half >= 0
+                out.add(half * 16)
+            end
+            s.at.set(p)
+            return Pass(VStr(Bytes(out).or(Bytes(""))))
+        end
+        if out.len >= MAX_STRING
+            return Fail("pdf: a string is too long")
+        end
+        v = _hexval(c)
+        if v < 0
+            if not _is_ws(c)
+                return Fail(f"pdf: a bad digit in a hex string at byte {p - 1}")
+            end
+        else if half < 0
+            half = v
+        else
+            out.add(half * 16 + v)
+            half = -1
+        end
+    end
+    Fail("pdf: a hex string never ends (the file is cut short?)")
+end
+
+rule _name(s _Src, start Int) Text
+    b = s.b
+    p = start + 1
+    out = [Int]()
+    while _is_regular(_at(b, p)) and out.len < MAX_NAME
+        c = b[p]
+        if c == 35 and _hexval(_at(b, p + 1)) >= 0 and _hexval(_at(b, p + 2)) >= 0
+            c = _hexval(b[p + 1]) * 16 + _hexval(b[p + 2])
+            p += 2
+        end
+        out.add(c)
+        p += 1
+    end
+    // the rest of an absurdly long name is dropped
+    while _is_regular(_at(b, p))
+        p += 1
+    end
+    s.at.set(p)
+    raw = Bytes(out).or(Bytes(""))
+    when raw.as_text
+        Hold(t) => t
+        Absent => _latin(raw)
+    end
+end
+
+// the next value at s.at; a stray delimiter or word comes back as VOp (content streams are made of them)
+rule _value(s _Src, depth Int, refs Bool) _V fails Text
+    if depth > MAX_NEST
+        return Fail("pdf: arrays or dictionaries are nested too deeply")
+    end
+    left = s.items.get - 1
+    if left < 0
+        return Fail("pdf: one object holds too many values")
+    end
+    s.items.set(left)
+    b = s.b
+    p = _skip(b, s.at.get)
+    c = _at(b, p)
+    if c < 0
+        return Fail("pdf: the data ends in the middle of an object (the file is cut short?)")
+    end
+    if c == 47
+        name = _name(s, p)
+        return Pass(VName(name))
+    end
+    if c == 40
+        return _literal(s, p)
+    end
+    if c == 60
+        if _at(b, p + 1) != 60
+            return _hex_string(s, p)
+        end
+        s.at.set(p + 2)
+        d = {Text: _V}()
+        while true
+            q = _skip(b, s.at.get)
+            if _at(b, q) == 62 and _at(b, q + 1) == 62
+                s.at.set(q + 2)
+                return Pass(VDict(d))
+            end
+            if _at(b, q) != 47
+                return Fail(f"pdf: a dictionary key is not a name at byte {q}")
+            end
+            key = _name(s, q)
+            val = _value(s, depth + 1, refs)?
+            d[key] = val
+        end
+    end
+    if c == 91
+        s.at.set(p + 1)
+        a = [_V]()
+        while true
+            q = _skip(b, s.at.get)
+            if _at(b, q) == 93
+                s.at.set(q + 1)
+                return Pass(VArr(a))
+            end
+            item = _value(s, depth + 1, refs)?
+            a.add(item)
+        end
+    end
+    if _is_digit(c) or c == 43 or c == 45 or c == 46
+        n = _number(s, p, refs)
+        return Pass(n)
+    end
+    if not _is_regular(c)
+        q = p + 1
+        if c == 62 and _at(b, q) == 62
+            q += 1
+        end
+        s.at.set(q)
+        return Pass(VOp(_latin(b[p..q])))
+    end
+    q = p
+    while _is_regular(_at(b, q)) and q - p < 64
+        q += 1
+    end
+    s.at.set(q)
+    word = _latin(b[p..q])
+    if word == "true"
+        return Pass(VBool(true))
+    end
+    if word == "false"
+        return Pass(VBool(false))
+    end
+    if word == "null"
+        return Pass(VNull)
+    end
+    Pass(VOp(word))
+end
+
+// "n g obj value [stream]" at pos; the object's number must be num
+rule _object_at(b Bytes, pos Int, num Int, work Cell<Int>) _Obj fails Text
+    bad = f"pdf: object {num} is not where the cross-reference says (damaged or cut short)"
+    p = _skip(b, pos)
+    q = _digits(b, p)
+    if q == p or _uint(b, p, q) != num
+        return Fail(bad)
+    end
+    p = _skip(b, q)
+    q = _digits(b, p)
+    p = _skip(b, q)
+    if not _is_at(b, p, Bytes("obj"))
+        return Fail(bad)
+    end
+    s = _src(b, p + 3, work)
+    val = _value(s, 0, true)?
+    after = _skip(b, s.at.get)
+    start = -1
+    if _is_at(b, after, Bytes("stream"))
+        start = after + 6
+        if _at(b, start) == 13
+            start += 1
+        end
+        if _at(b, start) == 10
+            start += 1
+        end
+    end
+    _spend(work, s.at.get - pos + 64)?
+    _spend(work, after - s.at.get)?
+    Pass(_Obj(val, start))
+end
+
+rule _object(f File, num Int, work Cell<Int>) _Obj fails Text
+    when f.xref.get(num)
+        Absent => return Pass(_Obj(VNull, -1))
+        Hold(e) =>
+            if e.kind == 1
+                return _object_at(f.b, f.base + e.at, num, work)
+            end
+            if e.kind == 2
+                when f.ostm.get(e.at)
+                    Absent => return Fail(f"pdf: object stream {e.at} is missing")
+                    Hold(os) =>
+                        when os.offs.get(num)
+                            Absent => return Pass(_Obj(VNull, -1))
+                            Hold(off) =>
+                                s = _src(os.blob, off, work)
+                                val = _value(s, 0, true)?
+                                _spend(work, s.at.get - off + 64)?
+                                return Pass(_Obj(val, -1))
+                        end
+                end
+            end
+            return Pass(_Obj(VNull, -1))
+    end
+end
+
+// follow references (a chain of them is a loop)
+rule _deref(f File, v _V, work Cell<Int>) _V fails Text
+    cur = v
+    each i from 0..16
+        when cur
+            VRef(n) =>
+                o = _object(f, n, work)?
+                cur = o.val
+            _ => return Pass(cur)
+        end
+    end
+    Fail("pdf: references form a loop")
+end
+
+rule _dict(v _V) {Text: _V}
+    when v
+        VDict(d) => d
+        _ => {Text: _V}()
+    end
+end
+
+rule _arr(v _V) [_V]
+    when v
+        VArr(a) => a
+        _ => [v]
+    end
+end
+
+rule _name_of(v _V) Text
+    when v
+        VName(s) => s
+        _ => ""
+    end
+end
+
+rule _float(v _V, other Float) Float
+    when v
+        VNum(n) => n
+        _ => other
+    end
+end
+
+// a whole number of 0 .. BIG, or other
+rule _int(v _V, other Int) Int
+    when v
+        VNum(n) =>
+            if n < 0.0 or n > BIG
+                return other
+            end
+            Int(n.floor)
+        _ => other
+    end
+end
+
+rule _key(d {Text: _V}, k Text) _V
+    d.get(k).or(VNull)
+end
+
+rule _sub(f File, d {Text: _V}, k Text, work Cell<Int>) _V fails Text
+    _deref(f, _key(d, k), work)
+end
+
+// ---- streams and filters ---------------------------------------------------------------------------------------
+
+// the bytes between stream and endstream; length is the /Length entry, -1 when unknown or unusable
+rule _raw(b Bytes, start Int, length Int, work Cell<Int>) Bytes fails Text
+    if length >= 0 and length <= b.len - start
+        e = start + length
+        q = _skip(b, e)
+        if _is_at(b, q, Bytes("endstream"))
+            _spend(work, q - start)?
+            return Pass(b[start..e])
+        end
+    end
+    e = _find(b, start, Bytes("endstream"))
+    if e < 0
+        return Fail("pdf: a stream has no end (the file is cut short?)")
+    end
+    _spend(work, e - start)?
+    if e > start and b[e - 1] == 10
+        e -= 1
+    end
+    if e > start and b[e - 1] == 13
+        e -= 1
+    end
+    Pass(b[start..e])
+end
+
+rule _inflate(raw Bytes, work Cell<Int>) Bytes fails Text
+    cap = work.get
+    if cap > MAX_STREAM
+        cap = MAX_STREAM
+    end
+    if cap < 1
+        cap = 1
+    end
+    cur = raw
+    while true
+        when gzip.unpack_zlib(cur, cap)
+            Pass(out) =>
+                _spend(work, out.len + 64)?
+                return Pass(out)
+            Fail(gzip.TooBig(_)) => return Fail("pdf: a stream unpacks to too much data (decompression bomb?)")
+            Fail(gzip.BadData(why)) =>
+                // some writers count the line end in /Length
+                if cur.len > 0 and raw.len - cur.len < 2 and _is_ws(cur[cur.len - 1])
+                    cur = cur[0..cur.len - 1]
+                else
+                    return Fail(f"pdf: a compressed stream is damaged: {why}")
+                end
+        end
+    end
+    Fail("pdf: a compressed stream is damaged")
+end
+
+rule _paeth(a Int, b Int, c Int) Int
+    p = a + b - c
+    pa = (p - a).abs
+    pb = (p - b).abs
+    pc = (p - c).abs
+    if pa <= pb and pa <= pc
+        return a
+    end
+    if pb <= pc
+        return b
+    end
+    c
+end
+
+// the PNG predictors of /DecodeParms
+rule _unpredict(raw Bytes, parms {Text: _V}) Bytes fails Text
+    pred = _int(_key(parms, "Predictor"), 1)
+    if pred <= 1
+        return Pass(raw)
+    end
+    colors = _int(_key(parms, "Colors"), 1)
+    bpc = _int(_key(parms, "BitsPerComponent"), 8)
+    cols = _int(_key(parms, "Columns"), 1)
+    if pred < 10 or colors < 1 or colors > 32 or bpc < 1 or bpc > 16 or cols < 1 or cols > 1000000
+        return Fail(f"pdf: predictor {pred} with these parameters is not supported")
+    end
+    bpp = (colors * bpc + 7) div 8
+    row = (colors * bpc * cols + 7) div 8
+    rows = raw.len div (row + 1)
+    out = Buffer(rows * row)
+    each r from 0..rows
+        kind = raw[r * (row + 1)]
+        if kind > 4
+            return Fail("pdf: a bad predictor row")
+        end
+        each i from 0..row
+            x = raw[r * (row + 1) + 1 + i]
+            at = r * row + i
+            left = 0
+            up = 0
+            corner = 0
+            if i >= bpp
+                left = out[at - bpp]
+            end
+            if r > 0
+                up = out[at - row]
+                if i >= bpp
+                    corner = out[at - row - bpp]
+                end
+            end
+            if kind == 1
+                x += left
+            else if kind == 2
+                x += up
+            else if kind == 3
+                x += (left + up) div 2
+            else if kind == 4
+                x += _paeth(left, up, corner)
+            end
+            out[at] = x % 256
+        end
+    end
+    Pass(out.to_bytes)
+end
+
+rule _ascii85(raw Bytes) Bytes fails Text
+    cap = raw.len * 4 + 8
+    if cap > MAX_STREAM
+        cap = MAX_STREAM
+    end
+    out = Buffer(cap)
+    n = 0
+    acc = 0
+    k = 0
+    i = 0
+    if _at(raw, 0) == 60 and _at(raw, 1) == 126
+        i = 2
+    end
+    while i < raw.len
+        c = raw[i]
+        i += 1
+        if c == 126
+            break
+        end
+        if _is_ws(c)
+            continue
+        end
+        if n + 4 > cap
+            return Fail("pdf: a stream unpacks to too much data")
+        end
+        if c == 122 and k == 0
+            each j from 0..4
+                out[n] = 0
+                n += 1
+            end
+            continue
+        end
+        if c < 33 or c > 117
+            return Fail("pdf: bad ASCII85 data")
+        end
+        acc = acc * 85 + (c - 33)
+        k += 1
+        if k == 5
+            if acc > 4294967295
+                return Fail("pdf: bad ASCII85 data")
+            end
+            out.set_uint32_be(n, acc)
+            n += 4
+            acc = 0
+            k = 0
+        end
+    end
+    if k == 1 or n + 4 > cap
+        return Fail("pdf: bad ASCII85 data")
+    end
+    if k > 1
+        each j from k..5
+            acc = acc * 85 + 84
+        end
+        if acc > 4294967295
+            return Fail("pdf: bad ASCII85 data")
+        end
+        each j from 0..k - 1
+            div_by = 16777216
+            each m from 0..j
+                div_by = div_by div 256
+            end
+            out[n] = (acc div div_by) % 256
+            n += 1
+        end
+    end
+    Pass(out[0..n])
+end
+
+rule _asciihex(raw Bytes) Bytes
+    out = Buffer(raw.len div 2 + 1)
+    n = 0
+    half = -1
+    each i from 0..raw.len
+        if raw[i] == 62
+            break
+        end
+        v = _hexval(raw[i])
+        if v < 0
+            continue
+        end
+        if half < 0
+            half = v
+        else
+            out[n] = half * 16 + v
+            n += 1
+            half = -1
+        end
+    end
+    if half >= 0
+        out[n] = half * 16
+        n += 1
+    end
+    out[0..n]
+end
+
+// apply the filters of a stream dictionary whose /Filter and /DecodeParms are already resolved
+rule _unfilter(raw Bytes, filters _V, parms _V, work Cell<Int>) Bytes fails Text
+    if filters == VNull
+        return Pass(raw)
+    end
+    names = _arr(filters)
+    ps = _arr(parms)
+    if names.len > 8
+        return Fail("pdf: a stream has too many filters")
+    end
+    cur = raw
+    each i from 0..names.len
+        name = _name_of(names[i])
+        p = {Text: _V}()
+        if i < ps.len
+            p = _dict(ps[i])
+        end
+        if name == "FlateDecode" or name == "Fl"
+            z = _inflate(cur, work)?
+            cur = _unpredict(z, p)?
+        else if name == "ASCII85Decode" or name == "A85"
+            cur = _ascii85(cur)?
+            _spend(work, cur.len)?
+        else if name == "ASCIIHexDecode" or name == "AHx"
+            cur = _asciihex(cur)
+            _spend(work, cur.len)?
+        else
+            return Fail(f"pdf: the stream filter '{name}' is not supported")
+        end
+    end
+    Pass(cur)
+end
+
+// the decoded data of a stream object
+rule _stream(f File, o _Obj, work Cell<Int>) Bytes fails Text
+    if o.stream < 0
+        return Fail("pdf: a stream is missing")
+    end
+    d = _dict(o.val)
+    // a /Length that cannot be read is found by looking for endstream
+    lv = _sub(f, d, "Length", work).or(VNull)
+    raw = _raw(f.b, o.stream, _int(lv, -1), work)?
+    filters = _sub(f, d, "Filter", work)?
+    parms = _sub(f, d, "DecodeParms", work)?
+    if filters != VNull
+        ps = _arr(parms)
+        resolved = [_V]()
+        each p from ps
+            r = _deref(f, p, work)?
+            resolved.add(r)
+        end
+        parms = VArr(resolved)
+    end
+    _unfilter(raw, filters, parms, work)
+end
+
+// ---- cross-reference and opening -------------------------------------------------------------------------------
+
+data _XR
+    xref {Int: _Ent}
+    trailer {Text: _V}
+    free [Int]
+    next Int
+    hybrid Int
+end
+
+rule _merge_trailer(into {Text: _V}, d {Text: _V}) {Text: _V} fails Text
+    if "Encrypt" in d and _key(d, "Encrypt") != VNull
+        return Fail("pdf: the file is encrypted (password protected); encrypted files are not supported")
+    end
+    out = into
+    each k from ["Root", "Info"]
+        if k in d and k not in out
+            out[k] = _key(d, k)
+        end
+    end
+    Pass(out)
+end
+
+// a classic "xref" table at p, followed by its trailer
+rule _table(r _XR, b Bytes, p Int, work Cell<Int>) _XR fails Text
+    cut = "pdf: the cross-reference table is damaged or cut short"
+    out = r
+    q = _skip(b, p + 4)
+    seen = 0
+    while not _is_at(b, q, Bytes("trailer"))
+        e = _digits(b, q)
+        c = _skip(b, e)
+        ce = _digits(b, c)
+        if e == q or ce == c
+            return Fail(cut)
+        end
+        first = _uint(b, q, e)
+        count = _uint(b, c, ce)
+        seen += count
+        if first > MAX_OBJECTS or count > MAX_OBJECTS or seen > MAX_OBJECTS
+            return Fail("pdf: the file claims too many objects")
+        end
+        q = _skip(b, ce)
+        each i from 0..count
+            oe = _digits(b, q)
+            g = _skip(b, oe)
+            ge = _digits(b, g)
+            t = _skip(b, ge)
+            kind = _at(b, t)
+            if oe == q or ge == g or (kind != 110 and kind != 102)
+                return Fail(cut)
+            end
+            num = first + i
+            if kind == 102
+                out.free.add(num)
+            else if num not in out.xref
+                out.xref[num] = _Ent(1, _uint(b, q, oe))
+            end
+            q = _skip(b, t + 1)
+        end
+    end
+    s = _src(b, q + 7, work)
+    tv = _value(s, 0, true)?
+    _spend(work, s.at.get - p)?
+    d = _dict(tv)
+    out.trailer = _merge_trailer(out.trailer, d)?
+    out.next = _int(_key(d, "Prev"), -1)
+    out.hybrid = _int(_key(d, "XRefStm"), -1)
+    Pass(out)
+end
+
+// a cross-reference stream at p
+rule _xref_stream(r _XR, b Bytes, p Int, work Cell<Int>) _XR fails Text
+    cut = "pdf: the cross-reference data is damaged or cut short"
+    e = _digits(b, p)
+    if e == p
+        return Fail(cut)
+    end
+    o = _object_at(b, p, _uint(b, p, e), work)?
+    d = _dict(o.val)
+    if o.stream < 0 or _name_of(_key(d, "Type")) != "XRef"
+        return Fail(cut)
+    end
+    raw = _raw(b, o.stream, _int(_key(d, "Length"), -1), work)?
+    body = _unfilter(raw, _key(d, "Filter"), _key(d, "DecodeParms"), work)?
+    out = r
+    w = _arr(_key(d, "W"))
+    if w.len != 3
+        return Fail(cut)
+    end
+    w1 = _int(w[0], -1)
+    w2 = _int(w[1], -1)
+    w3 = _int(w[2], -1)
+    size = w1 + w2 + w3
+    if w1 < 0 or w2 < 0 or w3 < 0 or w1 > 4 or w2 > 6 or w3 > 6 or size < 1
+        return Fail(cut)
+    end
+    index = [_V]()
+    if "Index" in d
+        index = _arr(_key(d, "Index"))
+    else
+        index = [VNum(0.0), _key(d, "Size")]
+    end
+    at = 0
+    k = 0
+    while k + 1 < index.len
+        first = _int(index[k], -1)
+        count = _int(index[k + 1], -1)
+        k += 2
+        if first < 0 or count < 0 or first > MAX_OBJECTS or count > (body.len - at) div size
+            return Fail(cut)
+        end
+        each i from 0..count
+            kind = 1
+            if w1 > 0
+                kind = _field(body, at, w1)
+            end
+            a = _field(body, at + w1, w2)
+            at += size
+            num = first + i
+            if num not in out.xref
+                if kind == 1 or kind == 2
+                    out.xref[num] = _Ent(kind, a)
+                else
+                    out.xref[num] = _Ent(0, 0)
+                end
+            end
+        end
+        if out.xref.len > MAX_OBJECTS
+            return Fail("pdf: the file claims too many objects")
+        end
+    end
+    out.trailer = _merge_trailer(out.trailer, d)?
+    out.next = _int(_key(d, "Prev"), -1)
+    out.hybrid = -1
+    Pass(out)
+end
+
+// a big-endian number of n bytes
+rule _field(b Bytes, at Int, n Int) Int
+    v = 0
+    each i from at..at + n
+        v = v * 256 + b[i]
+    end
+    v
+end
+
+rule _section(r _XR, b Bytes, pos Int, work Cell<Int>) _XR fails Text
+    p = _skip(b, pos)
+    if _is_at(b, p, Bytes("xref"))
+        return _table(r, b, p, work)
+    end
+    _xref_stream(r, b, p, work)
+end
+
+rule _load_xref(b Bytes, base Int, start Int, work Cell<Int>) _XR fails Text
+    r = _XR({Int: _Ent}(), {Text: _V}(), [Int](), -1, -1)
+    off = start
+    seen = {Int}()
+    while off >= 0
+        if off in seen or seen.len >= MAX_SECTIONS
+            return Fail("pdf: the cross-reference sections form a loop")
+        end
+        seen.add(off)
+        if off >= b.len - base
+            return Fail("pdf: the cross-reference points past the end of the file (cut short?)")
+        end
+        r.free = [Int]()
+        r = _section(r, b, base + off, work)?
+        prev = r.next
+        if r.hybrid >= 0 and r.hybrid < b.len - base
+            r = _xref_stream(r, b, _skip(b, base + r.hybrid), work)?
+        end
+        each n from r.free
+            if n not in r.xref
+                r.xref[n] = _Ent(0, 0)
+            end
+        end
+        if r.xref.len > MAX_OBJECTS
+            return Fail("pdf: the file claims too many objects")
+        end
+        off = prev
+    end
+    Pass(r)
+end
+
+// room: how many more objects the file may hold
+rule _object_stream(f File, num Int, room Int, work Cell<Int>) _OStm fails Text
+    bad = f"pdf: object stream {num} is damaged"
+    ent = f.xref.get(num).or(_Ent(0, 0))
+    if ent.kind != 1
+        return Fail(bad)
+    end
+    o = _object_at(f.b, f.base + ent.at, num, work)?
+    d = _dict(o.val)
+    blob = _stream(f, o, work)?
+    n = _int(_key(d, "N"), -1)
+    first = _int(_key(d, "First"), -1)
+    if n < 0 or first < 0 or first > blob.len or n > first
+        return Fail(bad)
+    end
+    if n > room
+        return Fail("pdf: the file claims too many objects")
+    end
+    offs = {Int: Int}()
+    p = 0
+    each i from 0..n
+        p = _skip(blob, p)
+        e = _digits(blob, p)
+        q = _skip(blob, e)
+        qe = _digits(blob, q)
+        if e == p or qe == q or qe > first
+            return Fail(bad)
+        end
+        offs[_uint(blob, p, e)] = first + _uint(blob, q, qe)
+        p = qe
+    end
+    Pass(_OStm(blob, offs))
+end
+
+data _Node
+    ref _V
+    box [Float]
+    rotate Int
+    res_num Int
+end
+
+rule _pages(f File, work Cell<Int>) [_Page] fails Text
+    root = _sub(f, f.trailer, "Root", work)?
+    top = _key(_dict(root), "Pages")
+    if top == VNull
+        return Fail("pdf: the document has no page tree")
+    end
+    pages = [_Page]()
+    stack = [_Node(top, [0.0, 0.0, 612.0, 792.0], 0, 0)]
+    seen = {Int}()
+    while not stack.is_empty
+        node = stack.pop().or(_Node(VNull, [0.0], 0, 0))
+        num = 0
+        when node.ref
+            VRef(n) => num = n
+            _ => return Fail("pdf: the page tree holds something that is not a reference")
+        end
+        if num in seen
+            return Fail("pdf: the page tree loops or lists a page twice")
+        end
+        seen.add(num)
+        o = _object(f, num, work)?
+        d = _dict(o.val)
+        if d.len == 0
+            return Fail(f"pdf: page object {num} is missing or empty (damaged or cut short)")
+        end
+        box = node.box
+        if "MediaBox" in d
+            mb = _sub(f, d, "MediaBox", work)?
+            items = _arr(mb)
+            if items.len != 4
+                return Fail("pdf: a page has a bad MediaBox")
+            end
+            box = [Float]()
+            each it from items
+                v = _deref(f, it, work)?
+                box.add(_float(v, 0.0))
+            end
+        end
+        rotate = node.rotate
+        if "Rotate" in d
+            rv = _sub(f, d, "Rotate", work)?
+            turn = _float(rv, 0.0)
+            if turn.abs <= 100000.0
+                rotate = (Int(turn.round(0)) % 360 + 360) % 360
+            end
+        end
+        res_num = node.res_num
+        if "Resources" in d
+            res_num = num
+        end
+        if "Kids" in d
+            kv = _sub(f, d, "Kids", work)?
+            kids = _arr(kv)
+            if kids.len + stack.len + seen.len > 2 * MAX_PAGES
+                return Fail("pdf: too many pages")
+            end
+            each kid from kids.reversed
+                stack.add(_Node(kid, box, rotate, res_num))
+            end
+        else
+            w = (box[2] - box[0]).abs
+            h = (box[3] - box[1]).abs
+            if rotate == 90 or rotate == 270
+                pages.add(_Page(h, w, rotate, num, res_num))
+            else
+                pages.add(_Page(w, h, rotate, num, res_num))
+            end
+            if pages.len > MAX_PAGES
+                return Fail("pdf: too many pages")
+            end
+        end
+    end
+    Pass(pages)
+end
+
+// Open a PDF held in memory: reads the cross-reference data and the page tree.
+rule open_bytes(b Bytes) File fails Text
+    if b.len > MAX_FILE
+        return Fail("pdf: the file is larger than 256 MiB")
+    end
+    head = b
+    if b.len > 1032
+        head = b[0..1032]
+    end
+    base = _find(head, 0, Bytes("%PDF-"))
+    if base < 0
+        return Fail("pdf: not a PDF file (no %PDF- header)")
+    end
+    word = Bytes("startxref")
+    at = b.len - word.len
+    while at >= 0 and at > b.len - 4096 and not _is_at(b, at, word)
+        at -= 1
+    end
+    if not _is_at(b, at, word)
+        return Fail("pdf: no startxref at the end (the file is cut short?)")
+    end
+    p = _skip(b, at + word.len)
+    e = _digits(b, p)
+    if e == p
+        return Fail("pdf: startxref has no number (the file is cut short?)")
+    end
+    work = Cell(MAX_WORK)
+    r = _load_xref(b, base, _uint(b, p, e), work)?
+    f = File(b, base, r.xref, {Int: _OStm}(), r.trailer, [_Page]())
+    held = 0
+    each num from r.xref.keys
+        ent = r.xref[num]
+        if ent.kind == 2 and ent.at not in f.ostm
+            os = _object_stream(f, ent.at, MAX_OBJECTS - held, work)?
+            held += os.offs.len
+            f.ostm[ent.at] = os
+        end
+    end
+    f.pages = _pages(f, work)?
+    Pass(f)
+end
+
+// Open a PDF file.
+rule open(files fs.Read, path Text) File fails Text
+    size = 0
+    when files.info(path)
+        Pass(i) => size = i.size
+        Fail(_) => return Fail(f"pdf: cannot open '{path}'")
+    end
+    if size > MAX_FILE
+        return Fail("pdf: the file is larger than 256 MiB")
+    end
+    b = files.read_bytes(path).or_err(f"pdf: cannot read '{path}'")?
+    open_bytes(b)
+end
+
+rule page_count(f File) Int
+    f.pages.len
+end
+
+// page numbers start at 0
+rule _page(f File, i Int) _Page fails Text
+    if i < 0 or i >= f.pages.len
+        return Fail(f"pdf: there is no page {i} (pages are 0 to {f.pages.len - 1})")
+    end
+    Pass(f.pages[i])
+end
+
+rule page_size(f File, i Int) Size fails Text
+    p = _page(f, i)?
+    Pass(Size(p.width, p.height))
+end
+
+// The document information dictionary: Title, Author, Subject, Producer, CreationDate ... as Text.
+rule info(f File) {Text: Text} fails Text
+    work = Cell(MAX_WORK)
+    v = _sub(f, f.trailer, "Info", work)?
+    d = _dict(v)
+    out = {Text: Text}()
+    each k from d.keys
+        x = _sub(f, d, k, work)?
+        when x
+            VStr(s) =>
+                if s.len > MAX_NAME
+                    return Fail("pdf: a document info entry is too long")
+                end
+                _spend(work, s.len)?
+                out[k] = _text_string(s)
+            _ => continue
+        end
+    end
+    Pass(out)
+end
+
+// ---- fonts -----------------------------------------------------------------------------------------------------
+
+// codes of n bytes between lo and hi
+data _Space
+    n Int
+    lo Int
+    hi Int
+end
+
+data _Font
+    wide Bool              // a Type0 font: two-byte codes
+    ucs2 Bool              // the codes are already Unicode
+    spaces [_Space]
+    map {Int: Text}        // from /ToUnicode
+    enc [Text]             // a simple font's 256 characters
+    widths {Int: Float}    // in thousandths of the font size
+    dw Float
+end
+
+rule _win_ansi() [Text]
+    high = "€\t‚ƒ„…†‡ˆ‰Š‹Œ\tŽ\t\t‘’“”•–—˜™š›œ\tžŸ".chars
+    out = [Text]()
+    each c from 0..256
+        if c < 32 or c == 127
+            out.add("")
+        else if c >= 128 and c < 160
+            ch = high[c - 128]
+            if ch == "\t"
+                ch = "•"
+            end
+            out.add(ch)
+        else
+            out.add(_chr(c))
+        end
+    end
+    out
+end
+
+rule _mac_roman() [Text]
+    high = "ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»…\u{A0}ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔ\u{F8FF}ÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ".chars
+    out = [Text]()
+    each c from 0..256
+        if c < 32 or c == 127
+            out.add("")
+        else if c >= 128 and c - 128 < high.len
+            out.add(high[c - 128])
+        else
+            out.add(_chr(c))
+        end
+    end
+    out
+end
+
+rule _standard() [Text]
+    out = [Text]()
+    each c from 0..256
+        if c >= 32 and c < 127
+            out.add(_chr(c))
+        else
+            out.add("")
+        end
+    end
+    out[39] = "’"
+    out[96] = "‘"
+    codes = "161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 177 178 179 180 182 183 184 185 186 187 188 189 191 193 194 195 196 197 198 199 200 202 203 205 206 207 208 225 227 232 233 234 235 241 245 248 249 250 251".words
+    chars = "¡¢£⁄¥ƒ§¤'“«‹›ﬁﬂ–†‡·¶•‚„”»…‰¿`´ˆ˜¯˘˙¨˚¸˝˛ˇ—ÆªŁØŒºæıłøœß".chars
+    each i from 0..codes.len
+        out[Int(codes[i]).or(0)] = chars[i]
+    end
+    out
+end
+
+// Adobe glyph names for /Differences: the ones of the Latin encodings (single letters and uniXXXX need no table)
+rule _glyphs() {Text: Text}
+    out = {Text: Text}()
+    ascii = "space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at".words
+    each i from 0..ascii.len
+        out[ascii[i]] = _chr(32 + i)
+    end
+    mid = "bracketleft backslash bracketright asciicircum underscore grave".words
+    each i from 0..mid.len
+        out[mid[i]] = _chr(91 + i)
+    end
+    end_names = "braceleft bar braceright asciitilde".words
+    each i from 0..end_names.len
+        out[end_names[i]] = _chr(123 + i)
+    end
+    latin = "nbspace exclamdown cent sterling currency yen brokenbar section dieresis copyright ordfeminine guillemotleft logicalnot sfthyphen registered macron degree plusminus twosuperior threesuperior acute mu paragraph periodcentered cedilla onesuperior ordmasculine guillemotright onequarter onehalf threequarters questiondown Agrave Aacute Acircumflex Atilde Adieresis Aring AE Ccedilla Egrave Eacute Ecircumflex Edieresis Igrave Iacute Icircumflex Idieresis Eth Ntilde Ograve Oacute Ocircumflex Otilde Odieresis multiply Oslash Ugrave Uacute Ucircumflex Udieresis Yacute Thorn germandbls agrave aacute acircumflex atilde adieresis aring ae ccedilla egrave eacute ecircumflex edieresis igrave iacute icircumflex idieresis eth ntilde ograve oacute ocircumflex otilde odieresis divide oslash ugrave uacute ucircumflex udieresis yacute thorn ydieresis".words
+    each i from 0..latin.len
+        out[latin[i]] = _chr(160 + i)
+    end
+    more = "quoteright quoteleft quotedblleft quotedblright quotesinglbase quotedblbase endash emdash bullet ellipsis dagger daggerdbl perthousand guilsinglleft guilsinglright trademark Euro florin circumflex tilde OE oe Scaron scaron Zcaron zcaron Ydieresis Lslash lslash dotlessi fraction minus fi fl ff ffi ffl breve dotaccent ring ogonek hungarumlaut caron".words
+    chars = "’‘“”‚„–—•…†‡‰‹›™€ƒˆ˜ŒœŠšŽžŸŁłı⁄−".chars
+    each i from 0..chars.len
+        out[more[i]] = chars[i]
+    end
+    rest = ["fi", "fl", "ff", "ffi", "ffl", "˘", "˙", "˚", "˛", "˝", "ˇ"]
+    each i from 0..rest.len
+        out[more[chars.len + i]] = rest[i]
+    end
+    out
+end
+
+rule _glyph(names {Text: Text}, name Text) Text
+    if name.len == 1
+        return name
+    end
+    when names.get(name)
+        Hold(c) => return c
+        Absent =>
+            digits = ""
+            if name.starts_with("uni") and name.len >= 7
+                digits = name[3..7]
+            else if name.starts_with("u") and name.len >= 5 and name.len <= 7
+                digits = name[1..name.len]
+            end
+            when hex.int(digits)
+                Hold(n) => return _chr(n)
+                Absent => _ = 0
+            end
+            dot = name.index_of(".").or(0)
+            if dot > 0
+                return _glyph(names, name[0..dot])
+            end
+    end
+    "\u{FFFD}"
+end
+
+// the code a CMap string stands for
+rule _code_of(s Bytes) Int
+    if s.len > 4
+        return -1
+    end
+    _field(s, 0, s.len)
+end
+
+// what a code maps to: a few UTF-16 units, never a long text
+rule _target(v _V) Text
+    t = _str(v)
+    if t.len > 64
+        return "\u{FFFD}"
+    end
+    _utf16(t, 0)
+end
+
+rule _str(v _V) Bytes
+    when v
+        VStr(s) => s
+        _ => Bytes("")
+    end
+end
+
+// read the codespace ranges and bf mappings of a ToUnicode CMap into the font
+rule _cmap(font _Font, body Bytes, work Cell<Int>) _Font fails Text
+    out = font
+    s = _Src(body, Cell(0), Cell(3 * MAX_CMAP), work)
+    ops = [_V]()
+    mapped = 0
+    spaces = [_Space]()
+    while _skip(body, s.at.get) < body.len
+        v = _value(s, 0, false)?
+        word = ""
+        when v
+            VOp(w) => word = w
+            _ =>
+                ops.add(v)
+                continue
+        end
+        if word == "endcodespacerange"
+            i = 0
+            while i + 1 < ops.len and spaces.len < 100
+                lo = _str(ops[i])
+                hi = _str(ops[i + 1])
+                if lo.len >= 1 and lo.len <= 4
+                    spaces.add(_Space(lo.len, _code_of(lo), _code_of(hi)))
+                end
+                i += 2
+            end
+        else if word == "endbfchar"
+            i = 0
+            while i + 1 < ops.len
+                code = _code_of(_str(ops[i]))
+                out.map[code] = _target(ops[i + 1])
+                mapped += 1
+                i += 2
+            end
+        else if word == "endbfrange"
+            i = 0
+            while i + 2 < ops.len
+                lo = _code_of(_str(ops[i]))
+                hi = _code_of(_str(ops[i + 1]))
+                dst = ops[i + 2]
+                i += 3
+                if lo < 0 or hi < lo or hi - lo > 65535
+                    return Fail("pdf: a bad range in a ToUnicode map")
+                end
+                mapped += hi - lo + 1
+                if mapped > MAX_CMAP
+                    return Fail("pdf: a ToUnicode map is too large")
+                end
+                when dst
+                    VArr(a) =>
+                        each k from 0..hi - lo + 1
+                            if k < a.len
+                                out.map[lo + k] = _target(a[k])
+                            end
+                        end
+                    VStr(t) =>
+                        if t.len < 2 or t.len > 64
+                            continue
+                        end
+                        head = _utf16(t[0..t.len - 2], 0)
+                        last = _field(t, t.len - 2, 2)
+                        each k from 0..hi - lo + 1
+                            out.map[lo + k] = head + _chr(last + k)
+                        end
+                    _ => continue
+                end
+            end
+        end
+        if mapped > MAX_CMAP
+            return Fail("pdf: a ToUnicode map is too large")
+        end
+        // an operator ends the operand list
+        ops = [_V]()
+        s.items.set(3 * MAX_CMAP)
+    end
+    if not spaces.is_empty
+        out.spaces = spaces
+    end
+    _spend(work, body.len)?
+    Pass(out)
+end
+
+// the /W array of a CID font: c [w1 w2 ...] and c_first c_last w
+rule _cid_widths(f File, font _Font, w [_V], work Cell<Int>) _Font fails Text
+    out = font
+    i = 0
+    total = 0
+    while i + 1 < w.len
+        first = _int(w[i], -1)
+        next = _deref(f, w[i + 1], work)?
+        when next
+            VArr(a) =>
+                total += a.len
+                if total > MAX_CMAP
+                    return Fail("pdf: a font has too many widths")
+                end
+                each k from 0..a.len
+                    out.widths[first + k] = _float(a[k], 0.0)
+                end
+                i += 2
+            _ =>
+                last = _int(next, -1)
+                if first < 0 or last < first or last - first > 65535
+                    return Fail("pdf: a bad width range in a font")
+                end
+                total += last - first + 1
+                if total > MAX_CMAP
+                    return Fail("pdf: a font has too many widths")
+                end
+                width = 0.0
+                if i + 2 < w.len
+                    width = _float(w[i + 2], 0.0)
+                end
+                each k from first..last + 1
+                    out.widths[k] = width
+                end
+                i += 3
+        end
+    end
+    Pass(out)
+end
+
+rule _font(f File, fv _V, std {Text: {Text: Int}}, work Cell<Int>) _Font fails Text
+    _spend(work, FONT_COST)?
+    v = _deref(f, fv, work)?
+    d = _dict(v)
+    subtype = _name_of(_key(d, "Subtype"))
+    font = _Font(subtype == "Type0", false, [_Space](), {Int: Text}(), [Text](), {Int: Float}(), 500.0)
+    encv = _sub(f, d, "Encoding", work)?
+    if font.wide
+        font.spaces = [_Space(2, 0, 65535)]
+        enc_name = _name_of(encv)
+        font.ucs2 = enc_name.contains("UCS2") or enc_name.contains("UTF16")
+        font.dw = 1000.0
+        dv = _sub(f, d, "DescendantFonts", work)?
+        desc_ref = _arr(dv)
+        if not desc_ref.is_empty
+            cid = _deref(f, desc_ref[0], work)?
+            cd = _dict(cid)
+            dwv = _sub(f, cd, "DW", work)?
+            font.dw = _float(dwv, 1000.0)
+            wv = _sub(f, cd, "W", work)?
+            if wv != VNull
+                font = _cid_widths(f, font, _arr(wv), work)?
+            end
+        end
+    else
+        base = _name_of(_key(d, "BaseFont"))
+        names = {Text: Text}()
+        diffs = [_V]()
+        enc_name = _name_of(encv)
+        ed = _dict(encv)
+        if ed.len > 0
+            enc_name = _name_of(_key(ed, "BaseEncoding"))
+            dif = _sub(f, ed, "Differences", work)?
+            if dif != VNull
+                diffs = _arr(dif)
+            end
+        end
+        if enc_name == "WinAnsiEncoding"
+            font.enc = _win_ansi()
+        else if enc_name == "MacRomanEncoding"
+            font.enc = _mac_roman()
+        else if base == "Symbol" or base == "ZapfDingbats"
+            font.enc = [Text]()
+            each c from 0..256
+                font.enc.add("\u{FFFD}")
+            end
+            font.enc[32] = " "
+        else if subtype == "TrueType" and enc_name == ""
+            font.enc = _win_ansi()
+        else
+            font.enc = _standard()
+        end
+        if not diffs.is_empty
+            names = _glyphs()
+            code = 0
+            each item from diffs
+                when item
+                    VNum(_) => code = _int(item, 256)
+                    VName(n) =>
+                        if code >= 0 and code < 256
+                            font.enc[code] = _glyph(names, n)
+                        end
+                        code += 1
+                    _ => continue
+                end
+            end
+        end
+        wv = _sub(f, d, "Widths", work)?
+        if wv != VNull
+            first = _int(_key(d, "FirstChar"), 0)
+            scale = 1.0
+            fm = _sub(f, d, "FontMatrix", work)?
+            if subtype == "Type3" and fm != VNull
+                fa = _arr(fm)
+                if fa.is_empty
+                    return Fail("pdf: a font has a bad FontMatrix")
+                end
+                scale = _float(fa[0], 0.001) * 1000.0
+            end
+            ws = _arr(wv)
+            each k from 0..ws.len
+                if k > 255
+                    break
+                end
+                x = _deref(f, ws[k], work)?
+                font.widths[first + k] = _clamp(_float(x, 0.0) * scale)
+            end
+        else if base in std
+            metrics = std[base]
+            each c from 0..256
+                when metrics.get(font.enc[c])
+                    Hold(u) => font.widths[c] = Float(u)
+                    Absent => continue
+                end
+            end
+        end
+    end
+    tu = _key(d, "ToUnicode")
+    when tu
+        VRef(n) =>
+            o = _object(f, n, work)?
+            if o.stream >= 0
+                body = _stream(f, o, work)?
+                font = _cmap(font, body, work)?
+            end
+        _ => _ = 0
+    end
+    Pass(font)
+end
+
+// ---- page content ----------------------------------------------------------------------------------------------
+
+rule _clamp(x Float) Float
+    if x > BIG
+        return BIG
+    end
+    if x < -BIG
+        return -BIG
+    end
+    x
+end
+
+// a PDF matrix [a b c d e f]
+data _M
+    a Float
+    b Float
+    c Float
+    d Float
+    e Float
+    f Float
+end
+
+rule _mul(m _M, n _M) _M
+    _M(_clamp(m.a * n.a + m.b * n.c), _clamp(m.a * n.b + m.b * n.d), _clamp(m.c * n.a + m.d * n.c), _clamp(m.c * n.b + m.d * n.d), _clamp(m.e * n.a + m.f * n.c + n.e), _clamp(m.e * n.b + m.f * n.d + n.f))
+end
+
+rule _unit_m() _M
+    _M(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+end
+
+rule _matrix(ops [_V]) _M
+    n = ops.len
+    if n < 6
+        return _unit_m()
+    end
+    _M(_float(ops[n - 6], 1.0), _float(ops[n - 5], 0.0), _float(ops[n - 4], 0.0), _float(ops[n - 3], 1.0), _float(ops[n - 2], 0.0), _float(ops[n - 1], 0.0))
+end
+
+data _Gs
+    ctm _M
+    font Int        // index into the loaded fonts, -1 for none
+    size Float
+    tc Float
+    tw Float
+    th Float
+    lead Float
+    rise Float
+end
+
+// one drawn string: where its baseline starts and ends, as seen on the turned page
+data _Run
+    x Float
+    xe Float
+    down Float      // grows towards the bottom of the page
+    size Float
+    s Text
+end
+
+data _Frame
+    src _Src
+    res {Text: _V}
+    back _Gs        // the graphics state to restore when a form ends
+    form Int        // its object number, 0 for the page
+end
+
+data _Shown
+    s Text
+    tx Float
+end
+
+rule _decode_string(font _Font, str Bytes, g _Gs) _Shown
+    parts = [Text]()
+    tx = 0.0
+    i = 0
+    while i < str.len
+        n = 1
+        if font.wide
+            n = 2
+            if not font.spaces.is_empty
+                n = 0
+                code = 0
+                each k from 1..5
+                    if i + k > str.len
+                        break
+                    end
+                    code = code * 256 + str[i + k - 1]
+                    each sp from font.spaces
+                        if sp.n == k and code >= sp.lo and code <= sp.hi
+                            n = k
+                            break
+                        end
+                    end
+                    if n > 0
+                        break
+                    end
+                end
+                if n == 0
+                    n = 2
+                end
+            end
+        end
+        if i + n > str.len
+            n = str.len - i
+        end
+        code = _field(str, i, n)
+        i += n
+        ch = ""
+        when font.map.get(code)
+            Hold(t) => ch = t
+            Absent =>
+                if font.wide
+                    if font.ucs2
+                        ch = _chr(code)
+                    else
+                        ch = "\u{FFFD}"
+                    end
+                else if code < font.enc.len
+                    ch = font.enc[code]
+                end
+        end
+        parts.add(ch)
+        w = font.widths.get(code).or(font.dw)
+        adv = w / 1000.0 * g.size + g.tc
+        if n == 1 and code == 32
+            adv += g.tw
+        end
+        tx += adv * g.th
+    end
+    _Shown(parts.join(""), _clamp(tx))
+end
+
+// where text space point (x, rise) lands, turned as the page is shown: [right, down]
+rule _place(m _M, x Float, y Float, rotate Int) [Float]
+    px = _clamp(x * m.a + y * m.c + m.e)
+    py = _clamp(x * m.b + y * m.d + m.f)
+    if rotate == 90
+        return [py, px]
+    end
+    if rotate == 180
+        return [-px, py]
+    end
+    if rotate == 270
+        return [-py, -px]
+    end
+    [px, -py]
+end
+
+// the end of the inline image that starts after "ID" at p: just past its "EI"
+rule _skip_image(b Bytes, p Int) Int
+    i = p + 1
+    while i + 2 <= b.len
+        if b[i] == 69 and b[i + 1] == 73 and _is_ws(b[i - 1]) and not _is_regular(_at(b, i + 2))
+            return i + 2
+        end
+        i += 1
+    end
+    b.len
+end
+
+rule _runs(f File, page _Page, std {Text: {Text: Int}}, work Cell<Int>) [_Run] fails Text
+    po = _object(f, page.num, work)?
+    pd = _dict(po.val)
+    res = {Text: _V}()
+    if page.res_num > 0
+        ro = _object(f, page.res_num, work)?
+        rv = _sub(f, _dict(ro.val), "Resources", work)?
+        res = _dict(rv)
+    end
+    // the page's content: one stream or an array of them
+    pieces = [Bytes]()
+    cv = _key(pd, "Contents")
+    when cv
+        VRef(n) =>
+            co = _object(f, n, work)?
+            if co.stream >= 0
+                cv = VArr([cv])
+            else
+                cv = co.val
+            end
+        _ => _ = 0
+    end
+    if cv != VNull
+        total = 0
+        each part from _arr(cv)
+            when part
+                VRef(n) =>
+                    so = _object(f, n, work)?
+                    piece = _stream(f, so, work)?
+                    total += piece.len
+                    if total > MAX_STREAM
+                        return Fail("pdf: a page's content is too large")
+                    end
+                    pieces.add(piece)
+                _ => return Fail("pdf: a page's content is not a stream")
+            end
+        end
+    end
+    content = pieces.join(Bytes("\n"))
+    start = _Gs(_unit_m(), -1, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    frames = [_Frame(_src(content, 0, work), res, start, 0)]
+    fonts = [_Font]()
+    font_ids = {Text: Int}()
+    runs = [_Run]()
+    saved = [_Gs]()
+    ops = [_V]()
+    g = start
+    tm = _unit_m()
+    tlm = _unit_m()
+    ticks = 0
+    draws = 0
+    text_bytes = 0
+    while not frames.is_empty
+        top = frames.len - 1
+        src = frames[top].src
+        b = src.b
+        p = _skip(b, src.at.get)
+        if p >= b.len
+            done = frames.pop().or(_Frame(src, {Text: _V}(), start, 0))
+            g = done.back
+            ops = [_V]()
+            continue
+        end
+        src.items.set(MAX_ITEMS)
+        v = _value(src, 0, false)?
+        ticks += 1
+        if ticks == 1000
+            _spend(work, 16000)?
+            ticks = 0
+        end
+        op = ""
+        when v
+            VOp(w) => op = w
+            _ =>
+                if ops.len >= 64
+                    ops = [_V]()
+                end
+                ops.add(v)
+                continue
+        end
+        n = ops.len
+        last = 0.0
+        if n > 0
+            last = _float(ops[n - 1], 0.0)
+        end
+        show = VNull
+        if op == "q"
+            if saved.len < 1000
+                saved.add(g)
+            end
+        else if op == "Q"
+            if not saved.is_empty
+                g = saved.pop().or(g)
+            end
+        else if op == "cm"
+            g.ctm = _mul(_matrix(ops), g.ctm)
+        else if op == "BT"
+            tm = _unit_m()
+            tlm = _unit_m()
+        else if op == "Tm"
+            tm = _matrix(ops)
+            tlm = tm
+        else if op == "Td" or op == "TD"
+            if n >= 2
+                tx = _float(ops[n - 2], 0.0)
+                if op == "TD"
+                    g.lead = -last
+                end
+                tlm = _mul(_M(1.0, 0.0, 0.0, 1.0, tx, last), tlm)
+                tm = tlm
+            end
+        else if op == "T*"
+            tlm = _mul(_M(1.0, 0.0, 0.0, 1.0, 0.0, -g.lead), tlm)
+            tm = tlm
+        else if op == "TL"
+            g.lead = last
+        else if op == "Tc"
+            g.tc = last
+        else if op == "Tw"
+            g.tw = last
+        else if op == "Tz"
+            g.th = last / 100.0
+        else if op == "Ts"
+            g.rise = last
+        else if op == "Tf"
+            if n >= 2
+                g.size = last
+                g.font = -1
+                name = _name_of(ops[n - 2])
+                fd = _sub(f, frames[top].res, "Font", work)?
+                fv = _key(_dict(fd), name)
+                if fv != VNull
+                    key = f"{frames[top].form}/{name}"
+                    when fv
+                        VRef(num) => key = f"{num}"
+                        _ => _ = 0
+                    end
+                    when font_ids.get(key)
+                        Hold(id) => g.font = id
+                        Absent =>
+                            font = _font(f, fv, std, work)?
+                            g.font = fonts.len
+                            font_ids[key] = fonts.len
+                            fonts.add(font)
+                    end
+                end
+            end
+        else if op == "Tj" or op == "TJ"
+            if n > 0
+                show = ops[n - 1]
+            end
+        else if op == "'" or op == "\""
+            if n > 0
+                if op == "\"" and n >= 3
+                    g.tw = _float(ops[n - 3], 0.0)
+                    g.tc = _float(ops[n - 2], 0.0)
+                end
+                tlm = _mul(_M(1.0, 0.0, 0.0, 1.0, 0.0, -g.lead), tlm)
+                tm = tlm
+                show = ops[n - 1]
+            end
+        else if op == "ID"
+            src.at.set(_skip_image(b, src.at.get))
+        else if op == "Do"
+            draws += 1
+            if draws > MAX_DRAWS
+                return Fail("pdf: a page draws forms or images too often")
+            end
+            if n > 0 and frames.len <= MAX_FORMS
+                xo = _sub(f, frames[top].res, "XObject", work)?
+                xv = _key(_dict(xo), _name_of(ops[n - 1]))
+                num = 0
+                when xv
+                    VRef(x) => num = x
+                    _ => _ = 0
+                end
+                inside = false
+                each k from 0..frames.len
+                    if frames[k].form == num
+                        inside = true
+                    end
+                end
+                if num > 0 and not inside
+                    o = _object(f, num, work)?
+                    d = _dict(o.val)
+                    if _name_of(_key(d, "Subtype")) == "Form"
+                        _spend(work, 1024)?
+                        body = _stream(f, o, work)?
+                        rv = _sub(f, d, "Resources", work)?
+                        inner = frames[top].res
+                        if rv != VNull
+                            inner = _dict(rv)
+                        end
+                        frames.add(_Frame(_src(body, 0, work), inner, g, num))
+                        mv = _sub(f, d, "Matrix", work)?
+                        if mv != VNull
+                            g.ctm = _mul(_matrix(_arr(mv)), g.ctm)
+                        end
+                    end
+                end
+            end
+        end
+        if show != VNull and g.font >= 0
+            each item from _arr(show)
+                when item
+                    VStr(str) =>
+                        if str.len > 65536
+                            return Fail("pdf: a page draws a string that is too long")
+                        end
+                        shown = _decode_string(fonts[g.font], str, g)
+                        _spend(work, str.len + 16)?
+                        trm = _mul(tm, g.ctm)
+                        text_bytes += Bytes(shown.s).len
+                        if text_bytes > MAX_TEXT
+                            return Fail("pdf: a page has too much text")
+                        end
+                        if shown.s != ""
+                            a = _place(trm, 0.0, g.rise, page.rotate)
+                            z = _place(trm, shown.tx, g.rise, page.rotate)
+                            size = (g.size * (trm.c * trm.c + trm.d * trm.d).sqrt).abs
+                            if size < 0.001
+                                size = 0.001
+                            end
+                            x0 = a[0]
+                            x1 = z[0]
+                            if x1 < x0
+                                x0 = z[0]
+                                x1 = a[0]
+                            end
+                            runs.add(_Run(x0, x1, a[1], size, shown.s))
+                            if runs.len > MAX_RUNS
+                                return Fail("pdf: a page draws too many strings")
+                            end
+                        end
+                        tm = _mul(_M(1.0, 0.0, 0.0, 1.0, shown.tx, 0.0), tm)
+                    VNum(adj) =>
+                        tm = _mul(_M(1.0, 0.0, 0.0, 1.0, _clamp(-adj / 1000.0 * g.size * g.th), 0.0), tm)
+                    _ => continue
+                end
+            end
+        end
+        ops = [_V]()
+    end
+    Pass(runs)
+end
+
+// ---- reading order ---------------------------------------------------------------------------------------------
+
+// join runs that are on one line and close together
+rule _segment(line [_Run]) [_Run]
+    sorted = line.sorted(.x)
+    out = [_Run]()
+    parts = [Text]()
+    cur = sorted[0]
+    each i from 0..sorted.len
+        r = sorted[i]
+        if i > 0
+            gap = r.x - cur.xe
+            if gap > cur.size
+                cur.s = parts.join("")
+                out.add(cur)
+                parts = [Text]()
+                cur = r
+            else
+                last = parts[parts.len - 1]
+                if gap > 0.15 * cur.size and not last.ends_with(" ") and not r.s.starts_with(" ")
+                    parts.add(" ")
+                end
+                if r.xe > cur.xe
+                    cur.xe = r.xe
+                end
+            end
+        end
+        parts.add(r.s)
+    end
+    cur.s = parts.join("")
+    out.add(cur)
+    out
+end
+
+// segments in lines from top to bottom, left to right inside a line; all of one line get the same `down`
+rule _lines(runs [_Run]) [_Run]
+    by_y = runs.sorted(.down)
+    out = [_Run]()
+    line = [_Run]()
+    y = 0.0
+    each r from by_y
+        if not line.is_empty and r.down - y > 0.5 * r.size
+            each seg from _segment(line)
+                s = seg
+                s.down = y
+                out.add(s)
+            end
+            line = [_Run]()
+        end
+        if line.is_empty
+            y = r.down
+        end
+        line.add(r)
+    end
+    if not line.is_empty
+        each seg from _segment(line)
+            s = seg
+            s.down = y
+            out.add(s)
+        end
+    end
+    out
+end
+
+rule _median(xs [Float]) Float
+    s = xs.sorted
+    s[s.len div 2]
+end
+
+// the x of a gutter between two columns of text, -BIG when there is none
+rule _gutter(segs [_Run]) Float
+    left_most = segs[0].x
+    right_most = segs[0].xe
+    each s from segs
+        if s.x < left_most
+            left_most = s.x
+        end
+        if s.xe > right_most
+            right_most = s.xe
+        end
+    end
+    wide = 0.25 * (right_most - left_most)
+    best = -BIG
+    best_cross = segs.len
+    tried = {Int}()
+    each c from segs
+        key = Int((_clamp(c.x) / 2.0).floor)
+        if key in tried
+            continue
+        end
+        if tried.len >= 48
+            break
+        end
+        tried.add(key)
+        g = c.x - 0.5
+        lw = [Float]()
+        rw = [Float]()
+        cross = 0
+        l_top = BIG
+        l_end = -BIG
+        r_top = BIG
+        r_end = -BIG
+        each s from segs
+            if s.xe <= g
+                lw.add(s.xe - s.x)
+                if s.down < l_top
+                    l_top = s.down
+                end
+                if s.down > l_end
+                    l_end = s.down
+                end
+            else if s.x >= g
+                rw.add(s.xe - s.x)
+                if s.down < r_top
+                    r_top = s.down
+                end
+                if s.down > r_end
+                    r_end = s.down
+                end
+            else
+                cross += 1
+            end
+        end
+        if lw.len >= 3 and rw.len >= 3 and cross * 4 <= segs.len and cross < best_cross and l_top <= r_end and r_top <= l_end
+            if _median(lw) >= wide and _median(rw) >= wide
+                best = g
+                best_cross = cross
+            end
+        end
+    end
+    best
+end
+
+rule _plain_lines(segs [_Run]) [Text]
+    out = [Text]()
+    parts = [Text]()
+    y = 0.0
+    each s from segs
+        if not parts.is_empty and s.down != y
+            out.add(parts.join(" "))
+            parts = [Text]()
+        end
+        y = s.down
+        parts.add(s.s)
+    end
+    if not parts.is_empty
+        out.add(parts.join(" "))
+    end
+    out
+end
+
+// text lines of segments (sorted by _lines) in reading order: columns one after the other
+rule _ordered(segs [_Run], depth Int) [Text]
+    if depth >= 4 or segs.len < 6
+        return _plain_lines(segs)
+    end
+    g = _gutter(segs)
+    if g <= -BIG
+        return _plain_lines(segs)
+    end
+    out = [Text]()
+    left = [_Run]()
+    right = [_Run]()
+    each s from segs
+        if s.xe <= g
+            left.add(s)
+        else if s.x >= g
+            right.add(s)
+        else
+            // a line across both columns ends the block above it
+            each t from _ordered(left, depth + 1)
+                out.add(t)
+            end
+            each t from _ordered(right, depth + 1)
+                out.add(t)
+            end
+            left = [_Run]()
+            right = [_Run]()
+            out.add(s.s)
+        end
+    end
+    each t from _ordered(left, depth + 1)
+        out.add(t)
+    end
+    each t from _ordered(right, depth + 1)
+        out.add(t)
+    end
+    out
+end
+
+// The text of one page (numbered from 0) in reading order, lines joined with "\n"; "" for a page without text.
+// std: the character widths of the standard fonts by font name, for files that leave them out.
+rule page_text(f File, i Int, std {Text: {Text: Int}}) Text fails Text
+    page = _page(f, i)?
+    work = Cell(MAX_WORK)
+    runs = _runs(f, page, std, work)?
+    lines = _ordered(_lines(runs), 0)
+    Pass(lines.join("\n"))
+end

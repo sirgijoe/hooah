@@ -87,7 +87,7 @@
     },
     "pdf": {
       "version": "0.1.0",
-      "manifest": "sha256:9b92d8b26b25bca9520fc5ae7bc6b89a95ea2b496a1ef666375489f2ea89d74f"
+      "manifest": "sha256:d89ed9e2ea7bbd58d3e846e53942d2884235cd93633d1516e25be571735e1e35"
     },
     "postgres": {
       "version": "0.1.0",

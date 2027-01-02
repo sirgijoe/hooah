@@ -4,15 +4,19 @@
   "version": "0.1.0",
   "kind": "hooah",
   "hua": "3.0",
-  "needs": [],
+  "needs": [
+    "fs"
+  ],
   "requires": [],
   "modules": [
-    "pdf"
+    "pdf",
+    "pdf_read"
   ],
   "fm": "FM-pdf.md",
   "fake": "",
   "files": {
-    "pdf.hua": "sha256:82fc83d42621127c55926e483789b511284cf818ea11227d01c82252f855e3dc",
-    "FM-pdf.md": "sha256:26d6402619de315308ac919be7b9afcee134047c9bdd46d7d255456f9a46d492"
+    "pdf.hua": "sha256:a4a610af37798506076430f8a7a70b4b4dfec830be0c948ac33505f1a6669b71",
+    "FM-pdf.md": "sha256:a9ea14381be966b12d399306659302bc472302fc6d73199bc82a1183eb159236",
+    "pdf_read.hua": "sha256:bc379d0a444b4e32addabd558dd661a5e1248afa26cf99e3ca7fe67c5df65834"
   }
 }

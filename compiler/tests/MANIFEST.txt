@@ -1052,8 +1052,9 @@ pass	plugins/bignum/tests/all.hua	335 examples: 335 passed
 pass	plugins/bignum/tests/laws.hua	53 examples: 53 passed
 pass	plugins/bignum/tests/dec.hua	224 examples: 224 passed
 pass	plugins/bignum/tests/use_bignum.hua	58 examples: 58 passed
-pass	plugins/pdf/tests/all.hua	302 examples: 302 passed
-pass	plugins/pdf/tests/use_pdf.hua	39 examples: 39 passed
+pass	plugins/pdf/tests/all.hua	303 examples: 303 passed
+pass	plugins/pdf/tests/use_pdf.hua	40 examples: 40 passed
+pass	plugins/pdf/tests/read.hua	81 examples: 81 passed
 pass	plugins/xml/tests/all.hua	201 examples: 201 passed
 pass	plugins/xml/tests/use_xml.hua	22 examples: 22 passed
 pass	plugins/toml/tests/all.hua	121 examples: 121 passed

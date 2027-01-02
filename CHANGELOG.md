@@ -24,6 +24,7 @@ All notable changes to Hooah are documented in this file.
 - Compile errors say what to write for block words used as names, `mod`, tuples, a rule inside `data`, a hidden module and foreign Option names.
 
 ### CLI, plugins and tests
+- Plugin `pdf` reads PDFs: `pdf.open_file` / `open_bytes`, `count_pages`, `page_size`, `info` and `page_text` (text in reading order). Encrypted and damaged files are errors. The plugin now needs `fs`.
 - `editors/agents/` has an MCP config and agent instructions to copy into a project that uses Hooah.
 - New plugin `serial`: USB and other serial ports on Windows, Linux and macOS (`hua fm --topic serial`).
 - `hua run` hands the program's output on byte for byte when started from `hua.cmd` or `hua.exe`.

@@ -1,9 +1,11 @@
-// pdf: write-only PDF 1.4 generation in pure Hooah (reading PDFs is out of scope). Pure: no capability needed;
-// emit(doc) gives Bytes, and the caller writes them with sys.files.write_bytes(path, bytes).
+// pdf: PDF 1.4 generation and PDF reading (text, page sizes, document info) in pure Hooah. Writing is pure: emit(doc) gives
+// Bytes, and the caller writes them with sys.files.write_bytes(path, bytes). Reading takes Bytes, or fs.Read and a path.
 // A Doc is a value: every call that changes it returns the new Doc, so write  d = pdf.text(d, ...)?  (never drop the result).
 // Numbers are Float (write 72.0, not 72). Units are PDF points (1/72 inch); the origin is the bottom-left corner of the page.
 // Text uses the 14 standard fonts and WinAnsi (Windows-1252: ASCII, Latin-1 and the Windows punctuation set, e.g. the euro sign,
 // curly quotes, dashes, bullet). Anything else is a Fail naming the character. No font embedding, no kerning, no compression of text.
+
+use pdf_read
 
 // An image registered in the document (created by add_jpeg, add_rgb, add_gray). kind is "jpeg" or "raw".
 data Image
@@ -717,4 +719,67 @@ rule emit(doc Doc) Bytes fails Text
     xref = xref + f"trailer\n<< /Size {size} /Root 1 0 R /Info 3 0 R >>\nstartxref\n{offset}\n%%EOF\n"
     parts.add(Bytes(xref))
     Pass(_cat(parts))
+end
+
+// ---- reading -------------------------------------------------------------------------------------------
+// The parser and its limits against hostile files are in pdf_read.hua. Pages are numbered from 0.
+
+// An opened file (open_bytes, open_file). A value: it holds the bytes and the object index, no handle.
+data Reader
+    file pdf_read.File
+end
+
+// A page as a viewer shows it (MediaBox, turned by /Rotate), in points.
+data PageSize
+    width Float
+    height Float
+end
+
+// Open a PDF held in memory.
+>> open_bytes(Bytes("")).is_fail
+rule open_bytes(b Bytes) Reader fails Text
+    f = pdf_read.open_bytes(b)?
+    Pass(Reader(f))
+end
+
+// Open a PDF file.
+rule open_file(files fs.Read, path Text) Reader fails Text
+    f = pdf_read.open(files, path)?
+    Pass(Reader(f))
+end
+
+rule count_pages(r Reader) Int
+    pdf_read.page_count(r.file)
+end
+
+rule page_size(r Reader, page Int) PageSize fails Text
+    s = pdf_read.page_size(r.file, page)?
+    Pass(PageSize(s.width, s.height))
+end
+
+// The document information (Title, Author, Producer, CreationDate ...), only the entries the file has.
+rule info(r Reader) {Text: Text} fails Text
+    pdf_read.info(r.file)
+end
+
+// Character widths of the 12 measurable standard fonts, for files that leave them out.
+rule _standard_widths() {Text: {Text: Int}} fails Text
+    out = {Text: {Text: Int}}()
+    names = font_names()
+    chars = _WINANSI.chars
+    each i from 0..12
+        tbl = _widths(names[i])?
+        m = {Text: Int}()
+        each c from 0..chars.len
+            m[chars[c]] = tbl[c]
+        end
+        out[names[i]] = m
+    end
+    Pass(out)
+end
+
+// The text of a page in reading order (columns one after the other), lines joined with "\n"; "" for a page without text.
+rule page_text(r Reader, page Int) Text fails Text
+    std = _standard_widths()?
+    pdf_read.page_text(r.file, page, std)
 end
