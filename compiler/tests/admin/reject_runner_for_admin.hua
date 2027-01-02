@@ -1,0 +1,10 @@
+// a proc.Runner is not an administrator capability
+use admin
+
+rule ask(a admin.Admin) Bool
+    a.is_admin
+end
+
+rule main(sys)
+    sys.print(ask(sys.proc))
+end

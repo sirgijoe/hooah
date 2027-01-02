@@ -1,0 +1,50 @@
+// The administrator capability: its own type, so a rule that can raise privileges says so in its signature.
+// `admin.fake(is_admin, codes)`: a command listed in `codes` runs and ends with that code; any other is refused.
+use admin
+
+rule install(a admin.Admin, package Text) Text
+    when a.run_elevated("apt-get", ["install", package])
+        Pass(code) => f"ended {code}"
+        Fail(why) => why
+    end
+end
+
+rule need_admin(a admin.Admin) Text
+    if a.is_admin
+        return "already administrator"
+    end
+    "not administrator"
+end
+
+rule yes() admin.Admin
+    admin.fake(true, {"apt-get install jq": 0})
+end
+
+rule no() admin.Admin
+    admin.fake(false, {Text: Int}())
+end
+
+rule some() admin.Admin
+    admin.fake(false, {"apt-get install jq": 0, "apt-get install nope": 100, "id": 7})
+end
+
+rule bare(a admin.Admin) Text
+    when a.run_elevated("id", [Text]())
+        Pass(code) => f"ended {code}"
+        Fail(why) => why
+    end
+end
+
+>> need_admin(yes()) == "already administrator"
+>> need_admin(no()) == "not administrator"
+>> install(yes(), "jq") == "ended 0"
+>> install(no(), "jq") == "admin: refused"
+>> install(some(), "jq") == "ended 0"
+>> install(some(), "nope") == "ended 100"
+>> install(some(), "other") == "admin: refused"
+>> bare(some()) == "ended 7"
+>> bare(no()) == "admin: refused"
+
+rule main(sys)
+    sys.print("admin fake ok")
+end

@@ -1,0 +1,4 @@
+// the administrator capability does not give an ordinary run
+rule main(sys)
+    _ = sys.admin.run_args("id", [Text](), 0)
+end

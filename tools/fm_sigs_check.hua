@@ -429,6 +429,9 @@ rule _receiver(chunk Text, obj Text) [Text]
     if key == "proc:runner"
         return ["runner", "runner proc.Runner"]
     end
+    if key == "proc:a"
+        return ["a", "a admin.Admin"]
+    end
     if key == "proc:j"
         return ["j", "j jobs.Runner"]
     end
@@ -467,7 +470,7 @@ rule _chunk_use(chunk Text) [Text]
         return ["base64"]
     end
     if chunk == "proc"
-        return ["proc", "jobs"]
+        return ["proc", "jobs", "admin"]
     end
     if chunk in ["path", "time", "rand", "json", "csv", "regex", "http", "net", "signal", "event", "dialogs", "hash", "math", "bits", "ai", "gzip", "env", "keyring", "sound", "local", "ui", "fs", "io"]
         return [chunk]
@@ -627,6 +630,12 @@ rule _build_call(chunk Text, raw_call Text) CallBuild
             if head == "http.fake" and a == "headers"
                 val = "{\"a\": [\"X-A: b\"]}"
             end
+            if a == "is_admin"
+                val = "true"
+            end
+            if a == "codes" and head == "admin.fake"
+                val = "{\"id\": 0}"
+            end
             if val == ""
                 return CallBuild("", [Text](), f"unmapped arg `{a}` in ({chunk}, {raw_call})")
             end
@@ -722,7 +731,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
         "proc", "jobs", "net", "signal", "event", "dialogs", "hash", "math", "bits",
-        "gzip", "env", "keyring", "sound", "local", "ai", "ui", "io", "fs"
+        "gzip", "env", "keyring", "sound", "local", "ai", "ui", "io", "fs", "admin"
     ]
     disp_mods = [Text]()
     disp_meths = [Text]()
@@ -1073,7 +1082,7 @@ rule _reverse_report(runner proc.Runner, files fs.Files, found [SigEntry], out i
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
         "proc", "jobs", "net", "signal", "event", "dialogs", "hash", "math", "bits",
-        "gzip", "env", "keyring", "sound", "local", "ai", "ui", "io", "fs"
+        "gzip", "env", "keyring", "sound", "local", "ai", "ui", "io", "fs", "admin"
     ]
     total_b = 0
     missing = [Text]()

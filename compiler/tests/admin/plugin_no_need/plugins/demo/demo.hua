@@ -1,0 +1,11 @@
+// demo: a plugin rule that takes the administrator capability without asking for it in `needs`.
+use admin
+
+>> one() == 1
+rule one() Int
+    1
+end
+
+rule am(a admin.Admin) Bool
+    a.is_admin
+end

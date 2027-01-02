@@ -2875,7 +2875,7 @@ pass	compiler/tests/plugin_action/with_word.hua	2 examples: 2 passed
 support	compiler/tests/plugin_action/plugins/actunused/actunused.hua
 reject	compiler/tests/plugin_action/word_unused.hua	plugin `actunused` lists "action" in needs but no rule takes it
 support	compiler/tests/plugin_action/plugins/actword/actword.hua
-reject	compiler/tests/plugin_action/word_unknown.hua	needs lists `actions`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, local, audio, mic, midi, ui, action
+reject	compiler/tests/plugin_action/word_unknown.hua	needs lists `actions`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, admin, local, audio, mic, midi, ui, action
 support	compiler/tests/plugin_action/plugins/actsys/actsys.hua
 reject	compiler/tests/plugin_action/still_system.hua	rule `all` takes `System`; a plugin gets authority only through the capabilities in `needs`
 support	compiler/tests/plugin_action/plugins/actout/actout.hua
@@ -3142,3 +3142,14 @@ support	compiler/tests/cap_kinds/plugins/capact/capact.hua
 reject	compiler/tests/cap_kinds/plug_result_action.hua	plugin `capact`: rule `caller` returns `rule(action()) Int`, which is or holds an `action`
 support	compiler/tests/cap_kinds/plugins/capinline/capinline.hua
 reject	compiler/tests/cap_kinds/plug_inline.hua	plugin `capinline` has `rule(fs.Files) Bool` in the inline rule on line 3 but plugin.json needs only []; add "fs" to needs
+
+# the administrator capability (`admin.Admin`), apart from `proc.Runner`
+pass	compiler/tests/admin/admin_fake.hua	9 examples: 9 passed
+reject	compiler/tests/admin/reject_runner_for_admin.hua	expects admin.Admin, found proc.Runner
+reject	compiler/tests/admin/reject_runner_elevate.hua	run_elevated
+reject	compiler/tests/admin/reject_admin_run_args.hua	run_args
+reject	compiler/tests/admin/reject_fake_args.hua	`admin.fake` takes
+reject	compiler/tests/admin/plugin_no_need/entry.hua	add "admin" to needs
+support	compiler/tests/admin/plugin_no_need/plugins/demo/FM-demo.md
+support	compiler/tests/admin/plugin_no_need/plugins/demo/demo.hua
+support	compiler/tests/admin/plugin_no_need/plugins/demo/plugin.json

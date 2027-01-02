@@ -218,7 +218,8 @@ typedef enum {
     CAP_SOUND_MIC,
     CAP_SOUND_MIDI,
     CAP_LOCAL,
-    CAP_PLUGIN   /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
+    CAP_PLUGIN,  /* a native plugin's handle: ptr, closed by close_fn when the last reference goes */
+    CAP_ADMIN
 } HuaCapKind;
 
 #define HUA_IMMORTAL 1
@@ -1214,6 +1215,10 @@ HuaVal hua_keyring_fake(void);
 HuaVal hua_sys_sound(HuaCapKind kind);
 HuaVal hua_sound_fake(HuaCapKind kind);
 HuaVal hua_env_get(HuaVal cap, HuaVal name);
+HuaVal hua_sys_admin(void);
+HuaVal hua_admin_fake(HuaVal is_admin, HuaVal codes);
+HuaVal hua_admin_is_admin(HuaVal cap);
+HuaVal hua_admin_run_elevated(HuaVal cap, HuaVal exe, HuaVal args);
 HuaVal hua_sys_app_dir(void);
 void hua_sys_exit(HuaVal code);
 void hua_px_dirname(const char* path, char* out, size_t cap);

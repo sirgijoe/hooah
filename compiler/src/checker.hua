@@ -1168,7 +1168,7 @@ rule _merged(a Text, b Text) Text
 end
 
 rule is_std_mod(name Text) Bool
-    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring", "sound", "local", "embed"]
+    name in ["io", "fs", "path", "time", "rand", "json", "csv", "ai", "ui", "http", "proc", "regex", "hash", "base64", "hex", "gzip", "jobs", "dialogs", "math", "bits", "net", "signal", "event", "env", "keyring", "sound", "local", "admin", "embed"]
 end
 
 // The functions each std module offers (from the checker's and codegen's call tables); empty for a module not listed.
@@ -1216,7 +1216,7 @@ rule _std_mod_fns(m Text) [Text]
         fns = ["fake"]
     else if m == "event"
         fns = ["fake", "Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle", "Signal"]
-    else if m == "env" or m == "keyring" or m == "local"
+    else if m == "env" or m == "keyring" or m == "local" or m == "admin"
         fns = ["fake"]
     else if m == "sound"
         fns = ["fake_out", "fake_mic", "fake_midi"]
@@ -3183,6 +3183,7 @@ rule _recv_kind(bt Text) Text
         "event.Loop" => return "event"
         "env.Env" => return "env"
         "keyring.Keyring" => return "keyring"
+        "admin.Admin" => return "admin"
         "local.Local" => return "local"
         "sound.Out" => return "audio"
         "sound.Mic" => return "mic"
@@ -3422,6 +3423,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "env.get" => return "T"
         "mod:env.fake" => return "TM"
         "mod:keyring.fake" => return "-"
+        "admin.run_elevated" => return "T,TL"
+        "mod:admin.fake" => return "B,IM"
         "mod:sound.fake_out" => return "-"
         "mod:local.fake" => return "-"
         "local.connect" => return "T,I"
@@ -6932,6 +6935,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "env.Env"
                     else if fname == "secrets"
                         ty = "keyring.Keyring"
+                    else if fname == "admin"
+                        ty = "admin.Admin"
                     else if fname == "audio"
                         ty = "sound.Out"
                     else if fname == "mic"
@@ -7197,6 +7202,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Bytes"
                         else if fname == "env" and bt == "proc.Runner"
                             ty = "{Text: Text}"
+                        else if fname == "is_admin" and bt == "admin.Admin"
+                            ty = "Bool"
                         else if fname == "as_text" and bt.starts_with("[") and bt.ends_with("]")
                             if bt == "[Int]" or bt == "[?]"
                                 ty = "Text?"
@@ -8037,6 +8044,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "env.Env"
                     else if bt == "StdMod:keyring" and mname == "fake"
                         ty = "keyring.Keyring"
+                    else if bt == "StdMod:admin" and mname == "fake"
+                        ty = "admin.Admin"
+                    else if bt == "admin.Admin" and mname == "run_elevated"
+                        ty = "Int!Text"
                     else if bt == "StdMod:sound" and mname == "fake_out"
                         ty = "sound.Out"
                     else if bt == "StdMod:sound" and mname == "fake_mic"
@@ -15422,6 +15433,8 @@ rule builtin_signatures() [Text]
         "`env.fake(vars)` -> `env.Env`",
         "`e.get(name)` -> `Text?`",
         "`keyring.fake()` -> `keyring.Keyring`",
+        "`admin.fake(is_admin, codes)` -> `admin.Admin`",
+        "`a.run_elevated(program, [args])` -> `Int fails Text`",
         "`sound.fake_out()` -> `sound.Out`",
         "`sound.fake_mic()` -> `sound.Mic`",
         "`sound.fake_midi()` -> `sound.Midi`",

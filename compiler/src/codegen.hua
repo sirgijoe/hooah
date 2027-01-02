@@ -5140,6 +5140,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if fname == "secrets"
                             return "hua_sys_secrets()"
                         end
+                        if fname == "admin"
+                            return "hua_sys_admin()"
+                        end
                         if fname in ["audio", "mic", "midi"]
                             return f"hua_sys_sound({_sound_kind(fname)})"
                         end
@@ -5290,6 +5293,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
             end
             if fname == "env" and bt == "proc.Runner"
                 return f"hua_proc_env({be})"
+            end
+            if fname == "is_admin" and bt == "admin.Admin"
+                return f"hua_admin_is_admin({be})"
             end
             if fname == "is_digits"
                 return f"hua_bool(hua_text_is_digits({be}))"
@@ -5611,6 +5617,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "keyring" and mname == "fake" and args.len == 0
                                 return "hua_keyring_fake()"
                             end
+                            if bname == "admin" and mname == "fake" and args.len == 2
+                                return f"hua_admin_fake({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
+                            end
                             if bname == "sound" and mname in ["fake_out", "fake_mic", "fake_midi"] and args.len == 0
                                 return f"hua_sound_fake({_sound_kind(mname)})"
                             end
@@ -5806,6 +5815,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if mname in ["read", "udp_send", "udp_recv", "write_some", "set_option", "join_group", "leave_group"] and args.len == 3
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
                         end
+                    end
+                    if ctx.prog.exprs[base_id].ty == "admin.Admin" and mname == "run_elevated" and args.len == 2
+                        return f"hua_admin_run_elevated({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
                     if ctx.prog.exprs[base_id].ty == "env.Env" and mname == "get" and args.len == 1
                         return f"hua_env_get({be}, {_emit_expr(ctx, args[0])})"

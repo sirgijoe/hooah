@@ -759,7 +759,7 @@ void hua_tag_fault(const char* want, HuaVal got) {
 /* A capability method works only on a capability of its own kind. The checker says so first; a value that got past it stops here. */
 static const char* cap_kind_name(int kind) {
     static const char* const names[] = {"", "io.Out", "fs.Files", "time.Clock", "rand.Source", "ai.Model", "http.Client", "proc.Runner", "jobs.Runner", "dialogs.Picker",
-        "net.Net", "signal.Watch", "env.Env", "keyring.Keyring", "ui.Ui", "event.Loop", "sound.Out", "sound.Mic", "sound.Midi", "local.Local"};
+        "net.Net", "signal.Watch", "env.Env", "keyring.Keyring", "ui.Ui", "event.Loop", "sound.Out", "sound.Mic", "sound.Midi", "local.Local", "a plugin's handle", "admin.Admin"};
     return kind > 0 && kind < (int)(sizeof names / sizeof *names) ? names[kind] : "another capability";
 }
 void hua_cap_need(HuaVal v, HuaCapKind kind) {
@@ -15814,6 +15814,138 @@ HuaVal hua_proc_run_args(HuaVal cap, HuaVal exe, HuaVal args, HuaVal timeout_ms)
     xfree(sb[0].buf);
     xfree(sb[1].buf);
     return out;
+}
+
+/* ---- admin.Admin: the right to raise privileges, apart from proc.Runner so that a signature shows it.
+   admin.fake(is_admin, codes): a command ("program arg arg") in `codes` ends with that code, any other is refused. */
+HuaVal hua_sys_admin(void) { return make_cap(CAP_ADMIN); }
+
+HuaVal hua_admin_fake(HuaVal is_admin, HuaVal codes) {
+    HuaVal v = make_cap(CAP_ADMIN);
+    v.as.cap->is_fake = true;
+    v.as.cap->fake_seq = (is_admin.tag == HUA_BOOL && is_admin.as.b) ? 1 : 0;
+    v.as.cap->fake_codes = make_cap_box(codes);
+    return v;
+}
+
+static bool admin_now(void) {
+#ifdef _WIN32
+    /* true only when the Administrators group is switched on in this process: under UAC that means elevated */
+    SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    PSID group = NULL;
+    BOOL in = FALSE;
+    if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &group)) {
+        if (!CheckTokenMembership(NULL, group, &in)) in = FALSE;
+        FreeSid(group);
+    }
+    return in != FALSE;
+#else
+    return geteuid() == 0;
+#endif
+}
+
+HuaVal hua_admin_is_admin(HuaVal cap) {
+    hua_cap_need(cap, CAP_ADMIN);
+    return hua_bool(cap.as.cap->is_fake ? cap.as.cap->fake_seq != 0 : admin_now());
+}
+
+static HuaVal admin_refused(void) { return hua_fail(hua_text("admin: refused")); }
+
+/* a program run by proc.Runner.run_args, as the exit code alone */
+static HuaVal admin_run_plain(const char* exe, HuaVal args) {
+    HuaVal r = hua_proc_run_args(hua_sys_proc(), hua_text(exe), args, hua_int(0));
+    if (!r.as.res.ok) return r;
+    return hua_pass(hua_int(r.as.res.val->as.d->fields[0].as.i));
+}
+
+HuaVal hua_admin_run_elevated(HuaVal cap, HuaVal exe, HuaVal args) {
+    hua_cap_need(cap, CAP_ADMIN);
+    const char* ex = (exe.tag == HUA_TEXT && exe.as.t) ? exe.as.t : "";
+    int64_t n = (args.tag == HUA_LIST && args.as.l) ? args.as.l->len : 0;
+    if (cap.as.cap->is_fake) {
+        SB key = {0};
+        sb_str(&key, ex);
+        for (int64_t i = 0; i < n; i++) {
+            HuaVal a = args.as.l->items[i];
+            sb_append(&key, " ", 1);
+            sb_str(&key, (a.tag == HUA_TEXT && a.as.t) ? a.as.t : "");
+        }
+        HuaVal o = hua_map_get(*cap.as.cap->fake_codes, hua_text(key.buf ? key.buf : ""));
+        xfree(key.buf);
+        return o.as.opt.has ? hua_pass(*o.as.opt.inner) : admin_refused();
+    }
+    if (!ex[0]) return hua_fail(hua_text("admin: empty program"));
+    if (admin_now()) return admin_run_plain(ex, args);
+#ifdef _WIN32
+    wchar_t* app; wchar_t* line;
+    const char* no_line = proc_win_line(ex, args, &app, &line);
+    if (no_line) return proc_no_start(ex, no_line);
+    xfree(line);
+    wchar_t* wex = proc_wide(ex);
+    wchar_t* file = app ? app : proc_full_path(wex);   /* never a bare name: the shell would look in the current folder */
+    xfree(wex);
+    size_t fl = wcslen(file);
+    if (fl > 4 && (_wcsicmp(file + fl - 4, L".cmd") == 0 || _wcsicmp(file + fl - 4, L".bat") == 0)) {
+        xfree(file);
+        return hua_fail(hua_text("admin: a .cmd or .bat file cannot be run elevated"));
+    }
+    SB cl = {0};
+    for (int64_t i = 0; i < n; i++) {
+        HuaVal a = args.as.l->items[i];
+        if (a.tag != HUA_TEXT) { xfree(cl.buf); xfree(file); return hua_fail(hua_text("admin: every argument must be Text")); }
+        if (i) sb_append(&cl, " ", 1);
+        proc_quote_arg(&cl, a.as.t ? a.as.t : "");
+    }
+    wchar_t* params = proc_wide(cl.buf ? cl.buf : "");
+    xfree(cl.buf);
+    SHELLEXECUTEINFOW info;
+    memset(&info, 0, sizeof(info));
+    info.cbSize = sizeof(info);
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = L"runas";   /* the UAC question */
+    info.lpFile = file;
+    info.lpParameters = params;
+    info.nShow = SW_SHOWNORMAL;
+    fflush(stdout);
+    BOOL ok = ShellExecuteExW(&info);
+    DWORD why = ok ? 0 : GetLastError();
+    xfree(file);
+    xfree(params);
+    if (!ok) return why == ERROR_CANCELLED ? admin_refused() : hua_fail(hua_text("admin: could not start the program"));
+    if (!info.hProcess) return hua_fail(hua_text("admin: the program started but cannot be waited for"));
+    WaitForSingleObject(info.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(info.hProcess, &code);
+    CloseHandle(info.hProcess);
+    return hua_pass(hua_int((int64_t)code));
+#else
+    for (int64_t i = 0; i < n; i++)
+        if (args.as.l->items[i].tag != HUA_TEXT) return hua_fail(hua_text("admin: every argument must be Text"));
+    HuaVal all = hua_list_new();
+#ifdef __APPLE__
+    /* the words reach the script as argv and are quoted there; the script answers the exit code */
+    const char* head[] = { "-e", "on run argv", "-e", "set c to \"\"", "-e", "repeat with a in argv",
+        "-e", "set c to c & quoted form of (a as text) & \" \"", "-e", "end repeat",
+        "-e", "do shell script (c & \">/dev/null 2>&1; echo $?\") with administrator privileges", "-e", "end run", "--" };
+    for (size_t i = 0; i < sizeof head / sizeof head[0]; i++) hua_list_add(&all, hua_text(head[i]));
+    hua_list_add(&all, exe);
+    for (int64_t i = 0; i < n; i++) hua_list_add(&all, args.as.l->items[i]);
+    HuaVal r = hua_proc_run_args(hua_sys_proc(), hua_text("/usr/bin/osascript"), all, hua_int(0));
+    if (!r.as.res.ok) return r;
+    HuaData* d = r.as.res.val->as.d;
+    if (d->fields[0].as.i != 0)
+        return strstr(d->fields[4].as.t, "(-128)") ? admin_refused() : hua_fail(hua_text("admin: could not ask for the administrator"));
+    return hua_pass(hua_int(strtoll(d->fields[1].as.t, NULL, 10)));
+#else
+    if (ex[0] == '-') return hua_fail(hua_text("admin: a program name cannot start with `-`"));
+    hua_list_add(&all, exe);
+    for (int64_t i = 0; i < n; i++) hua_list_add(&all, args.as.l->items[i]);
+    HuaVal r = admin_run_plain("pkexec", all);
+    /* pkexec: 126 the question was dismissed, 127 not authorized (or it could not ask) */
+    if (r.as.res.ok && (r.as.res.val->as.i == 126 || r.as.res.val->as.i == 127)) return admin_refused();
+    return r;
+#endif
+#endif
 }
 
 /* ---------------------------------------------------------------- proc streaming (start / poll / state / kill / close)

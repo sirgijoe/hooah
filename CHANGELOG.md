@@ -39,6 +39,7 @@ Not released: there is no tag or published release for this work yet.
 - macOS: files dropped on the main window arrive as `drop:<path>` events.
 - `ui`: `u.outline(x, y, w, h, color)` draws a 1-pixel rectangle, `u.blend(x, y, w, h, color, alpha)` a see-through one, and `u.min_size(w, h)` is the smallest size a person can drag a window to.
 - `ui`: a close the program can refuse (`u.ask_close`, `u.close`), cursor shape, pointer grab and relative motion, pictures and lists of files on the clipboard, and `scale:` when the dpi changes on a second window (Windows) or while running (X11).
+- `sys.admin` (`admin.Admin`, apart from `proc.Runner`): `is_admin`, `run_elevated(program, [args])`, and `admin.fake(is_admin, codes)`, which refuses what it does not list. `admin` is now a module name.
 - The bounds of a range, what a method is called on, and the index of an assignment target run left to right with the rest of the expression, so the leftmost fault or `?` wins with every C compiler. In `g[f()].add(h())` the call `f()` ran twice; it runs once.
 - A very large written list, set or map (100,000 items) compiles in seconds: the C compiler gets it in pieces. A written set of more than 64 items did not compile; it does.
 - Fewer copies: `r = f(x, r.n)` and `s = f(x)` with a later `r = s` change `x` in place when the old `r` still holds it; so do `r = f(r.items, r.n)` and `f(g(x))`.

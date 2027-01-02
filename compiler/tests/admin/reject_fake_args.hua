@@ -1,0 +1,5 @@
+use admin
+
+rule main(sys)
+    sys.print(admin.fake(true).is_admin)
+end
