@@ -5479,6 +5479,8 @@ end
 rule _name_clash(prog ast.ProgramAst, env Env, ln Int, nm Text, t Text) ast.ProgramAst
     if ast.is_rule_ty(t) and env.rules.contains(nm)
         prog.errors.add(f"line {ln}: `{nm}` holds a rule value, but line {env.rules[nm].line} declares a rule `{nm}`, so `{nm}(..)` could mean either; rename one of them")
+    else if ast.is_rule_ty(t) and (env.datas.contains(nm) or nm in ["Text", "Bytes", "Buffer", "Cell", "Int", "Float", "Pass", "Fail", "Hold"])
+        prog.errors.add(f"line {ln}: `{nm}` holds a rule value, but `{nm}(..)` makes a value of the type or case `{nm}`; use another name")
     end
     prog
 end
@@ -5965,6 +5967,9 @@ rule _check_inline(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramA
         end
         if p.name == "desc"
             prog.errors.add(f"line {ln}: `desc` is reserved for `.sorted(desc)`; use another parameter name")
+        end
+        if _is_value_name(prog, p.name)
+            prog.errors.add(_value_name_msg(ln, p.name))
         end
         if p.name == "sys"
             prog.errors.add(f"line {ln}: only `main` receives `sys`; use another parameter name")
@@ -12894,7 +12899,8 @@ rule _dropped_change(modn Text, prog ast.ProgramAst, mods {Text: ast.ProgramAst}
                     ast.EField(cb, cm) =>
                         when prog.exprs[cb].kind
                             ast.EIdent(mn) =>
-                                if mn in prog.uses and mods.contains(mn)
+                                // by its type: a variable may have the name of a used module
+                                if prog.exprs[cb].ty == f"UserMod:{mn}" and mods.contains(mn)
                                     cmod = mn
                                     cname = cm
                                     shown = f"{mn}.{cm}"

@@ -1469,6 +1469,11 @@ rule _lit_len(prog ast.ProgramAst, id Int) Int
     end
 end
 
+// Is `nm` a parameter of the rule around line `ln`? It may have the name of a constant.
+rule _param_at(prog ast.ProgramAst, nm Text, ln Int) Bool
+    prog.rules.any(r => r.line <= ln and ln <= r.end_line and r.params.any(pm => pm.name == nm))
+end
+
 // The variables an item reads. Not `ok` when it has to stay in the rule: it can leave the rule (`?`), changes a variable in place, or reads a
 // variable that holds an Int and a Float in turn.
 rule _lit_names(prog ast.ProgramAst, id Int, wide [Text], sc LitScan) LitScan
@@ -1479,10 +1484,13 @@ rule _lit_names(prog ast.ProgramAst, id Int, wide [Text], sc LitScan) LitScan
     when node.kind
         ast.ETry(_) => sc.ok = false
         ast.EIdent(nm) =>
-            if nm == "Absent" or nm == "sys" or nm in sc.names or node.ty.starts_with("StdMod:") or node.ty.starts_with("UserMod:")
+            if nm == "Absent" or nm in sc.names or _base_module(prog, id) != ""
                 return sc
             end
-            if _is_choice_variant(prog, nm) or prog.consts.any(k => k.name == nm) or prog.rules.any(r => r.name == nm)
+            if _is_choice_variant(prog, nm) or (ast.is_rule_ty(node.ty) and prog.rules.any(r => r.name == nm))
+                return sc
+            end
+            if prog.consts.any(k => k.name == nm) and not _param_at(prog, nm, node.line)
                 return sc
             end
             if nm in wide
@@ -2291,7 +2299,7 @@ rule _tco_name(r ast.RuleDecl) Text
         return ""
     end
     each pm from r.params
-        if pm.name == "sys"
+        if _is_system(pm)
             return ""
         end
     end
@@ -3153,7 +3161,7 @@ end
 rule _raw_names(prog ast.ProgramAst, r ast.RuleDecl, wide [Text], tentry Bool) {Text: Text}
     sc = RawScan({Text: Text}(), {Text}(), {Text}(), [Text](), [Text](), [Text](), [Text](), {Text: Int}())
     each pm from r.params
-        if tentry and pm.name != "sys" and _scalar_ty(pm.ty) != ""
+        if tentry and not _is_system(pm) and _scalar_ty(pm.ty) != ""
             // a scalar parameter of a typed entry arrives raw; its declared type is the type every use must have
             sc.decl.add(pm.name)
             sc = _rs_note(sc, pm.name, pm.ty)
@@ -3319,6 +3327,27 @@ rule _flat_unbox(mod_name Text, ty Text, expr Text) Text
     f"{_cm(mod_name)}_unbox_{ty}({expr})"
 end
 
+// The module that expression `id` names (`path` in `path.join(..)`), "sys" for the system handle, "" for a value. The checker decided it and wrote it
+// in the type: a variable, parameter or constant may have the name of a module, and a call on it is a method of its value, never the module's rule.
+rule _base_module(prog ast.ProgramAst, id Int) Text
+    t = prog.exprs[id].ty
+    if t == "System"
+        return "sys"
+    end
+    if t.starts_with("StdMod:")
+        return t.after("StdMod:")
+    end
+    if t.starts_with("UserMod:")
+        return t.after("UserMod:")
+    end
+    ""
+end
+
+// The `sys` of `main`, which is no C parameter. An inline rule can have a captured variable named `sys` of any other type.
+rule _is_system(pm ast.ParamDecl) Bool
+    pm.name == "sys" and pm.ty == "System"
+end
+
 rule _is_flat_local(ctx EmitCtx, nm Text) Bool
     ctx.typed and ctx.flat.contains(nm) and nm in ctx.locals
 end
@@ -3328,7 +3357,7 @@ rule _rule_uses_flat(mp ast.ProgramAst, r ast.RuleDecl) Bool
         return false
     end
     each pm from r.params
-        if pm.name == "sys"
+        if _is_system(pm)
             return false
         end
     end
@@ -3363,7 +3392,7 @@ rule _flat_names(prog ast.ProgramAst, r ast.RuleDecl, tentry Bool, verify Bool) 
     end
     use_flat = _rule_uses_flat(prog, r)
     each pm from r.params
-        if pm.name != "sys"
+        if not _is_system(pm)
             if tentry and use_flat and _is_flat_data(prog, pm.ty)
                 out[pm.name] = pm.ty
             else
@@ -3621,7 +3650,7 @@ rule _has_typed_entry(mp ast.ProgramAst, r ast.RuleDecl) Bool
     end
     any_scalar = false
     each pm from r.params
-        if pm.name == "sys"
+        if _is_system(pm)
             return false
         end
         if _scalar_ty(pm.ty) != ""
@@ -4523,6 +4552,7 @@ end
 // ---- L3: inline rules become C rules. `lift` runs once before any C is written. Each inline rule of a module turns into a rule of that module
 // whose first parameters are the captured variables; the expression becomes the name of that rule when it captures nothing (so it costs what
 // a named rule costs), else an `EClosure` that holds the values. Everything after this sees rules, names and closures only.
+// The names made here start with a digit, which no name in a program can: a variable `_unused_0` was a second C parameter of that name.
 rule _lift(bundle ast.ModuleBundle) ast.ModuleBundle
     each mi from 0..bundle.modules.len
         ids = _inline_ids(bundle.modules[mi].prog)
@@ -4557,17 +4587,17 @@ rule _lift_module(prog ast.ProgramAst, ids [Int]) ast.ProgramAst
         when node.kind
             ast.EInline(ps, body, caps) =>
                 n = 1
-                while f"_inline_{node.line}_{n}" in taken
+                while f"0_inline_{node.line}_{n}" in taken
                     n += 1
                 end
-                name = f"_inline_{node.line}_{n}"
+                name = f"0_inline_{node.line}_{n}"
                 taken.add(name)
                 rt = ast.rule_ty_parts(node.ty)
                 params = caps
                 each i from 0..ps.len
                     pname = ps[i].name
                     if pname == "_"
-                        pname = f"_unused_{i}"
+                        pname = f"0_unused_{i}"
                     end
                     params.add(ast.ParamDecl(pname, rt.params[i]))
                 end
@@ -5033,14 +5063,15 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
         ast.EField(base, fname) =>
             bn = ctx.prog.exprs[base]
             when bn.kind
-                ast.EIdent(bname) =>
-                    if _is_flat_local(ctx, bname)
-                        ffi = _data_field_idx(ctx, ctx.flat[bname], fname)
+                ast.EIdent(vname) =>
+                    if _is_flat_local(ctx, vname)
+                        ffi = _data_field_idx(ctx, ctx.flat[vname], fname)
                         if ffi >= 0
-                            return _box_raw(node.ty, f"r_{bname}.f{ffi}")
+                            return _box_raw(node.ty, f"r_{vname}.f{ffi}")
                         end
                     end
-                    if bname == "math" and bn.ty == "StdMod:math"
+                    bname = _base_module(ctx.prog, base)
+                    if bname == "math"
                         if fname == "pi"
                             return "hua_math_pi()"
                         end
@@ -5104,16 +5135,16 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             return f"hua_sys_sound({_sound_kind(fname)})"
                         end
                     end
-                    if bname == "event" and fname in ["Stop", "Idle"] and not (bname in ctx.locals) and not ctx.mods.contains(bname)
+                    if bname == "event" and fname in ["Stop", "Idle"]
                         if fname == "Stop"
                             return "hua_choice_of(\"event.Stop\", 5LL, 0LL)"
                         end
                         return "hua_choice_of(\"event.Idle\", 6LL, 0LL)"
                     end
-                    if bname == "json" and fname == "Null" and not (bname in ctx.locals) and not ctx.mods.contains(bname)
+                    if bname == "json" and fname == "Null"
                         return "hua_nothing()"
                     end
-                    if not (bname in ctx.locals) and ctx.mods.contains(bname)
+                    if ctx.mods.contains(bname)
                         mp = ctx.mods[bname]
                         if _is_choice_variant(mp, fname)
                             tg = _variant_tag(mp, fname)
@@ -5379,7 +5410,8 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                 ast.EField(base_id, mname) =>
                     bn = ctx.prog.exprs[base_id]
                     when bn.kind
-                        ast.EIdent(bname) =>
+                        ast.EIdent(_) =>
+                            bname = _base_module(ctx.prog, base_id)
                             if bname == "sys"
                                 if mname == "read_line" and args.len == 0
                                     return "hua_sys_read_line()"
@@ -5618,7 +5650,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 margs_txt = margs.join(", ")
                                 return f"hua_math_{mname}({margs_txt})"
                             end
-                            if bname == "bits" and ctx.prog.exprs[base_id].ty == "StdMod:bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem", "u_text", "u_int", "from_float", "to_float"]
+                            if bname == "bits" and mname in ["and", "or", "xor", "not", "shl", "shr", "add", "sub", "mul", "u_less", "u_div", "u_rem", "u_text", "u_int", "from_float", "to_float"]
                                 bargs = [Text]()
                                 each ba from args
                                     bargs.add(_emit_expr(ctx, ba))
@@ -5626,13 +5658,13 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 bargs_txt = bargs.join(", ")
                                 return f"hua_bits_{mname}({bargs_txt})"
                             end
-                            if bname == "ui" and ctx.prog.exprs[base_id].ty == "StdMod:ui" and mname == "text_width" and args.len == 3
+                            if bname == "ui" and mname == "text_width" and args.len == 3
                                 return f"hua_ui_text_width({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b)"
                             end
-                            if bname == "ui" and ctx.prog.exprs[base_id].ty == "StdMod:ui" and mname == "font_metrics" and args.len == 2
+                            if bname == "ui" and mname == "font_metrics" and args.len == 2
                                 return f"hua_ui_font_metrics(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.b)"
                             end
-                            if bname == "ui" and ctx.prog.exprs[base_id].ty == "StdMod:ui" and mname == "text_fit" and args.len == 4
+                            if bname == "ui" and mname == "text_fit" and args.len == 4
                                 return f"hua_ui_text_fit({_emit_expr(ctx, args[0])}, ({_emit_expr(ctx, args[1])}).as.i, ({_emit_expr(ctx, args[2])}).as.b, ({_emit_expr(ctx, args[3])}).as.i)"
                             end
                             if bname == "hash" and mname in ["sha1", "sha256", "sha384", "sha512", "sha1_raw", "sha256_raw", "sha384_raw", "sha512_raw"] and args.len == 1
@@ -5668,7 +5700,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             if bname == "regex" and mname == "split" and args.len == 2
                                 return f"hua_regex_split({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
-                            if not (bname in ctx.locals) and ctx.mods.contains(bname)
+                            if ctx.mods.contains(bname)
                                 mp = ctx.mods[bname]
                                 if _is_choice_variant(mp, mname)
                                     tg = _variant_tag(mp, mname)
@@ -8108,8 +8140,8 @@ rule http_tls_needed(bundle ast.ModuleBundle) Bool
                 ast.EField(base, fname) =>
                     if fname == "http"
                         when m.prog.exprs[base].kind
-                            ast.EIdent(bn) =>
-                                if bn == "sys"
+                            ast.EIdent(_) =>
+                                if _base_module(m.prog, base) == "sys"
                                     real = true
                                 end
                             _ => _ = 0
@@ -8172,7 +8204,7 @@ rule _eb_protos(m ast.LoadedModule, typed Bool, sc Text) Text
         end
         ps = [Text]()
         each pm from r.params
-            if pm.name != "sys"
+            if not _is_system(pm)
                 ps.add(f"HuaVal v_{pm.name}")
             end
         end
@@ -8270,7 +8302,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         tentry = typed and _has_typed_entry(m.prog, r)
         locals = [Text]()
         each pm from r.params
-            if pm.name != "sys"
+            if not _is_system(pm)
                 locals.add(pm.name)
             end
         end
@@ -8290,7 +8322,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         ps = [Text]()
         use_flat = _rule_uses_flat(m.prog, r)
         each pm from r.params
-            if pm.name != "sys"
+            if not _is_system(pm)
                 sct = _scalar_ty(pm.ty)
                 if tentry and sct != ""
                     if rraw.contains(pm.name)
@@ -8340,14 +8372,14 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
         pscope = [Text]()
         if verify
             each pm from r.params
-                if pm.name != "sys"
+                if not _is_system(pm)
                     vpar = _v_call(m.name, m.name, pm.ty, r.line, f"parameter {pm.name}", f"v_{pm.name}", 1)
                     out += f"    v_{pm.name} = {vpar};\n"
                 end
             end
         end
         each pm from r.params
-            if pm.name != "sys"
+            if not _is_system(pm)
                 wm = _want_macro(pm.ty)
                 if wm != "" and not (tentry and _scalar_ty(pm.ty) != "")
                     out += f"    {wm}(v_{pm.name});\n"
@@ -8355,7 +8387,7 @@ rule _eb_rules(m ast.LoadedModule, mods {Text: ast.ProgramAst}, origins {Text: T
             end
         end
         each pm from r.params
-            if pm.name != "sys"
+            if not _is_system(pm)
                 ln = pm.name
                 sct = _scalar_ty(pm.ty)
                 if tentry and sct != "" and rraw.contains(ln)
@@ -9029,7 +9061,8 @@ rule _emit_fuzz_suite(entry ast.LoadedModule, target_rule Text, is_diff Bool) Fu
         if r.name.starts_with("__hua_prev_")
             continue
         end
-        if targets.len == 0 and r.name.starts_with("_")
+        // private, or made from an inline rule
+        if targets.len == 0 and (r.name.starts_with("_") or r.name.starts_with("0_"))
             continue
         end
         if targets.len > 0 and not (r.name in targets)

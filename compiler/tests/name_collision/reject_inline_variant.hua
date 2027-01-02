@@ -1,0 +1,9 @@
+// The parameter of an inline rule was read as the variant `Red`, not as the item: this printed `Red` twice.
+choice Color
+    Red
+    Blue
+end
+
+rule main(sys)
+    sys.print(Text([1, 2].map(Red => Text(Red))))
+end

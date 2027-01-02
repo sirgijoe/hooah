@@ -1,0 +1,55 @@
+// Constants with the name of a standard or a used module, and variables with the name of a rule or of something the compiler makes.
+use nc_x
+
+path = ["a", "b"]
+math = 2.567
+nc_x = ["c", "d"]
+
+>> path.join(" ") == "a b"
+>> math.round(2) == 2.57
+>> nc_x.join(" ") == "c d"
+>> consts(1) == "a-b 2.6 c-d"
+rule consts(n Int) Text
+    f"{path.join("-")} {math.round(n)} {nc_x.join("-")}"
+end
+
+rule helper(a Int) Int
+    a + 1
+end
+
+// the call still means the rule
+>> rule_name() == [6, 4, 2]
+rule rule_name() [Int]
+    helper = 5
+    [helper(helper)].concat([3, 1].map(helper))
+end
+
+>> down(3) == 0
+rule down(down Int) Int
+    if down == 0
+        return 0
+    end
+    down(down - 1)
+end
+
+rule both(f rule(Int, Int) Int) Int
+    f(1, 2)
+end
+
+// `_` of an inline rule was a C parameter `_unused_0`, and the rule itself has a made name too
+>> made_names() == 12
+rule made_names() Int
+    _unused_0 = 7
+    _inline_44_1 = 3
+    both((_, b) => b + _unused_0 + _inline_44_1)
+end
+
+>> made_rule() == 6
+rule made_rule() Int
+    _inline_50_1 = 3
+    both((a, b) => a + b) + _inline_50_1
+end
+
+rule main(sys)
+    sys.print(path.join(" "))
+end

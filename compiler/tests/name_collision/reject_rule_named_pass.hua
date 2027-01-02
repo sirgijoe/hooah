@@ -1,0 +1,5 @@
+// `Pass(2)` made the value `Pass(2)` and did not call the rule.
+rule main(sys)
+    Pass = (n Int) => n + 1
+    sys.print(Text(Pass(2)))
+end

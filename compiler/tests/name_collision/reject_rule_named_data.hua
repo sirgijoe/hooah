@@ -1,0 +1,12 @@
+// `Item(2)` made an Item and did not call the rule.
+data Item
+    n Int
+end
+
+rule call(Item rule(Int) Int) Text
+    Text(Item(2))
+end
+
+rule main(sys)
+    sys.print(call(n => n + 1))
+end

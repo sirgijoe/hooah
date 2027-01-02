@@ -1,0 +1,4 @@
+// The parameter of an inline rule was read as the value `Absent`.
+rule main(sys)
+    sys.print(Text(["a", "b"].map(Absent => f"{Absent}")))
+end

@@ -4,3 +4,8 @@ BASE = 100
 rule y_rule_c() Int
     BASE + 1
 end
+
+rule changed(xs [Int]) [Int]
+    xs.add(1)
+    xs
+end

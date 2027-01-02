@@ -1,0 +1,154 @@
+// A variable, parameter, loop or pattern name, field or constant may have the name of a standard module, a used module or `sys`:
+// a call on it is a method of its value. `path.join(" ")` on a list passed the check and crashed the code generator
+// (fault R803), and `math.round(2)` on a Float was compiled as the module's `math.round`.
+use nc_x
+
+data Rec
+    name Text
+    args [Text]
+    out Int
+end
+
+data Calls
+    join rule([Text], Text) Text
+    round rule(Int) Int
+    y_rule_c rule() Int
+    warn rule(Int) Int
+end
+
+data Sizes
+    changed rule([Int]) Int
+end
+
+rule size(xs [Int]) Int
+    xs.len
+end
+
+rule glue(a [Text], b Text) Text
+    a.join(b) + "."
+end
+
+rule twice(n Int) Int
+    n * 2
+end
+
+rule seven() Int
+    7
+end
+
+>> local_list() == "a b"
+rule local_list() Text
+    path = ["a", "b"]
+    path.join(" ")
+end
+
+// the module before the name is taken, the variable after it
+>> module_then_local() == "a/b c-d"
+rule module_then_local() Text
+    first = path.join("a", "b")
+    path = ["c", "d"]
+    first + " " + path.join("-")
+end
+
+>> param(["a", "b"], 2.567) == "a-b 2.57"
+rule param(path [Text], math Float) Text
+    path.join("-") + " " + Text(math.round(2))
+end
+
+>> loops() == "a+b;c;2.6;0.1;"
+rule loops() Text
+    res = ""
+    each path from [["a", "b"], ["c"]]
+        res += path.join("+") + ";"
+    end
+    each math from [2.55, 0.14]
+        res += Text(math.round(1)) + ";"
+    end
+    res
+end
+
+>> patterns(Hold(["a", "b"])) == "a,b"
+>> patterns(Absent) == "none"
+rule patterns(v [Text]?) Text
+    when v
+        Hold(path) => return path.join(",")
+        Absent => return "none"
+    end
+end
+
+>> inline_param() == ["a_b", "c"]
+rule inline_param() [Text]
+    [["a", "b"], ["c"]].map(path => path.join("_"))
+end
+
+>> captured() == ["a1b", "a2b"]
+rule captured() [Text]
+    path = ["a", "b"]
+    ["1", "2"].map(s => path.join(s))
+end
+
+// the code generator took these for the system handle
+>> system_name() == "x|y x-y"
+rule system_name() Text
+    sys = ["x", "y"]
+    sys.join("|") + " " + sys_list(sys)
+end
+
+>> system_fields() == "n [\"p\"] 3;"
+rule system_fields() Text
+    res = ""
+    each sys from [Rec("n", ["p"], 3)]
+        res += f"{sys.name} {sys.args} {sys.out};"
+    end
+    res
+end
+
+rule sys_list(v [Text]) Text
+    when Hold(v)
+        Hold(sys) => return sys.join("-")
+        Absent => return ""
+    end
+end
+
+>> system_literal(3) == [[1, 3], [2, 3], [3, 3], [4, 3]]
+rule system_literal(n Int) [[Int]]
+    sys = n
+    [[1, sys], [2, sys], [3, sys], [4, sys]]
+end
+
+// an inline rule that read it was compiled without that parameter
+>> system_captured(3) == [4, 5]
+rule system_captured(n Int) [Int]
+    sys = n
+    [1, 2].map(x => x + sys)
+end
+
+// a rule in a field, where the module has a rule of that name
+>> field_rules() == "a b. 8 7 6"
+rule field_rules() Text
+    path = Calls(glue, twice, seven, twice)
+    math = path
+    nc_x = path
+    sys = path
+    f"{path.join(["a", "b"], " ")} {math.round(4)} {nc_x.y_rule_c()} {sys.warn(3)}"
+end
+
+// a used module; `nc_x.changed(xs)` of the module changes only its copy, the rule in the field is not that one
+>> not_the_modules_rule([1]) == 1
+rule not_the_modules_rule(xs [Int]) Int
+    nc_x = Sizes(size)
+    _ = nc_x.changed(xs)
+    nc_x.changed(xs)
+end
+
+>> used_module() == "1 2"
+rule used_module() Text
+    nc_x = ["1", "2"]
+    nc_x.join(" ")
+end
+
+rule main(sys)
+    path = ["a", "b"]
+    math = 2.567
+    sys.print(path.join(" ") + Text(math.round(2)))
+end

@@ -31,6 +31,8 @@ Not released: there is no tag or published release for this work yet.
 - `rand`: `rng.secret_bytes(n)` and `rng.secret_int(lo, hi)` come from the system only and fault (R811) on a fake; `hua check` warns when `main` can reach `rand.fake`.
 - `t.visible` gives the text as a terminal prints it. `fs.fake_links(routes, links)` is a fake file system with symbolic links, and a file's info has `.mode` (permission bits; 0 on Windows).
 - `clock.sleep` on macOS ends a long wait on time: the last 12 ms are a wait of their own.
+- A variable, parameter, pattern name or constant with the name of a module works: `path.join(" ")` on a list called `path` stopped the compiler with fault R803, and `math.round(2)` on a Float called `math` gave `2` for `2.57`. The same for a name `sys` outside `main`, and for `_unused_0` beside an inline rule with `_`.
+- Two names that were silently read as something else are errors: a parameter of an inline rule named like a choice variant or `Absent`, and a variable that holds a rule and is named like a data type or `Pass`, `Fail`, `Hold`, `Text`, `Int` and the like.
 - Screen readers can read `ui` windows: `u.control(role, name, value, state, x, y, w, h)` describes a drawn control, `u.controls_done()` publishes the list (UI Automation, NSAccessibility, AT-SPI), `u.fake_controls()` reads it in tests.
 - Input methods: `u.step` answers `compose:<caret>:<text>` while text is composed (commits stay `text:`), `u.ime_at(x, y, h)` places the candidate list, `u.fake_ime()` reads it back in tests. Real windows compose on Windows only so far.
 - macOS: files dropped on the main window arrive as `drop:<path>` events.

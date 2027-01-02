@@ -50,17 +50,20 @@ rule main(sys)
     sys.print(f"{t.len} {t[0..7].join(",")} {t[9001..t.len].join(",")} {texts(1, "!", -1)}")
 end
 EOF
+# the same with variables that have the name of the system handle, a module, a rule and a constant
+{ printf 'LIM = 3\n\nrule twice(n Int) Int\n    n * 2\nend\n\nrule rows(LIM Int) [[Int]]\n    sys = 1\n    twice = 5\n    path = 7\n    [\n'; items 2000 '"[" i ", sys, twice, path, LIM, twice(twice)]"'; printf '    ]\nend\n\nrule main(sys)\n    t = rows(4)\n    sys.print(f"{t.len} {t[1999]} {LIM}")\nend\n'; } >"$T/names.hua"
 want_const="100000 4999950000 77777"; want_map="100000 99999 0"; want_nested="30000 [29999, 30000, 30001]"; want_set="30000 true false"; want_records='100000 Row(id: 99999, name: "r99999")'
 want_mixed='2000 -1999 1999.25 false true 8 q"1999\'
 want_vars='9007 z,3,y,3,2!,!,2 0.25 3 3001!,!,6000 0.25 3,5,x,3 Fail("negative")'
-for p in const map nested set records mixed vars; do
+want_names='2000 [1999, 1, 5, 7, 4, 10] 3'
+for p in const map nested set records mixed vars names; do
   for v in typed boxed checked; do
     case $v in typed) set -- ;; boxed) set -- HUA_TYPED=0 ;; *) set -- HUA_VERIFY=1 ;; esac
     n=$((n+1)); env "$@" bin/hua build "$T/$p.hua" "$T/$p.c" >"$T/o" 2>&1 || bad "$p, $v: $(head -c 300 "$T/o")"
     l=$(longest "$T/$p.c"); [ "$l" -lt 4000 ] || bad "$p, $v: a C function of $l lines"
   done
   # items that differ only in their literals are rows of data, not a statement each
-  if [ $p != vars ]; then n=$((n+1)); bin/hua build "$T/$p.hua" "$T/$p.c" >/dev/null 2>&1; grep -q 'static const struct' "$T/$p.c" || bad "$p: no table of literals"; fi
+  if [ $p != vars ] && [ $p != names ]; then n=$((n+1)); bin/hua build "$T/$p.hua" "$T/$p.c" >/dev/null 2>&1; grep -q 'static const struct' "$T/$p.c" || bad "$p: no table of literals"; fi
   eval "want=\$want_$p"
   n=$((n+1)); timeout 300 sh hua.sh build "$T/$p.hua" -o "$T/$p" >"$T/o" 2>&1 || bad "$p does not build in 300 s: $(head -c 300 "$T/o")"
   got=$("$T/$p" 2>&1 | head -c 600); [ "$got" = "$want" ] || bad "$p: got $got, want $want"
