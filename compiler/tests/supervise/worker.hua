@@ -1,0 +1,56 @@
+// The worker of compiler/tests/supervise/run.sh, and its client. Modes: serve <addr> <dir> | deaf <dir> | ask <port> <line>
+use net
+use signal
+
+rule _note(files fs.Files, path Text, line Text)
+    _ = files.append(path, line + "\n")
+end
+
+rule _serve(n net.Net, stop signal.Watch, files fs.Files, addr Text, dir Text) fails Text
+    id = n.listen(addr).or_err("cannot listen")?
+    defer n.close(id)
+    _note(files, path.join(dir, "log"), "up")
+    while not stop.requested()
+        when n.accept(id, 50)
+            Fail(_) => Nothing
+            Pass(c) =>
+                got = n.read(c, 100, 2000).or(Bytes("")).as_text.or("")
+                if got.starts_with("die")
+                    _note(files, path.join(dir, "log"), "asked to die")
+                    _ = got.codes[got.len + 5]        // a fault (R803): nothing in the worker catches it
+                end
+                _ = n.write(c, "served " + got)
+                n.close(c)
+        end
+    end
+    _note(files, path.join(dir, "log"), "asked " + stop.reason())
+    Pass(Nothing)
+end
+
+// one request; prints what came back, or "closed"
+rule _ask(n net.Net, port Text, line Text) Text fails Text
+    c = n.connect("127.0.0.1:" + port, 10000).or_err("cannot connect")?
+    defer n.close(c)
+    n.write(c, line).or_err("cannot send")?
+    back = n.read(c, 100, 10000).or_err("no answer")?.as_text.or("")
+    if back == ""
+        return Pass("closed")
+    end
+    Pass(back)
+end
+
+rule main(sys) fails Text
+    mode = sys.args[0]
+    if mode == "serve"
+        _serve(sys.net, sys.signals, sys.files, sys.args[1], sys.args[2])?
+    else if mode == "ask"
+        sys.print(_ask(sys.net, sys.args[1], sys.args[2])?)
+    else
+        // "deaf": takes the stop request and goes on, so only a kill ends it
+        _ = sys.signals.requested()
+        _note(sys.files, path.join(sys.args[1], "log"), "deaf up")
+        while true
+            sys.clock.sleep(50)
+        end
+    end
+end

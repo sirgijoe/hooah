@@ -3220,6 +3220,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "proc.read_bytes" => return "I,I,I"
         "proc.state" => return "I"
         "proc.kill" => return "I"
+        "proc.ask_stop" => return "I,T"
         "proc.close" => return "I"
         "proc.read_line" => return "I"
         "proc.wait" => return "I"
@@ -3231,6 +3232,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "proc.close_input" => return "I"
         "net.listen" => return "T"
         "net.local_port" => return "I"
+        "net.share" => return "I"
         "net.accept" => return "I,I"
         "net.connect" => return "T,I"
         "net.connect_start" => return "T"
@@ -7763,7 +7765,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Bool!net.Error"
                     else if bt == "net.Net" and mname in ["local_port"]
                         ty = "Int"
-                    else if bt == "net.Net" and mname == "peer"
+                    else if bt == "net.Net" and mname in ["peer", "share"]
                         ty = "Text"
                     else if bt == "net.Net" and mname == "read"
                         ty = "Bytes!net.Error"
@@ -7948,6 +7950,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Nothing"
                     else if bt == "proc.Runner" and mname in ["poll", "state"] and args.len == 1
                         ty = "Text"
+                    else if bt == "proc.Runner" and mname == "ask_stop" and args.len == 2
+                        ty = "Nothing"
                     else if bt == "proc.Runner" and mname in ["kill", "close"] and args.len == 1
                         ty = "Nothing"
                     else if bt == "proc.Runner" and mname == "read_line" and args.len == 1
@@ -14932,6 +14936,7 @@ rule builtin_signatures() [Text]
         "`runner.read_bytes(id, max, ms)` -> `Bytes?`",
         "`runner.state(id)` -> `Text`",
         "`runner.kill(id)` -> `Nothing`",
+        "`runner.ask_stop(id, reason)` -> `Nothing`",
         "`runner.close(id)` -> `Nothing`",
         "`runner.write(id, data)` -> `Nothing fails Text`",
         "`runner.close_input(id)` -> `Nothing`",
@@ -14955,6 +14960,7 @@ rule builtin_signatures() [Text]
         "`n.udp_recv(sock, max, ms)` -> `net.Datagram fails net.Error`",
         "`n.wait([ids], ms)` -> `[Int]`",
         "`n.local_port(id)` -> `Int`",
+        "`n.share(listener)` -> `Text`",
         "`n.peer(id)` -> `Text`",
         "`n.close(id)` -> `Nothing`",
         "`local.fake()` -> `local.Local`",

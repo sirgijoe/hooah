@@ -1,0 +1,140 @@
+// supervise's own tests, on the fakes (no process is started). Real processes: compiler/tests/supervise. Run: hua test plugins/supervise/tests/all.hua
+use net
+use proc
+use signal
+use supervise
+use time
+
+rule _fake(code Int) proc.Runner
+    proc.fake({"srv a": "hello\n"}, {"srv a": code})
+end
+
+rule _words(events [supervise.Event]) [Text]
+    out = [Text]()
+    each e from events
+        out.add(supervise.event_text(e))
+    end
+    out
+end
+
+rule _spec() supervise.Spec
+    supervise.with_limit(supervise.with_delays(supervise.spec("srv", ["a"]), 100, 300), 3, 60000)
+end
+
+// what happens until the supervisor is done, one word per event
+rule _story(code Int) Text
+    clock = time.fake_clock(0)
+    t0 = clock.mono_ms()
+    stop = signal.fake()
+    run = _fake(code)
+    sup = supervise.start(_spec())
+    seen = [Text]()
+    turns = 0
+    while not sup.done and turns < 500
+        turns += 1
+        st = supervise.step(run, stop, clock, sup, 50)
+        sup = st.supervisor
+        if not st.output.is_empty
+            seen.add("out")
+        end
+        each e from st.events
+            seen.add(supervise.event_text(e))
+        end
+    end
+    f"{seen.join(", ")} -> {sup.code} at {clock.mono_ms() - t0}"
+end
+
+// a worker that ends well is not started again
+>> _story(0) == "started 1, out, exited 0 -> 0 at 0"
+
+// after a fault: 100 ms, 200 ms, 300 ms (the cap), then it gives up with the worker's code
+>> _story(3) == "started 1, out, exited 3, restart in 100, started 2, out, exited 3, restart in 200, started 3, out, exited 3, restart in 300, started 4, out, exited 3, gave up after 3 restarts -> 3 at 600"
+
+rule _stop_while_running(reason Text) Text
+    stop = signal.fake()
+    run = proc.fake({"srv a": "x\n"}, {"srv a": 0})
+    clock = time.fake_clock(0)
+    sup = supervise.start(_spec())
+    sup = supervise.step(run, stop, clock, sup, 50).supervisor
+    stop.trigger(reason)
+    st = supervise.step(run, stop, clock, sup, 50)
+    words = _words(st.events)
+    sup = st.supervisor
+    turns = 0
+    while not sup.done and turns < 50
+        turns += 1
+        more = supervise.step(run, stop, clock, sup, 50)
+        sup = more.supervisor
+        each e from more.events
+            words.add(supervise.event_text(e))
+        end
+    end
+    f"{words.join(", ")} -> {sup.code}"
+end
+
+// a stop request is passed to the worker, which is not started again
+>> _stop_while_running("SIGTERM") == "stopping SIGTERM, exited 0, stopped -> 0"
+>> _stop_while_running("SIGINT") == "stopping SIGINT, exited 0, stopped -> 0"
+
+// a stop while waiting to restart ends at once
+rule _stop_in_delay() Text
+    stop = signal.fake()
+    run = _fake(1)
+    clock = time.fake_clock(0)
+    t0 = clock.mono_ms()
+    sup = supervise.start(supervise.with_delays(supervise.spec("srv", ["a"]), 10000, 10000))
+    while not supervise.is_waiting(sup)
+        sup = supervise.step(run, stop, clock, sup, 50).supervisor
+    end
+    stop.trigger("SIGTERM")
+    st = supervise.step(run, stop, clock, sup, 50)
+    words = _words(st.events).join(", ")
+    f"{words} -> {st.supervisor.code} done={st.supervisor.done} at {clock.mono_ms() - t0}"
+end
+
+>> _stop_in_delay() == "stopped -> 1 done=true at 0"
+
+// a program that cannot be started counts as a fault
+rule _cannot_start() Text
+    clock = time.fake_clock(0)
+    sup = supervise.start(supervise.with_limit(supervise.with_delays(supervise.spec("nothing", [Text]()), 10, 10), 2, 60000))
+    run = proc.fake({"srv a": ""})
+    n = 0
+    while not sup.done and n < 100
+        n += 1
+        sup = supervise.step(run, signal.fake(), clock, sup, 5).supervisor
+    end
+    f"{sup.done} {sup.code != 0} {sup.restarts}"
+end
+
+>> _cannot_start() == "true true 2"
+
+// a worker that stayed up long enough starts the count again: with a limit of 1 it is restarted every time
+rule _stable() Int
+    clock = time.fake_clock(0)
+    sup = supervise.start(supervise.with_limit(supervise.with_delays(supervise.spec("srv", ["a"]), 10, 10), 1, 0))
+    run = _fake(2)
+    each i from 0..60
+        sup = supervise.step(run, signal.fake(), clock, sup, 5).supervisor
+    end
+    if sup.done
+        return -1
+    end
+    sup.restarts
+end
+
+>> _stable() == 1
+
+// the listening sockets a worker takes over are named in its environment
+rule _shared() Text
+    n = net.fake()
+    when n.listen("127.0.0.1:8080")
+        Fail(_) => return "no listen"
+        Pass(id) =>
+            defer n.close(id)
+            s = supervise.keep_listening(_spec(), n, id)
+            return s.listen_env
+    end
+end
+
+>> _shared() == "127.0.0.1:8080=0"

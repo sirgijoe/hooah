@@ -34,6 +34,7 @@ startsrv http; startsrv ec "$FX/ec.pem" "$FX/ec.key"; startsrv named "$FX/named.
 startsrv expired "$FX/expired.pem" "$FX/expired.key"; startsrv rogue "$FX/rogue.pem" "$FX/rogue.key"
 for n in http ec named expired rogue; do eval "p=\$PORT_$n"; [ -n "$p" ] || { bad "server $n did not start: $(tail -n 5 "$T/srv.$n.log")"; exit 1; }; done
 export SSL_CERT_FILE="$FX/ca.pem"
+unset HUA_SYSTEM_CA_FILE
 EC=$PORT_ec; HP=$PORT_http
 run() { timeout 60 "$T/driver" "$@" 2>&1; }
 SHA_HELLO=2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
@@ -140,6 +141,16 @@ expect "https through CONNECT" "status=200 ok=true len=5 sha256=$SHA_HELLO body=
 grep -q "^CONNECT localhost:$EC" "$T/proxy.log" && ok "the proxy saw CONNECT" || bad "the proxy did not see CONNECT"
 o=$(https_proxy="http://127.0.0.1:$PX" "$T/driver" get "https://localhost:$EC/text" 2>&1)   # NO_PROXY lists localhost: direct
 expect "no_proxy skips the proxy" "status=200 ok=true len=5" "$o"
+
+# 7 the system's certificate store (finish plan: system proxy and OS trust store). HUA_SYSTEM_CA_FILE says where it is, here a file of the test.
+cp "$FX/ca.pem" "$T/store.pem"
+o=$(SSL_CERT_FILE= HUA_SYSTEM_CA_FILE="$T/store.pem" run get "https://localhost:$EC/text"); expect "a root added to the system store is accepted" "status=200 ok=true len=5" "$o"
+o=$(SSL_CERT_FILE= HUA_SYSTEM_CA_FILE="$T/store.pem" run get "https://localhost:$PORT_rogue/text"); expect "a system store does not accept another CA" "error Tls https://localhost:$PORT_rogue/text certificate verification failed" "$o"
+o=$(SSL_CERT_FILE= HUA_SYSTEM_CA_FILE="$T/store.pem" run get "https://localhost:$PORT_named/text"); expect "a system store root still checks the host name" "error Tls https://localhost:$PORT_named/text certificate verification failed" "$o"
+o=$(SSL_CERT_FILE= HUA_SYSTEM_CA_FILE="$T/store.pem" run get "https://localhost:$PORT_expired/text"); expect "a system store root still checks the dates" "error Tls https://localhost:$PORT_expired/text certificate verification failed" "$o"
+o=$(HUA_SYSTEM_CA_FILE="$T/none.pem" run get "https://localhost:$EC/text"); expect "a named store that cannot be read fails" "error Failed https://localhost:$EC/text HUA_SYSTEM_CA_FILE names a file that cannot be read" "$o"
+o=$(NO_PROXY= no_proxy= SSL_CERT_FILE= HUA_SYSTEM_CA_FILE="$T/store.pem" https_proxy="http://127.0.0.1:$PX" run get "https://localhost:$EC/text")
+expect "a system store root through a proxy" "status=200 ok=true len=5" "$o"
 
 # 4 no curl is started
 mkdir "$T/emptybin"

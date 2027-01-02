@@ -1204,6 +1204,10 @@ pass	plugins/httpd/tests/deadline.hua	34 examples: 34 passed
 # idle.hua needs real sockets and is run by compiler/tests/l4; here it is only checked
 probe	plugins/httpd/tests/idle.hua
 probe	plugins/httpd/tests/slow_reader.hua
+# library plugin: supervise (a parent restarts a faulted worker; fakes only, real processes in compiler/tests/supervise)
+pass	plugins/supervise/tests/all.hua	8 examples: 8 passed
+probe	compiler/tests/supervise/parent.hua
+probe	compiler/tests/supervise/worker.hua
 # phase 5a small fixes: a variable keeps one type across `fails` results; fake sockets freed with the fake; fs.Files where fs.Read is wanted
 reject	compiler/tests/var_type_fails_result.hua	a variable keeps one type
 pass	compiler/tests/var_type_fails_result_ok.hua

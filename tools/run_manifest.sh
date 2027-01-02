@@ -23,7 +23,7 @@ $2
 EOF_ONE
   tmp=$(mktemp "${TMPDIR:-/tmp}/manifest.XXXXXX"); trap 'rm -f "$tmp" "$tmp.err"' EXIT
   fdir=$(dirname "$f")   # each fixture sees only its own shipped/ folder (the nearest one above a fixture that lives inside it)
-  case "$f" in compiler/tests/native_plugin/*.hua|compiler/tests/sqlite_plugin/*.hua|compiler/tests/secrets_plugin/*.hua|compiler/tests/crypto_plugin/*.hua|compiler/tests/os_plugins/*.hua|compiler/tests/win_names/*.hua|compiler/tests/batch2/*.hua|compiler/tests/rv_faults/native_*.hua|compiler/tests/m3_pinning_win/*.hua) HUA_PLUGIN_ROOT="$ROOT/plugins" ;; *) case "$fdir" in plugins/*|examples/*) HUA_PLUGIN_ROOT="$ROOT/plugins" ;; */shipped/*) HUA_PLUGIN_ROOT="$ROOT/${fdir%%/shipped/*}/shipped" ;; *) HUA_PLUGIN_ROOT="$ROOT/$fdir/shipped" ;; esac ;; esac
+  case "$f" in compiler/tests/native_plugin/*.hua|compiler/tests/sqlite_plugin/*.hua|compiler/tests/secrets_plugin/*.hua|compiler/tests/crypto_plugin/*.hua|compiler/tests/os_plugins/*.hua|compiler/tests/win_names/*.hua|compiler/tests/batch2/*.hua|compiler/tests/rv_faults/native_*.hua|compiler/tests/m3_pinning_win/*.hua|compiler/tests/supervise/*.hua) HUA_PLUGIN_ROOT="$ROOT/plugins" ;; *) case "$fdir" in plugins/*|examples/*) HUA_PLUGIN_ROOT="$ROOT/plugins" ;; */shipped/*) HUA_PLUGIN_ROOT="$ROOT/${fdir%%/shipped/*}/shipped" ;; *) HUA_PLUGIN_ROOT="$ROOT/$fdir/shipped" ;; esac ;; esac
   export HUA_PLUGIN_ROOT
   case "$cls" in
     pass)

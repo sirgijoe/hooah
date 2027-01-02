@@ -1,0 +1,38 @@
+// The supervisor of compiler/tests/supervise/run.sh. Args: serve <worker> <dir> | deaf <worker> <dir>
+use proc
+use signal
+use time
+use supervise
+
+rule _loop(run proc.Runner, stop signal.Watch, clock time.Clock, out io.Out, spec supervise.Spec) Int
+    sup = supervise.start(spec)
+    while not sup.done
+        t = supervise.step(run, stop, clock, sup, 100)
+        sup = t.supervisor
+        out.write_bytes(t.output)
+        each e from t.events
+            out.warn("supervise: " + supervise.event_text(e))
+        end
+    end
+    sup.code
+end
+
+rule main(sys) fails Text
+    mode = sys.args[0]
+    worker = sys.args[1]
+    stop = sys.signals
+    if mode == "serve"
+        addr = "127.0.0.1:0"     // the worker asks for the same text and gets this socket
+        id = sys.net.listen(addr).or_err("cannot listen")?
+        defer sys.net.close(id)
+        spec = supervise.with_limit(supervise.with_delays(supervise.spec(worker, ["serve", addr, sys.args[2]]), 200, 1000), 5, 60000)
+        spec = supervise.keep_listening(spec, sys.net, id)
+        sys.print(f"port {sys.net.local_port(id)}")
+        code = _loop(sys.proc, stop, sys.clock, sys.out, spec)
+        sys.exit(code)
+    else
+        spec = supervise.with_grace(supervise.spec(worker, ["deaf", sys.args[2]]), 500)
+        code = _loop(sys.proc, stop, sys.clock, sys.out, spec)
+        sys.exit(code)
+    end
+end

@@ -1,0 +1,200 @@
+// supervise: a parent that runs a worker program and starts it again after a fault. A fault ends the whole worker (nothing catches it
+// inside), so the restart is the recovery. The delay grows with each restart and there is a limit; a stop request is passed on.
+// `step` is one turn of the loop; your program writes the loop (it has the output, which a plugin has not). Tests use proc.fake, signal.fake and time.fake_clock.
+use net
+use proc
+use signal
+use time
+
+data Spec
+    program Text
+    args [Text]
+    cwd Text
+    first_delay_ms Int
+    max_delay_ms Int
+    max_restarts Int
+    stable_ms Int
+    grace_ms Int
+    listen_env Text
+end
+
+data Supervisor
+    spec Spec
+    id Int              // the running worker, 0 when none runs
+    attempt Int         // workers started (or tried) so far
+    restarts Int        // restarts in a row
+    since_ms Int        // when the worker was started
+    wake_ms Int         // when the next one is due
+    stop_ms Int         // when the worker was asked to stop
+    stopping Bool
+    done Bool
+    code Int            // the last worker's exit code, 137 when it was killed, 127 when it could not be started
+end
+
+choice Event
+    Started(attempt Int)
+    CannotStart(why Text)
+    Exited(code Int)
+    Restarting(delay_ms Int)
+    GaveUp(restarts Int)
+    Stopping(reason Text)
+    Killed(after_ms Int)
+    Stopped
+end
+
+data Step
+    supervisor Supervisor
+    output Bytes
+    events [Event]
+end
+
+// Delays 100 ms doubling to 30 s, 10 restarts in a row, the count starts again after 60 s up, 10 s to stop.
+rule spec(program Text, args [Text]) Spec
+    Spec(program, args, ".", 100, 30000, 10, 60000, 10000, "")
+end
+
+rule with_cwd(s Spec, cwd Text) Spec
+    Spec(s.program, s.args, cwd, s.first_delay_ms, s.max_delay_ms, s.max_restarts, s.stable_ms, s.grace_ms, s.listen_env)
+end
+
+rule with_delays(s Spec, first_ms Int, max_ms Int) Spec
+    Spec(s.program, s.args, s.cwd, first_ms, max_ms, s.max_restarts, s.stable_ms, s.grace_ms, s.listen_env)
+end
+
+rule with_limit(s Spec, max_restarts Int, stable_ms Int) Spec
+    Spec(s.program, s.args, s.cwd, s.first_delay_ms, s.max_delay_ms, max_restarts, stable_ms, s.grace_ms, s.listen_env)
+end
+
+rule with_grace(s Spec, grace_ms Int) Spec
+    Spec(s.program, s.args, s.cwd, s.first_delay_ms, s.max_delay_ms, s.max_restarts, s.stable_ms, grace_ms, s.listen_env)
+end
+
+// The parent keeps the port of `listener` (from n.listen) open; a worker that listens on the same address text takes it over.
+rule keep_listening(s Spec, n net.Net, listener Int) Spec
+    token = n.share(listener)
+    if token == ""
+        return s
+    end
+    env = token
+    if s.listen_env != ""
+        env = s.listen_env + ";" + token
+    end
+    Spec(s.program, s.args, s.cwd, s.first_delay_ms, s.max_delay_ms, s.max_restarts, s.stable_ms, s.grace_ms, env)
+end
+
+rule start(s Spec) Supervisor
+    Supervisor(s, 0, 0, 0, 0, 0, 0, false, false, 0)
+end
+
+// true between a fault and the restart
+rule is_waiting(v Supervisor) Bool
+    v.id == 0 and v.attempt > 0 and not v.done
+end
+
+rule event_text(e Event) Text
+    when e
+        Started(n) => f"started {n}"
+        CannotStart(why) => f"cannot start: {why}"
+        Exited(code) => f"exited {code}"
+        Restarting(ms) => f"restart in {ms}"
+        GaveUp(n) => f"gave up after {n} restarts"
+        Stopping(reason) => f"stopping {reason}"
+        Killed(ms) => f"killed after {ms} ms"
+        Stopped => "stopped"
+    end
+end
+
+rule _with(v Supervisor, id Int, attempt Int, restarts Int, since Int, wake Int, done Bool, code Int) Supervisor
+    Supervisor(v.spec, id, attempt, restarts, since, wake, v.stop_ms, v.stopping, done, code)
+end
+
+// what follows the end of a worker that was not asked to stop
+rule _after(v Supervisor, code Int, now Int, before [Event]) Step
+    events = before
+    if code == 0
+        return Step(_with(v, 0, v.attempt, v.restarts, v.since_ms, 0, true, 0), Bytes(""), events)
+    end
+    restarts = v.restarts
+    if now - v.since_ms >= v.spec.stable_ms
+        restarts = 0
+    end
+    if restarts >= v.spec.max_restarts
+        events.add(GaveUp(restarts))
+        return Step(_with(v, 0, v.attempt, restarts, v.since_ms, 0, true, code), Bytes(""), events)
+    end
+    delay = v.spec.first_delay_ms
+    each i from 0..restarts
+        if delay < v.spec.max_delay_ms
+            delay = delay * 2
+        end
+    end
+    if delay > v.spec.max_delay_ms
+        delay = v.spec.max_delay_ms
+    end
+    events.add(Restarting(delay))
+    Step(_with(v, 0, v.attempt, restarts + 1, v.since_ms, now + delay, false, code), Bytes(""), events)
+end
+
+// One turn: starts the worker when one is due, waits up to `ms` for its output or end, and passes a stop request on.
+rule step(run proc.Runner, stop signal.Watch, clock time.Clock, sup Supervisor, ms Int) Step
+    v = sup
+    events = [Event]()
+    if v.done
+        return Step(v, Bytes(""), events)
+    end
+    if stop.requested() and not v.stopping
+        if v.id == 0
+            events.add(Stopped)
+            return Step(_with(v, 0, v.attempt, v.restarts, v.since_ms, 0, true, v.code), Bytes(""), events)
+        end
+        reason = stop.reason()
+        run.ask_stop(v.id, reason)
+        events.add(Stopping(reason))
+        v = Supervisor(v.spec, v.id, v.attempt, v.restarts, v.since_ms, v.wake_ms, clock.mono_ms(), true, false, v.code)
+    end
+    if v.id == 0
+        now = clock.mono_ms()
+        if now < v.wake_ms
+            left = v.wake_ms - now
+            if left > ms
+                left = ms
+            end
+            clock.sleep(left)
+            return Step(v, Bytes(""), events)
+        end
+        user_run = run
+        if v.spec.listen_env != ""
+            user_run = run.with_env({"HUA_LISTEN": v.spec.listen_env})
+        end
+        id = user_run.start(v.spec.program, v.spec.args, v.spec.cwd)
+        attempt = v.attempt + 1
+        v = _with(v, id, attempt, v.restarts, now, 0, false, v.code)
+        if id == 0
+            events.add(CannotStart(run.state(0)))
+            return _after(v, 127, now, events)
+        end
+        events.add(Started(attempt))
+        return Step(v, Bytes(""), events)
+    end
+    when run.read_bytes(v.id, 65536, ms)
+        Hold(got) =>
+            if v.stopping and clock.mono_ms() - v.stop_ms >= v.spec.grace_ms and run.state(v.id) == "running"
+                run.kill(v.id)
+                events.add(Killed(v.spec.grace_ms))
+            end
+            return Step(v, got, events)
+        Absent =>
+            state = run.state(v.id)
+            code = 137
+            if state.starts_with("done:")
+                code = Int(state[5..state.len]).or(1)
+            end
+            run.close(v.id)
+            events.add(Exited(code))
+            if v.stopping
+                events.add(Stopped)
+                return Step(_with(v, 0, v.attempt, v.restarts, v.since_ms, 0, true, code), Bytes(""), events)
+            end
+            return _after(v, code, clock.mono_ms(), events)
+    end
+end

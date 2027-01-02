@@ -13,6 +13,8 @@ All notable changes to Hooah are documented in this file.
 - A value whose type the compiler does not know is a compile error where an operator, an index, a slice, a field, a method, a loop or `when` uses it. An empty `[]`, `{}` or `Absent` takes its type from the place it goes to.
 - `proc.Runner.run(cmd)` is now `run_shell(cmd)`; the error for `.run` names `.run_shell` and `.run_args`.
 - `u.clip_get()` now returns `Text?` (`Hold("")` when the clipboard is empty, `Absent` when it cannot be read: another program keeps it, or it holds no text).
+- `http` on Linux and macOS trusts the system's certificate store (the built-in Mozilla roots only where there is none), so a locally added root works; `SSL_CERT_FILE` still adds to it. macOS and Windows use the system's proxy settings; Windows also reads `http_proxy`, `https_proxy` and `no_proxy`.
+- `plugins/supervise`: a parent restarts a faulted worker with a growing delay and a limit, passes stop requests on and keeps the listening port (`runner.ask_stop`, `n.share`).
 - Generic records: `data Box<T>`, `data Pair<A, B>`, `data Tree<T>` with `kids [Tree<T>]`. The arguments give the types (`Box(42)`) or you write them (`Box<[Int]>([])`).
 - No fixed limit on open sockets, running and adopted programs, HTTP streams, background jobs, windows, nested clip areas and the length of a drawn line of text.
 - `ui` text takes characters the bundled Inter font lacks from the fonts of the system; only what no font has is drawn as a box.

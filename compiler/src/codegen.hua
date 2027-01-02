@@ -5694,7 +5694,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         end
                     end
                     if ctx.prog.exprs[base_id].ty == "net.Net"
-                        if mname in ["listen", "local_port", "peer", "close", "udp_bind", "connect_start"] and args.len == 1
+                        if mname in ["listen", "local_port", "share", "peer", "close", "udp_bind", "connect_start"] and args.len == 1
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])})"
                         end
                         if mname in ["accept", "connect", "write", "wait", "connect_poll"] and args.len == 2
@@ -5967,6 +5967,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if mname == "start" and args.len == 3 and ctx.prog.exprs[base_id].ty == "proc.Runner"
                         return f"hua_proc_start({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
+                    end
+                    if mname == "ask_stop" and args.len == 2 and ctx.prog.exprs[base_id].ty == "proc.Runner"
+                        return f"hua_proc_ask_stop({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                     end
                     if mname in ["poll", "state", "kill", "close", "read_line", "wait"] and args.len == 1 and ctx.prog.exprs[base_id].ty == "proc.Runner"
                         return f"hua_proc_{mname}({be}, {_emit_expr(ctx, args[0])})"

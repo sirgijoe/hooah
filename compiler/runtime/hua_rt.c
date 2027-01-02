@@ -15223,6 +15223,31 @@ HuaVal hua_proc_kill(HuaVal cap, HuaVal id) {
     return hua_nothing();
 }
 
+/* runner.ask_stop(id, reason): asks the program to end, as a stop request would (signal.Watch in it sees it); it may go on. SIGINT for
+   the reasons of Ctrl-C, SIGTERM for the others, to the program and what it started. Windows: the event the program made in sig_install;
+   a program without one is ended at once, as Ctrl-Break ends it. A fake ends with its code. */
+HuaVal hua_proc_ask_stop(HuaVal cap, HuaVal id, HuaVal reason) {
+    (void)cap;
+    PsSlot* s = ps_get(id);
+    if (!s || s->adopted) return hua_nothing();
+    if (s->fake) { if (s->state == 0) { s->state = 1; s->code = s->fakecode; } return hua_nothing(); }
+    ps_pump(s);
+    if (s->state != 0) return hua_nothing();
+#ifdef _WIN32
+    (void)reason;
+    wchar_t nm[64];
+    swprintf(nm, 64, L"Local\\hua-stop-%lu", (unsigned long)GetProcessId(s->proc));
+    HANDLE ev = OpenEventW(EVENT_MODIFY_STATE, FALSE, nm);
+    if (ev) { SetEvent(ev); CloseHandle(ev); }
+    else ps_stop(s);
+#else
+    const char* r = (reason.tag == HUA_TEXT && reason.as.t) ? reason.as.t : "";
+    int sig = (!strcmp(r, "SIGINT") || !strcmp(r, "CTRL_C")) ? SIGINT : SIGTERM;
+    if (kill(-s->pid, sig) != 0) kill(s->pid, sig);
+#endif
+    return hua_nothing();
+}
+
 HuaVal hua_proc_close(HuaVal cap, HuaVal id) {
     (void)cap;
     PsSlot* s = ps_get(id);
@@ -15414,11 +15439,24 @@ static void ev_wake_make(void) {   /* before the first thread or signal that may
 #endif
 }
 
+#ifdef _WIN32
+/* runner.ask_stop of the program that started this one sets the event; it counts as SIGTERM. */
+static DWORD WINAPI sig_asked(void* ev) {
+    if (WaitForSingleObject((HANDLE)ev, INFINITE) == WAIT_OBJECT_0 && !g_sig_which) { g_sig_which = 2; ev_wake(); }
+    return 0;
+}
+#endif
+
 static void sig_install(void) {
     if (g_sig_installed) return;
     g_sig_installed = true;
 #ifdef _WIN32
     SetConsoleCtrlHandler(sig_ctrl, TRUE);
+    wchar_t nm[64];
+    swprintf(nm, 64, L"Local\\hua-stop-%lu", (unsigned long)GetCurrentProcessId());
+    HANDLE ev = CreateEventW(NULL, TRUE, FALSE, nm);
+    HANDLE th = ev ? CreateThread(NULL, 0, sig_asked, ev, 0, NULL) : NULL;
+    if (th) CloseHandle(th);
 #else
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
@@ -16164,6 +16202,7 @@ typedef struct {
     NsDgram *dq, *dq_tail;                    /* fake UDP socket: datagrams waiting */
     bool pending;                             /* connect_start: not connected yet */
     struct addrinfo *ai0, *ai;                /* the addresses of that name, and the next one to try */
+    char asked[108];                          /* listener: the address as the program wrote it */
 } NsSlot;
 static NsSlot** g_ns = NULL;
 static int g_ns_cap = 0;
@@ -16456,6 +16495,51 @@ HuaVal hua_net_fake(void) {
     return v;
 }
 
+/* The socket HUA_LISTEN ("address=number;...") hands down for `addr`, as n.share of the parent wrote it; NS_INVALID when there is none,
+   or when what is there is not a listening TCP socket on that port (a stale variable), or is in use already. */
+static ns_sock ns_inherited(const char* addr, int port) {
+    const char* p = getenv("HUA_LISTEN");
+    size_t al = strlen(addr);
+    for (; p && *p; p = strchr(p, ';'), p = p ? p + 1 : NULL) {
+        if (strncmp(p, addr, al) != 0 || p[al] != '=') continue;
+        ns_sock sock = (ns_sock)strtoull(p + al + 1, NULL, 10);
+        struct sockaddr_storage ss;
+        socklen_t sl = sizeof ss;
+        int type = 0, on = 0;
+        socklen_t tl = sizeof type, ol = sizeof on;
+        if (getsockopt(sock, SOL_SOCKET, SO_TYPE, (char*)&type, &tl) != 0 || type != SOCK_STREAM) return NS_INVALID;
+        if (getsockname(sock, (struct sockaddr*)&ss, &sl) != 0) return NS_INVALID;
+        int at = ss.ss_family == AF_INET ? ntohs(((struct sockaddr_in*)&ss)->sin_port)
+               : ss.ss_family == AF_INET6 ? ntohs(((struct sockaddr_in6*)&ss)->sin6_port) : -1;
+        if (at < 0 || (port != 0 && at != port)) return NS_INVALID;
+#ifdef SO_ACCEPTCONN
+        if (getsockopt(sock, SOL_SOCKET, SO_ACCEPTCONN, (char*)&on, &ol) == 0 && !on) return NS_INVALID;
+#endif
+        for (int i = 0; i < g_ns_cap; i++) if (g_ns[i]->used && !g_ns[i]->fake && g_ns[i]->sock == sock) return NS_INVALID;
+        return sock;
+    }
+    return NS_INVALID;
+}
+
+/* n.share(listener): lets programs started from now on take the listening socket over, and gives the text for their HUA_LISTEN; "" for
+   what is not a listener of sys.net. A fake gives "address=0". */
+HuaVal hua_net_share(HuaVal cap, HuaVal id) {
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s || s->kind != 1 || s->local || strchr(s->asked, ';')) return hua_text("");
+    unsigned long long h = 0;
+    if (!s->fake) {
+#ifdef _WIN32
+        if (!SetHandleInformation((HANDLE)s->sock, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) return hua_text("");
+#else
+        if (fcntl(s->sock, F_SETFD, 0) != 0) return hua_text("");
+#endif
+        h = (unsigned long long)s->sock;
+    }
+    char out[160];
+    snprintf(out, sizeof out, "%s=%llu", s->asked, h);
+    return hua_text(out);
+}
+
 HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
     const char* a = ns_addr_text(addr);
     char host[100]; int port = 0;
@@ -16469,9 +16553,24 @@ HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
         int sl = ns_alloc(true, w, 1);
         if (sl < 0) return NS_FAILED(a, NS_FULL);
         strcpy(g_ns[sl]->name, nm);
+        snprintf(g_ns[sl]->asked, sizeof g_ns[sl]->asked, "%s", a);
         return hua_pass(hua_int(ns_id_of(sl)));
     }
     ns_init();
+    {
+        ns_sock had = ns_inherited(a, port);
+        int hs = had != NS_INVALID ? ns_alloc(false, 0, 1) : -1;
+        if (hs >= 0) {
+            struct sockaddr_storage ss;
+            socklen_t ssl_ = sizeof ss;
+            if (getsockname(had, (struct sockaddr*)&ss, &ssl_) == 0) g_ns[hs]->family = ss.ss_family;
+            ns_tune(had);
+            g_ns[hs]->sock = had;
+            ns_sockname(g_ns[hs], false);
+            snprintf(g_ns[hs]->asked, sizeof g_ns[hs]->asked, "%s", a);
+            return hua_pass(hua_int(ns_id_of(hs)));
+        }
+    }
     struct addrinfo* res = NULL;
     char why[160];
     if (ns_resolve(host, port, SOCK_STREAM, true, &res, why, sizeof why) != 0) return NS_UNREACHABLE(a, why);
@@ -16498,6 +16597,7 @@ HuaVal hua_net_listen(HuaVal cap, HuaVal addr) {
     ns_tune(sock);
     g_ns[sl]->sock = sock;
     ns_sockname(g_ns[sl], false);
+    snprintf(g_ns[sl]->asked, sizeof g_ns[sl]->asked, "%s", a);
     if (!g_ns[sl]->name[0]) snprintf(g_ns[sl]->name, sizeof g_ns[sl]->name, "%s", a);
     return hua_pass(hua_int(ns_id_of(sl)));
 }
@@ -22817,6 +22917,95 @@ static const char* hc_location(const HcTarget* t, const char* loc, HcTarget* nt)
     return NULL;
 }
 
+/* ---- the proxy of a request, from the environment (http_proxy, https_proxy, all_proxy, no_proxy; either case). Stack only: the worker
+   thread of a Windows stream runs it. */
+static const char* hc_env2(const char* a, const char* b) {
+    const char* v = getenv(a);
+    if (v && v[0]) return v;
+    v = getenv(b);
+    return (v && v[0]) ? v : NULL;
+}
+
+static int hc_no_proxy(const char* host) {
+    const char* np = hc_env2("no_proxy", "NO_PROXY");
+    if (!np) return 0;
+    size_t hl = strlen(host);
+    const char* p = np;
+    while (*p) {
+        while (*p == ' ' || *p == ',') p++;
+        const char* e = p;
+        while (*e && *e != ',' && *e != ' ') e++;
+        size_t n = (size_t)(e - p);
+        if (n == 1 && *p == '*') return 1;
+        if (n > 0) {
+            const char* q = p; size_t qn = n;
+            if (*q == '.') { q++; qn--; }
+            if (qn > 0 && hl >= qn && hc_ieq_n(host + hl - qn, q, qn) && (hl == qn || host[hl - qn - 1] == '.' || n != qn)) return 1;
+        }
+        p = e;
+    }
+    return 0;
+}
+
+typedef struct { char host[256]; int port; char user[512]; } HcProxy;   /* user: "name:password" of the proxy's url, percent-decoded */
+
+/* 1: `pv` ("[http://][user[:password]@]host[:port]") is a proxy this client can use; 0: go direct (also the other kinds of proxy) */
+static int hc_proxy_parse(const char* pv, HcProxy* out) {
+    const char* p = pv;
+    const char* sch = strstr(pv, "://");
+    memset(out, 0, sizeof *out);
+    out->port = 80;
+    if (sch) {
+        if (sch - pv != 4 || !hc_ieq_n(pv, "http", 4)) return 0;
+        p = sch + 3;
+    }
+    const char* end = p + strcspn(p, "/?#");
+    const char* at = NULL;
+    for (const char* q = p; q < end; q++) if (*q == '@') at = q;
+    if (at) {
+        size_t o = 0;
+        for (const char* q = p; q < at && o + 1 < sizeof out->user; q++) {
+            if (*q == '%' && q + 2 < at && isxdigit((unsigned char)q[1]) && isxdigit((unsigned char)q[2])) {
+                char h[3] = { q[1], q[2], 0 };
+                out->user[o++] = (char)strtol(h, NULL, 16);
+                q += 2;
+            } else out->user[o++] = *q;
+        }
+        p = at + 1;
+    }
+    const char* he;
+    const char* colon = NULL;
+    if (*p == '[') {
+        p++;
+        he = (const char*)memchr(p, ']', (size_t)(end - p));
+        if (!he) return 0;
+        if (he + 1 < end && he[1] == ':') colon = he + 1;
+    } else {
+        for (he = p; he < end && *he != ':'; he++) {}
+        if (he < end) colon = he;
+    }
+    if (he == p || (size_t)(he - p) >= sizeof out->host) return 0;
+    memcpy(out->host, p, (size_t)(he - p));
+    if (colon && colon + 1 < end) {
+        long v = 0;
+        for (const char* q = colon + 1; q < end; q++) {
+            if (*q < '0' || *q > '9' || (v = v * 10 + (*q - '0')) > 65535) return 0;
+        }
+        if (v == 0) return 0;
+        out->port = (int)v;
+    }
+    return 1;
+}
+
+/* What the environment says for a request to `host`: 1 use *out, 0 it names a proxy but this request goes direct, -1 it says nothing. */
+static int hc_env_proxy(int https, const char* host, HcProxy* out) {
+    const char* pv = https ? hc_env2("https_proxy", "HTTPS_PROXY") : hc_env2("http_proxy", "HTTP_PROXY");
+    if (!pv) pv = hc_env2("all_proxy", "ALL_PROXY");
+    if (hc_no_proxy(host)) return 0;
+    if (!pv) return -1;
+    return hc_proxy_parse(pv, out);
+}
+
 #ifdef _WIN32
 /* WinHTTP error numbers -> the http.Error cases. */
 static HuaVal http_win_error(HuaVal url, DWORD e) {
@@ -22897,6 +23086,218 @@ typedef struct {
     int failed; int ekind; char ewhy[300];
 } HttpC;
 
+#ifdef __APPLE__
+/* ---- macOS: the proxy and certificate settings of the system, through CoreFoundation, CFNetwork and Security, opened at run time.
+   UNTESTED-MAC: written without a Mac at hand. */
+#include <dlfcn.h>
+typedef const void* McRef;
+typedef struct {
+    int ok;
+    void (*release)(McRef);
+    long (*count)(McRef);
+    McRef (*at)(McRef, long);
+    McRef (*get)(McRef, McRef);
+    unsigned char (*num)(McRef, long, void*);
+    unsigned char (*cstr)(McRef, char*, long, unsigned);
+    McRef (*str)(McRef, const char*, unsigned);
+    unsigned char (*equal)(McRef, McRef);
+    const uint8_t* (*bytes)(McRef);
+    long (*len)(McRef);
+    McRef (*proxies)(McRef);
+    int (*anchors)(McRef*);
+    int (*trusted)(int, McRef*);
+    int (*settings)(McRef, int, McRef*);
+    McRef (*der)(McRef, McRef);
+    McRef (*policy_props)(McRef);
+    const McRef* oid_key;
+    const McRef* ssl_oid;
+} McApi;
+
+static const McApi* mc_api(void) {
+    static McApi a;
+    static int done = 0;
+    if (done) return a.ok ? &a : NULL;
+    done = 1;
+    void* cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", RTLD_NOW);
+    void* net = dlopen("/System/Library/Frameworks/CFNetwork.framework/CFNetwork", RTLD_NOW);
+    void* sec = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW);
+    if (!cf || !net || !sec) return NULL;
+    int all = 1;
+#define MC(field, lib, name) do { *(void**)&a.field = dlsym(lib, name); if (!a.field) all = 0; } while (0)
+    MC(release, cf, "CFRelease");
+    MC(count, cf, "CFArrayGetCount");
+    MC(at, cf, "CFArrayGetValueAtIndex");
+    MC(get, cf, "CFDictionaryGetValue");
+    MC(num, cf, "CFNumberGetValue");
+    MC(cstr, cf, "CFStringGetCString");
+    MC(str, cf, "CFStringCreateWithCString");
+    MC(equal, cf, "CFEqual");
+    MC(bytes, cf, "CFDataGetBytePtr");
+    MC(len, cf, "CFDataGetLength");
+    MC(proxies, net, "CFNetworkCopySystemProxySettings");
+    MC(anchors, sec, "SecTrustCopyAnchorCertificates");
+    MC(trusted, sec, "SecTrustSettingsCopyCertificates");
+    MC(settings, sec, "SecTrustSettingsCopyTrustSettings");
+    MC(der, sec, "SecCertificateCopyData");
+    MC(policy_props, sec, "SecPolicyCopyProperties");
+    MC(oid_key, sec, "kSecPolicyOid");
+    MC(ssl_oid, sec, "kSecPolicyAppleSSL");
+#undef MC
+    a.ok = all;
+    return all ? &a : NULL;
+}
+
+#define MC_UTF8 0x08000100u
+static McRef mc_get(const McApi* a, McRef dict, const char* key) {
+    McRef k = a->str(NULL, key, MC_UTF8);
+    McRef v = k ? a->get(dict, k) : NULL;
+    if (k) a->release(k);
+    return v;
+}
+static int mc_int(const McApi* a, McRef dict, const char* key, int dflt) {
+    McRef v = mc_get(a, dict, key);
+    int out = dflt;
+    if (v) a->num(v, 9 /* kCFNumberIntType */, &out);
+    return out;
+}
+
+/* an entry of the system's list of hosts that need no proxy: a name, with `*` for any run of characters */
+static int mc_glob(const char* pat, const char* s) {
+    if (*pat == '*') return mc_glob(pat + 1, s) || (*s && mc_glob(pat, s + 1));
+    if (!*pat) return !*s;
+    return *s && tolower((unsigned char)*pat) == tolower((unsigned char)*s) && mc_glob(pat + 1, s + 1);
+}
+
+/* the proxy of the system settings (manual HTTP and HTTPS proxy; not a PAC file): 1 use *out, else go direct */
+static int hc_mac_proxy(int https, const char* host, HcProxy* out) {
+    const McApi* a = mc_api();
+    if (!a || !strcmp(host, "localhost") || !strncmp(host, "127.", 4) || !strcmp(host, "::1")) return 0;
+    McRef d = a->proxies(NULL);
+    if (!d) return 0;
+    int use = 0;
+    McRef ph = mc_get(a, d, https ? "HTTPSProxy" : "HTTPProxy");
+    memset(out, 0, sizeof *out);
+    if (mc_int(a, d, https ? "HTTPSEnable" : "HTTPEnable", 0) && ph && a->cstr(ph, out->host, (long)sizeof out->host, MC_UTF8) && out->host[0]) {
+        out->port = mc_int(a, d, https ? "HTTPSPort" : "HTTPPort", 80);
+        use = 1;
+        if (mc_int(a, d, "ExcludeSimpleHostnames", 0) && !strchr(host, '.') && !strchr(host, ':')) use = 0;
+        McRef ex = mc_get(a, d, "ExceptionsList");
+        for (long i = 0; use && ex && i < a->count(ex); i++) {
+            char pat[256];
+            if (a->cstr(a->at(ex, i), pat, (long)sizeof pat, MC_UTF8) && mc_glob(pat, host)) use = 0;
+        }
+    }
+    a->release(d);
+    return use;
+}
+
+/* What the trust settings of one domain say about a certificate as a root for TLS servers: 1 trusted, -1 denied, 0 nothing. A trust that
+   is limited in a way this client cannot follow (to a host name, a program, a key use) counts as nothing; a denial always counts. */
+static int mc_says(const McApi* a, McRef cert, int domain) {
+    McRef set = NULL;
+    if (a->settings(cert, domain, &set) != 0 || !set) return 0;
+    long n = a->count(set);
+    int says = n == 0;   /* an empty list means: always trust */
+    for (long i = 0; i < n; i++) {
+        McRef e = a->at(set, i);
+        int result = mc_int(a, e, "kSecTrustSettingsResult", 1);
+        if (result == 3) { says = -1; break; }
+        if (result != 1 && result != 2) continue;
+        if (mc_get(a, e, "kSecTrustSettingsPolicyString") || mc_get(a, e, "kSecTrustSettingsApplication")
+            || mc_get(a, e, "kSecTrustSettingsKeyUsage") || mc_get(a, e, "kSecTrustSettingsAllowedError")) continue;
+        McRef pol = mc_get(a, e, "kSecTrustSettingsPolicy");
+        if (pol) {
+            McRef props = a->policy_props(pol);
+            McRef oid = props ? a->get(props, *a->oid_key) : NULL;
+            int ssl = oid && a->equal(oid, *a->ssl_oid);
+            if (props) a->release(props);
+            if (!ssl) continue;
+        }
+        says = 1;
+    }
+    a->release(set);
+    return says;
+}
+
+static void mc_pem(const McApi* a, McRef cert, SB* out) {
+    static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    McRef d = a->der(NULL, cert);
+    if (!d) return;
+    const uint8_t* p = a->bytes(d);
+    size_t n = (size_t)a->len(d);
+    sb_str(out, "-----BEGIN CERTIFICATE-----\n");
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (uint32_t)(i + 1 < n ? p[i + 1] : 0) << 8 | (uint32_t)(i + 2 < n ? p[i + 2] : 0);
+        char q[4] = { T[v >> 18], T[v >> 12 & 63], i + 1 < n ? T[v >> 6 & 63] : '=', i + 2 < n ? T[v & 63] : '=' };
+        sb_append(out, q, 4);
+        if (i % 48 == 45 || i + 3 >= n) sb_append(out, "\n", 1);
+    }
+    sb_str(out, "-----END CERTIFICATE-----\n");
+    a->release(d);
+}
+
+/* The system's roots plus those the user or an administrator added, less those either of them denied (the user's word goes before the
+   administrator's). 0: the system gave none, so the built-in set is used. */
+static int hc_mac_roots(SB* out) {
+    const McApi* a = mc_api();
+    if (!a) return 0;
+    McRef sys = NULL, user = NULL, admin = NULL;
+    if (a->anchors(&sys) != 0) sys = NULL;
+    if (a->trusted(0, &user) != 0) user = NULL;
+    if (a->trusted(1, &admin) != 0) admin = NULL;
+    McRef lists[3] = { sys, user, admin };
+    int added = 0;
+    for (int l = 0; l < 3; l++) {
+        for (long i = 0; lists[l] && i < a->count(lists[l]); i++) {
+            McRef cert = a->at(lists[l], i);
+            int says = mc_says(a, cert, 0);
+            if (!says) says = mc_says(a, cert, 1);
+            if (says < 0 || (l > 0 && says == 0)) continue;
+            mc_pem(a, cert, out);
+            added++;
+        }
+    }
+    for (int l = 0; l < 3; l++) if (lists[l]) a->release(lists[l]);
+    return added > 0;
+}
+#endif
+
+/* ---- the trusted roots of https: those of the system's store, or the set built into the program when the system has none; and with
+   them the PEM file SSL_CERT_FILE names. The checks themselves are the same whatever the source. */
+#define HC_CA_MAX (16u * 1024 * 1024)
+
+static int hc_add_file(SB* out, const char* path) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return 0;
+    char tmp[8192];
+    size_t got, all = 0;
+    while (all < HC_CA_MAX && (got = fread(tmp, 1, sizeof tmp, f)) > 0) { sb_append(out, tmp, got); all += got; }
+    fclose(f);
+    sb_append(out, "\n", 1);
+    return 1;
+}
+
+/* NULL, or why there are no roots to go by */
+static const char* hc_roots(SB* out, const uint8_t* built_in, size_t n) {
+    const char* cf = getenv("SSL_CERT_FILE");
+    if (cf && cf[0] && !hc_add_file(out, cf)) return "SSL_CERT_FILE names a file that cannot be read";
+    const char* sf = getenv("HUA_SYSTEM_CA_FILE");
+    if (sf && sf[0]) return hc_add_file(out, sf) ? NULL : "HUA_SYSTEM_CA_FILE names a file that cannot be read";
+#ifdef __APPLE__
+    if (hc_mac_roots(out)) return NULL;
+#else
+    static const char* const files[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                                         "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem" };
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        size_t before = out->len;
+        if (hc_add_file(out, files[i]) && strstr(out->buf + before, "-----BEGIN CERTIFICATE-----")) return NULL;
+        out->len = before;
+    }
+#endif
+    sb_append(out, (const char*)built_in, n);
+    return NULL;
+}
+
 static void hc_fail(HttpC* c, int kind, const char* fmt, ...) {
     if (c->failed) return;
     va_list ap;
@@ -22974,51 +23375,18 @@ static char* hc_b64(const char* s) {
     return o;
 }
 
-/* ---- proxies from the environment (http_proxy, https_proxy, all_proxy, no_proxy; either case) */
-static const char* hc_env2(const char* a, const char* b) {
-    const char* v = getenv(a);
-    if (v && v[0]) return v;
-    v = getenv(b);
-    return (v && v[0]) ? v : NULL;
-}
-
-static int hc_no_proxy(const char* host) {
-    const char* np = hc_env2("no_proxy", "NO_PROXY");
-    if (!np) return 0;
-    size_t hl = strlen(host);
-    const char* p = np;
-    while (*p) {
-        while (*p == ' ' || *p == ',') p++;
-        const char* e = p;
-        while (*e && *e != ',' && *e != ' ') e++;
-        size_t n = (size_t)(e - p);
-        if (n == 1 && *p == '*') return 1;
-        if (n > 0) {
-            const char* q = p; size_t qn = n;
-            if (*q == '.') { q++; qn--; }
-            if (qn > 0 && hl >= qn && hc_ieq_n(host + hl - qn, q, qn) && (hl == qn || host[hl - qn - 1] == '.' || n != qn)) return 1;
-        }
-        p = e;
-    }
-    return 0;
-}
-
 static void hc_pick_proxy(HttpC* c) {
     c->via_proxy = 0; c->tunnel = 0;
     xfree(c->pauth); c->pauth = NULL;
-    if (hc_no_proxy(c->t.host)) return;
-    const char* pv = c->t.scheme_https ? hc_env2("https_proxy", "HTTPS_PROXY") : hc_env2("http_proxy", "HTTP_PROXY");
-    if (!pv) pv = hc_env2("all_proxy", "ALL_PROXY");
-    if (!pv) return;
-    char buf[1100];
-    if (strstr(pv, "://") == NULL) snprintf(buf, sizeof buf, "http://%s", pv); else snprintf(buf, sizeof buf, "%s", pv);
-    if (strncmp(buf, "http://", 7) != 0) return;   /* other proxy kinds are not supported: go direct */
-    HcTarget pt;
-    if (hc_parse_url(buf, &pt) != 0) return;
-    snprintf(c->phost, sizeof c->phost, "%s", pt.host);
-    c->pport = pt.port;
-    if (pt.userinfo) { char* b = hc_b64(pt.userinfo); size_t n = strlen(b) + 8; c->pauth = (char*)xmalloc(n); snprintf(c->pauth, n, "Basic %s", b); xfree(b); }
-    hc_target_free(&pt);
+    HcProxy px;
+    int r = hc_env_proxy(c->t.scheme_https, c->t.host, &px);
+#ifdef __APPLE__
+    if (r < 0) r = hc_mac_proxy(c->t.scheme_https, c->t.host, &px);
+#endif
+    if (r <= 0) return;
+    snprintf(c->phost, sizeof c->phost, "%s", px.host);
+    c->pport = px.port;
+    if (px.user[0]) { char* b = hc_b64(px.user); size_t n = strlen(b) + 8; c->pauth = (char*)xmalloc(n); snprintf(c->pauth, n, "Basic %s", b); xfree(b); }
     c->via_proxy = 1;
     c->tunnel = c->t.scheme_https;
 }
@@ -23515,25 +23883,13 @@ static int hc_pump(HttpC* c) {
         }
         case HCS_TLS_INIT: {
             if (!g_tls_on || !g_tls_roots || g_tls_roots->tag != HUA_BYTES || !g_tls_roots->as.y) { hc_fail(c, HCE_FAILED, HC_NO_TLS); return -1; }
-            /* trusted roots: the bundled set, plus the PEM file named by SSL_CERT_FILE when that is set (the usual way to add a private CA) */
-            const uint8_t* roots = g_tls_roots->as.y->data; size_t rootn = (size_t)g_tls_roots->as.y->len;
-            char* extra = NULL;
-            const char* cf = getenv("SSL_CERT_FILE");
-            if (cf && cf[0]) {
-                FILE* cfh = fopen(cf, "rb");
-                if (!cfh) { hc_fail(c, HCE_FAILED, "SSL_CERT_FILE names a file that cannot be read"); return -1; }
-                SB eb = {0};
-                char tmpb[8192]; size_t got;
-                while ((got = fread(tmpb, 1, sizeof tmpb, cfh)) > 0 && eb.len < 4u * 1024 * 1024) sb_append(&eb, tmpb, got);
-                fclose(cfh);
-                sb_append(&eb, "\n", 1);
-                sb_append(&eb, (const char*)roots, rootn);
-                extra = eb.buf; roots = (const uint8_t*)eb.buf; rootn = eb.len;
-            }
+            SB roots = {0};
+            const char* no = hc_roots(&roots, g_tls_roots->as.y->data, (size_t)g_tls_roots->as.y->len);
+            if (no) { xfree(roots.buf); hc_fail(c, HCE_FAILED, "%s", no); return -1; }
             HpCall hc; hua_hp_begin(&hc, "tls.new_client");
             void* sess = NULL;
-            int32_t rc = g_tls.new_client(&hc, c->t.host, (int64_t)strlen(c->t.host), roots, (int64_t)rootn, 0, &sess);
-            xfree(extra);
+            int32_t rc = g_tls.new_client(&hc, c->t.host, (int64_t)strlen(c->t.host), (const uint8_t*)roots.buf, (int64_t)roots.len, 0, &sess);
+            xfree(roots.buf);
             HcTlsRes r; hc_tls_res(&hc, rc, &r);
             if (rc != 0) { hc_fail(c, HCE_FAILED, "TLS: %s", r.msg[0] ? r.msg : "cannot start"); return -1; }
             c->tls = sess;
@@ -23878,6 +24234,41 @@ static int wh_named(const char* line, size_t n, const char* names) {   /* is the
     return 0;
 }
 
+/* The proxy of one request: what the environment says, else what the session has (the system's settings). 0, or -1 with q failed. */
+static int wh_proxy(WhReq* q, HINTERNET r, const WhTarget* t) {
+    char host[256];
+    if (!WideCharToMultiByte(CP_UTF8, 0, t->host, -1, host, (int)sizeof host, NULL, NULL)) return 0;
+    size_t hn = strlen(host);
+    if (hn > 2 && host[0] == '[' && host[hn - 1] == ']') { memmove(host, host + 1, hn - 2); host[hn - 2] = 0; }
+    HcProxy px;
+    int how = hc_env_proxy(t->https, host, &px);
+    if (how < 0) return 0;
+    WINHTTP_PROXY_INFO pi;
+    memset(&pi, 0, sizeof pi);
+    pi.dwAccessType = WINHTTP_ACCESS_TYPE_NO_PROXY;
+    wchar_t* w = NULL;
+    if (how > 0) {
+        char at[300];
+        snprintf(at, sizeof at, strchr(px.host, ':') ? "[%s]:%d" : "%s:%d", px.host, px.port);
+        w = wh_wide(at, strlen(at));
+        pi.dwAccessType = WINHTTP_ACCESS_TYPE_NAMED_PROXY;
+        pi.lpszProxy = w;
+    }
+    BOOL ok = WinHttpSetOption(r, WINHTTP_OPTION_PROXY, &pi, sizeof pi);
+    free(w);
+    if (ok && how > 0 && px.user[0]) {
+        char* colon = strchr(px.user, ':');
+        if (colon) *colon = 0;
+        wchar_t* u = wh_wide(px.user, strlen(px.user));
+        wchar_t* p = wh_wide(colon ? colon + 1 : "", colon ? strlen(colon + 1) : 0);
+        ok = WinHttpSetCredentials(r, WINHTTP_AUTH_TARGET_PROXY, WINHTTP_AUTH_SCHEME_BASIC, u, p, NULL);
+        free(u);
+        free(p);
+    }
+    if (!ok) { wh_fail_win(q, GetLastError()); return -1; }
+    return 0;
+}
+
 /* Give the request its headers, one at a time: WinHTTP refuses a whole list for one line that it does not take, and the rest would be lost. */
 static int wh_headers(WhReq* q, HINTERNET r, const char* drop1, const char* drop2) {
     for (const char* p = q->hdrs; p && *p; ) {
@@ -23988,7 +24379,9 @@ static void wh_exchange(WhReq* q) {
         if (wh_named(h, n, "authorization,")) { free(login); login = NULL; }
         h += n + (e ? 2 : 0);
     }
-    HINTERNET s = WinHttpOpen(L"Hooah/3.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    /* 4 is WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY (Windows 8.1): the proxy settings of the system and of this user, PAC files too */
+    HINTERNET s = WinHttpOpen(L"Hooah/3.1", 4, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s) s = WinHttpOpen(L"Hooah/3.1", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) wh_fail_win(q, GetLastError());
     for (int hop = 0; q->fail == WHF_NONE && !(q->cancel && *q->cancel); hop++) {
         wchar_t* wm = wh_wide(method, strlen(method));
@@ -24010,6 +24403,7 @@ static void wh_exchange(WhReq* q) {
             }
             WinHttpSetTimeouts(r, t_conn, t_conn, t_send, t_recv);
         }
+        if (wh_proxy(q, r, &t) != 0) goto next;
         if (wh_headers(q, r, drop_host, drop_body) != 0) goto next;
         if (login && !WinHttpAddRequestHeaders(r, login, (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD)) { wh_fail_win(q, GetLastError()); goto next; }
         if (q->ask_gz && !WinHttpAddRequestHeaders(r, L"Accept-Encoding: gzip", (DWORD)-1, WINHTTP_ADDREQ_FLAG_ADD)) { wh_fail_win(q, GetLastError()); goto next; }

@@ -59,6 +59,7 @@ main     alone       net_real          sockets, files, signals, pipes
 main     -           http_real         http (local server, no curl)
 main     -           http_tls          https, no curl (throwaway CA, strace)
 main     -           safety            secrets, safe printing, clean environment, public_only, needs random
+main     -           supervise         plugins/supervise: restart, kept port, stop requests passed on
 main     -           native_plugin     native plugin route
 main     -           sqlite_plugin     sqlite plugin
 main     -           secrets_plugin    secrets plugin

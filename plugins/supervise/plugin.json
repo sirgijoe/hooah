@@ -1,0 +1,23 @@
+{
+  "format": 1,
+  "name": "supervise",
+  "version": "0.1.0",
+  "kind": "hooah",
+  "hua": "3.0",
+  "needs": [
+    "proc",
+    "net",
+    "signal",
+    "clock"
+  ],
+  "requires": [],
+  "modules": [
+    "supervise"
+  ],
+  "fm": "FM-supervise.md",
+  "fake": "",
+  "files": {
+    "supervise.hua": "sha256:07d81f94654d9148ea353230fa9bf7f77b822e9292b118980310dc8237e3be4d",
+    "FM-supervise.md": "sha256:2f678d0c51f96f4fe5fc163c432b537347794e81b45281ddd399bde0765e441b"
+  }
+}

@@ -129,6 +129,10 @@
       "version": "0.1.0",
       "manifest": "sha256:22f3d1afcdef74efea13c83df6e90685a1b0a15c158e9f4745c50adb592b1682"
     },
+    "supervise": {
+      "version": "0.1.0",
+      "manifest": "sha256:7f2afa27a9f1c90a4678d61bd729df3abfff2596eb12d19ad58f258f5018029d"
+    },
     "sysinfo": {
       "version": "0.1.0",
       "manifest": "sha256:97b87273b70c92f6ffc42c440835a8055267d254cf30f043dbd3d71e7ef67253"
