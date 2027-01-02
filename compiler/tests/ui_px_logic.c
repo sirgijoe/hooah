@@ -28,6 +28,35 @@ int main(void) {
     int n = 0, ordered = 1;
     while (hua_px_event_pop(out, sizeof(out))) { char e[32]; snprintf(e, sizeof(e), "drop:%d", n); if (strcmp(e, out)) ordered = 0; n++; }
     expect(n, 511, "all 511 came out"); expect(ordered, 1, "in order");
+    /* a drop takes one slot, whatever the number of files and the length of a path, and keeps its place among the events */
+    {
+        static char e[5000];
+        size_t cap = 200000, k = 0;
+        char* files = (char*)malloc(cap);
+        for (int i = 0; i < 3000; i++) k += (size_t)snprintf(files + k, cap - k, "/f%d", i) + 1;
+        files[k++] = '/'; memset(files + k, 'y', 4000); k += 4000;
+        files[k] = files[k + 1] = 0;
+        char* two = (char*)calloc(1, 8); memcpy(two, "/a\0/b\0", 6);
+        hua_px_event_push("click:1,1");
+        expect(hua_px_drops_push(0, files, 4), 1, "3001 files are taken");
+        expect(hua_px_drops_push(7, two, 0), 1, "two more");
+        expect(hua_px_drops_push(0, (char*)calloc(1, 1), 0), 0, "no file, no drop");
+        hua_px_event_push("key:a");
+        hua_px_event_pop(e, sizeof(e)); expect(strcmp(e, "click:1,1"), 0, "what came before the drop");
+        n = 0;
+        for (int i = 0; i < 3000; i++) { char w[32]; snprintf(w, sizeof(w), "drop:/f%d", i); n += hua_px_event_pop(e, sizeof(e)) && !strcmp(e, w) && hua_px_last_mods() == 4; }
+        expect(n, 3000, "every file, in order, with the keys held");
+        expect(hua_px_event_pop(e, sizeof(e)) && strlen(e) == 4006 && !strncmp(e, "drop:/yy", 8), 1, "a path of 4001 bytes");
+        hua_px_event_pop(e, sizeof(e)); expect(strcmp(e, "w7:drop:/a"), 0, "the second drop");
+        hua_px_event_put_latest("resize:", "resize:9,9", 0);
+        hua_px_event_pop(e, sizeof(e)); expect(strcmp(e, "w7:drop:/b"), 0, "its second file");
+        hua_px_event_pop(e, sizeof(e)); expect(strcmp(e, "key:a"), 0, "what came after");
+        hua_px_event_pop(e, sizeof(e)); expect(strcmp(e, "resize:9,9"), 0, "and last");
+        expect(hua_px_event_count(), 0, "nothing left");
+        for (int i = 0; i < 511; i++) hua_px_event_push("key:b");
+        expect(hua_px_drops_push(0, (char*)memcpy(calloc(1, 8), "/c", 2), 0), 0, "a full ring refuses a drop and says so");
+        while (hua_px_event_pop(e, sizeof(e))) {}
+    }
     /* the display scale */
     expect(hua_px_dpi_percent(96), 100, "96 dpi"); expect(hua_px_dpi_percent(120), 125, "120 dpi");
     expect(hua_px_dpi_percent(144), 150, "144 dpi"); expect(hua_px_dpi_percent(192), 200, "192 dpi");

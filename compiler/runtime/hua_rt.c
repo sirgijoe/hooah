@@ -8817,14 +8817,14 @@ HuaVal hua_csv_recs(HuaVal txt, const char* type_text, const char* scope, const 
 }
 
 /* ---------------------------------------------------------------- window events, geometry, clipboard (portable part)
-   Events from the window (and, in fake mode, from ui.fake_event) wait in one ring of 512 slots of 1100 bytes, so a
-   "drop:<path>" for a full-length Windows path always fits and a drop of many files is not cut. An event that is too
-   long is dropped whole, never cut. ui.fake(screens) turns on a fake window for tests: no real window, clipboard,
+   Events from the window (and, in fake mode, from ui.fake_event) wait in one ring of 512 slots of 1100 bytes. An event that
+   is too long is dropped whole, never cut. The files dropped on a window take one slot together (see PxDrops), so neither
+   their number nor the length of a path loses one. ui.fake(screens) turns on a fake window for tests: no real window, clipboard,
    geometry or screens are touched, ui.step answers only what ui.fake_event queued. */
 #define PX_EV_SLOTS 512
 #define PX_EV_LEN 1100
 static char g_px_ev[PX_EV_SLOTS][PX_EV_LEN];
-static int g_px_evm[PX_EV_SLOTS];          /* modifier keys of each queued event (1 shift, 2 ctrl, 4 alt) */
+static int g_px_evm[PX_EV_SLOTS];          /* modifier keys of each queued event (1 shift, 2 ctrl, 4 alt), or PX_EVM_DROPS */
 static int g_px_head = 0, g_px_tail = 0;
 static int g_px_cur_mods = 0;              /* mods of the event ui.step popped last: what ui.mods() answers */
 static int g_px_fake_mods = 0;             /* what events pushed without explicit mods carry (ui.fake_mods) */
@@ -8898,17 +8898,107 @@ void hua_px_size_rect(int hit, int l, int t, int r, int b, int dx, int dy, int m
     out[0] = l; out[1] = t; out[2] = r; out[3] = b;
 }
 
-int hua_px_event_pop(char* out, size_t cap) {
+/* The files of one drop. Their slot in the ring is marked PX_EVM_DROPS and stays until the last one is taken, one
+   "drop:<path>" at a time. */
+#define PX_EVM_DROPS 8
+typedef struct PxDrops {
+    struct PxDrops* next;
+    char* list;                            /* "path\0path\0\0" */
+    const char* at;                        /* the next one to hand out */
+    int win, mods;
+} PxDrops;
+static PxDrops* g_px_drops = NULL;         /* oldest first, as their slots */
+
+/* queues the files of a drop on window `win` and takes `list` (malloc) over; false when there is none, or no room or memory */
+static bool px_drops_push(int win, char* list, int mods) {
+    PxDrops* d = list && *list ? (PxDrops*)malloc(sizeof(PxDrops)) : NULL;
+    bool ok = false;
+    if (d) {
+        px_lock();
+        int nxt = (g_px_tail + 1) % PX_EV_SLOTS;
+        ok = nxt != g_px_head;
+#ifdef _WIN32
+        if (g_px_fake && g_px_tid && GetCurrentThreadId() == g_px_tid) ok = false;      /* a real window's drop is not the fake's */
+#endif
+        if (ok) {
+            PxDrops** end = &g_px_drops;
+            while (*end) end = &(*end)->next;
+            d->next = NULL; d->list = list; d->at = list; d->win = win; d->mods = mods & 7;
+            *end = d;
+            g_px_ev[g_px_tail][0] = 0;
+            g_px_evm[g_px_tail] = PX_EVM_DROPS;
+            g_px_tail = nxt;
+            px_news();
+        }
+        px_unlock();
+    }
+    if (!ok) { free(d); free(list); }
+    return ok;
+}
+
+static void px_drops_next(void) {          /* the oldest drop is done */
+    PxDrops* d = g_px_drops;
+    g_px_drops = d->next;
+    free(d->list);
+    free(d);
+}
+
+static void px_ring_clear(void) {
     px_lock();
-    bool any = g_px_head != g_px_tail;
-    if (any) {
-        snprintf(out, cap, "%s", g_px_ev[g_px_head]);
-        g_px_cur_mods = g_px_evm[g_px_head];
-        g_px_head = (g_px_head + 1) % PX_EV_SLOTS;
+    g_px_head = g_px_tail = 0;
+    while (g_px_drops) px_drops_next();
+    px_unlock();
+}
+
+/* the next event: `out`, or a dropped file's in memory the caller frees (its path has any length); NULL when there is none */
+static char* px_pop_any(char* out, size_t cap) {
+    char* r = NULL;
+    px_lock();
+    if (g_px_head != g_px_tail) {
+        bool done = true;
+        if (g_px_evm[g_px_head] == PX_EVM_DROPS) {
+            PxDrops* d = g_px_drops;
+            size_t n = strlen(d->at) + 1;
+            r = (char*)malloc(n + 32);
+            done = false;
+            if (r) {
+                int k = d->win > 0 ? snprintf(r, 32, "w%d:drop:", d->win) : snprintf(r, 32, "drop:");
+                memcpy(r + k, d->at, n);
+                g_px_cur_mods = d->mods;
+                d->at += n;
+                done = !*d->at;
+                if (done) px_drops_next();
+            }
+        } else {
+            snprintf(out, cap, "%s", g_px_ev[g_px_head]);
+            g_px_cur_mods = g_px_evm[g_px_head];
+            r = out;
+        }
+        if (done) g_px_head = (g_px_head + 1) % PX_EV_SLOTS;
     }
     px_unlock();
-    return any;
+    return r;
 }
+
+int hua_px_event_pop(char* out, size_t cap) {
+    char* e = px_pop_any(out, cap);
+    if (e && e != out) { snprintf(out, cap, "%s", e); free(e); }
+    return e != NULL;
+}
+
+/* the next event as a Text, a dropped path at its full length; false when there is none */
+static bool px_take(HuaVal* ev) {
+    char b[PX_EV_LEN];
+    char* e = px_pop_any(b, sizeof(b));
+    if (!e) return false;
+    *ev = hua_text(e);
+    if (e != b) free(e);
+    return true;
+}
+
+#if defined(_WIN32) || defined(HUA_PX_TEST)   /* compiler/tests/ui_px_logic.c */
+int hua_px_drops_push(int win, char* list, int mods) { return px_drops_push(win, list, mods); }
+#endif
 
 int hua_px_last_mods(void) { return g_px_cur_mods; }
 void hua_px_set_fake_mods(int mods) { g_px_fake_mods = mods & 7; }
@@ -9373,7 +9463,7 @@ void hua_ui_fake(HuaVal screens) {
     g_px_img_w = g_px_img_h = 0;
     g_px_cursor = 0; g_px_grab = g_px_rel = -1;
     g_px_ask_close = g_px_scaled = g_px_scale_last = 0;
-    g_px_head = g_px_tail = 0;
+    px_ring_clear();
     g_px_cur_mods = 0;
     g_px_fake_mods = 0;
     px_fb_reset();
@@ -11233,30 +11323,36 @@ static LRESULT win_min_info(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return r;
 }
 
+/* the files of a drop or of the clipboard, as "path\0path\0\0" (malloc); NULL without memory */
+static char* win_drop_list(HDROP hd) {
+    UINT cnt = hd ? DragQueryFileW(hd, 0xFFFFFFFFu, NULL, 0) : 0;
+    size_t n = 0, cap = 256;
+    char* out = (char*)malloc(cap);
+    for (UINT i = 0; out && i < cnt; i++) {
+        UINT need = DragQueryFileW(hd, i, NULL, 0);
+        wchar_t* w = need ? (wchar_t*)malloc(((size_t)need + 1) * sizeof(wchar_t)) : NULL;
+        if (!w) continue;
+        DragQueryFileW(hd, i, w, need + 1);
+        int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+        if (k > 1) {
+            while (n + (size_t)k + 1 > cap) cap *= 2;
+            char* more = (char*)realloc(out, cap);
+            if (!more) { free(out); out = NULL; }
+            else { out = more; WideCharToMultiByte(CP_UTF8, 0, w, -1, out + n, k, NULL, NULL); n += (size_t)k; }
+        }
+        free(w);
+    }
+    if (out) out[n] = 0;
+    return out;
+}
+
 static void ui_close_all_wins(void);
 static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_DROPFILES: {
             /* one "drop:<path>" event per dropped file or folder, in the order Windows lists them, any path length */
             HDROP hd = (HDROP)wp;
-            UINT cnt = DragQueryFileW(hd, 0xFFFFFFFFu, NULL, 0);
-            for (UINT i = 0; i < cnt; i++) {
-                UINT need = DragQueryFileW(hd, i, NULL, 0);
-                if (need == 0) continue;
-                wchar_t* w = (wchar_t*)malloc(((size_t)need + 1) * sizeof(wchar_t));
-                if (!w) continue;
-                DragQueryFileW(hd, i, w, need + 1);
-                int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-                if (k > 1) {
-                    char* ev = (char*)malloc((size_t)k + 8);
-                    if (!ev) { free(w); continue; }
-                    memcpy(ev, "drop:", 5);
-                    WideCharToMultiByte(CP_UTF8, 0, w, -1, ev + 5, k, NULL, NULL);
-                    ui_push_event(ev);
-                    free(ev);
-                }
-                free(w);
-            }
+            px_drops_push(0, win_drop_list(hd), ui_mods_live());
             DragFinish(hd);
             return 0;
         }
@@ -11705,26 +11801,8 @@ static bool be_files_set(const char* list) {
 
 static char* be_files_get(void) {
     if (!win_clip_open()) return NULL;
-    HDROP hd = (HDROP)GetClipboardData(CF_HDROP);
-    UINT cnt = hd ? DragQueryFileW(hd, 0xFFFFFFFFu, NULL, 0) : 0;
-    size_t n = 0, cap = 256;
-    char* out = (char*)malloc(cap);
-    for (UINT i = 0; out && i < cnt; i++) {
-        UINT need = DragQueryFileW(hd, i, NULL, 0);
-        wchar_t* w = need ? (wchar_t*)malloc(((size_t)need + 1) * sizeof(wchar_t)) : NULL;
-        if (!w) continue;
-        DragQueryFileW(hd, i, w, need + 1);
-        int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
-        if (k > 1) {
-            while (n + (size_t)k + 1 > cap) cap *= 2;
-            char* more = (char*)realloc(out, cap);
-            if (!more) { free(out); out = NULL; }
-            else { out = more; WideCharToMultiByte(CP_UTF8, 0, w, -1, out + n, k, NULL, NULL); n += (size_t)k; }
-        }
-        free(w);
-    }
+    char* out = win_drop_list((HDROP)GetClipboardData(CF_HDROP));
     CloseClipboard();
-    if (out) out[n] = 0;
     return out;
 }
 
@@ -11818,7 +11896,7 @@ static LRESULT win_do_open(void* arg) {
     if (g_ui_resizable) style = WS_OVERLAPPEDWINDOW;
     AdjustWindowRect(&rc, style, FALSE);
     px_lock();
-    g_px_head = g_px_tail = 0;
+    px_ring_clear();
     hua_px_move_reset(&g_px_mv);
     hua_px_dclick_reset(&g_px_dc);
     hua_px_keys_forget(-1);
@@ -11884,9 +11962,8 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
 }
 
 static HuaVal px_fake_step(void) {
-    char ev[PX_EV_LEN];
-    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
-    return hua_text("");
+    HuaVal ev;
+    return px_take(&ev) ? ev : hua_text("");
 }
 
 /* a timer that ends `us` microseconds from now, for a wait (the milliseconds of the wait calls can be 15 late) */
@@ -11945,15 +12022,16 @@ static void ui_wait(int64_t us) {
 }
 
 /* the next event of a window that was just pumped; false when there is none */
-static bool ui_take(char ev[PX_EV_LEN]) {
+static bool ui_take(HuaVal* out) {
+    char ev[64];
     px_lock();
-    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) px_push_win(0, ev, g_px_mvm);
+    if (hua_px_event_count() == 0 && hua_px_move_flush(&g_px_mv, (int64_t)GetTickCount64(), 0, ev, sizeof(ev))) px_push_win(0, ev, g_px_mvm);
     for (int i = 1; i < g_wt_n; i++) {
-        if (g_wt[i].hw && hua_px_event_count() == 0 && hua_px_move_flush(&g_wt[i].mv, (int64_t)GetTickCount64(), 0, ev, PX_EV_LEN)) px_push_win(g_wt[i].id, ev, g_px_mvm);
+        if (g_wt[i].hw && hua_px_event_count() == 0 && hua_px_move_flush(&g_wt[i].mv, (int64_t)GetTickCount64(), 0, ev, sizeof(ev))) px_push_win(g_wt[i].id, ev, g_px_mvm);
     }
     px_unlock();
-    if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
-    if (hua_ui_tick_poll(real_now_ms(), 1)) { strcpy(ev, "tick"); return true; }
+    if (px_take(out)) return true;
+    if (hua_ui_tick_poll(real_now_ms(), 1)) { *out = hua_text("tick"); return true; }
     return false;
 }
 
@@ -11962,11 +12040,11 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
     if (g_px_fake) return px_fake_step();
     int64_t end = timeout_ms > 0 ? rt_mono_us() + (timeout_ms > 1000000000LL ? 1000000000LL : timeout_ms) * 1000 : 0;
     for (;;) {
-        char ev[PX_EV_LEN];
+        HuaVal ev;
         rt_stop_point();
         ui_pump();
         if (!ui_is_open() && hua_px_event_count() == 0) return hua_text("quit");
-        if (ui_take(ev)) return hua_text(ev);
+        if (ui_take(&ev)) return ev;
         int64_t left = timeout_ms > 0 ? end - rt_mono_us() : 0, due = ui_due_us();
         if (left <= 0) return hua_text("");
         ui_wait(due >= 0 && due < left ? due : left);
@@ -12312,7 +12390,7 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
         fprintf(stderr, "hua: ui window not opened: %s\n", g_sw_err[0] ? g_sw_err : "no window system is available");
         return hua_bool(false);
     }
-    g_px_head = g_px_tail = 0;
+    px_ring_clear();
     g_px_cur_mods = 0;
     hua_px_keys_forget(-1);
     g_sw_mods = 0;
@@ -12338,9 +12416,8 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
 }
 
 static HuaVal px_fake_step(void) {
-    char ev[PX_EV_LEN];
-    if (hua_px_event_pop(ev, sizeof(ev))) return hua_text(ev);
-    return hua_text("");
+    HuaVal ev;
+    return px_take(&ev) ? ev : hua_text("");
 }
 
 static bool be_main_open(void) { return g_sw[0].open; }
@@ -12355,13 +12432,14 @@ static int64_t ui_due_us(void) {
 static void ui_wait(int64_t us) { be_wait(NULL, 0, us); }
 
 /* the next event of a window that was just pumped; false when there is none */
-static bool ui_take(char ev[PX_EV_LEN]) {
+static bool ui_take(HuaVal* out) {
+    char ev[64];
     int64_t now = sw_now_ms();
     for (int i = 0; i < g_sw_n; i++) {
-        if (g_sw[i].open && hua_px_event_count() == 0 && hua_px_move_flush(&g_sw[i].mv, now, 0, ev, PX_EV_LEN)) sw_push(i, ev, g_sw_mods);
+        if (g_sw[i].open && hua_px_event_count() == 0 && hua_px_move_flush(&g_sw[i].mv, now, 0, ev, sizeof(ev))) sw_push(i, ev, g_sw_mods);
     }
-    if (hua_px_event_pop(ev, PX_EV_LEN)) return true;
-    if (hua_ui_tick_poll(real_now_ms(), 1)) { strcpy(ev, "tick"); return true; }
+    if (px_take(out)) return true;
+    if (hua_ui_tick_poll(real_now_ms(), 1)) { *out = hua_text("tick"); return true; }
     return false;
 }
 
@@ -12370,11 +12448,11 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
     if (g_px_fake) return px_fake_step();
     int64_t end = timeout_ms > 0 ? rt_mono_us() + (timeout_ms > 1000000000LL ? 1000000000LL : timeout_ms) * 1000 : 0;
     for (;;) {
-        char ev[PX_EV_LEN];
+        HuaVal ev;
         rt_stop_point();
         ui_pump();
         if (!ui_is_open() && hua_px_event_count() == 0) return hua_text("quit");
-        if (ui_take(ev)) return hua_text(ev);
+        if (ui_take(&ev)) return ev;
         int64_t left = timeout_ms > 0 ? end - rt_mono_us() : 0, due = ui_due_us();
         if (left <= 0) return hua_text("");
         ui_wait(due >= 0 && due < left ? due : left);
@@ -13281,7 +13359,7 @@ static char* x_uri_paths(const char* u, size_t len) {
     if (!out) return NULL;
     size_t n = 0;
     for (size_t i = 0, e; i < len; i = e + 1) {
-        for (e = i; e < len && u[e] != '\n' && u[e] != '\r'; e++) {}
+        for (e = i; e < len && u[e] != '\n' && u[e] != '\r' && u[e]; e++) {}
         size_t k = x_uri_path(u + i, e - i, out + n);
         if (k) n += k + 1;
     }
@@ -13340,16 +13418,6 @@ static void x_dnd_finish(bool taken) {
     g_x_dnd_dropped = false;
 }
 
-/* one line of a text/uri-list as "drop:<path>"; false when it is not a file of this machine */
-static bool x_drop_uri(int idx, const char* u, size_t n) {
-    char* ev = (char*)xmalloc(n + 32);
-    int pre = idx ? snprintf(ev, 24, "w%d:drop:", sw_id(idx)) : snprintf(ev, 24, "drop:");
-    bool ok = x_uri_path(u, n, ev + pre) > 0;
-    if (ok) hua_px_event_push_m(ev, g_sw_mods);          /* not sw_push: that cuts a second window's long event */
-    xfree(ev);
-    return ok;
-}
-
 /* the dropped list has arrived: one event per file */
 static void x_dnd_data(XSelE* se) {
     if (!g_x_dnd_dropped || se->requestor != g_x_dnd_win) return;
@@ -13358,13 +13426,8 @@ static void x_dnd_data(XSelE* se) {
     unsigned char* data = NULL;
     bool taken = false;
     if (se->property && X.GetWindowProperty(g_xdpy, g_x_dnd_win, A_HUADROP, 0, 1L << 22, 1, X_ANYPROP, &type, &fmt, &n, &after, &data) == 0 && data) {
-        if (idx >= 0 && type != A_INCR && fmt == 8 && !after) {   /* a list sent in pieces (INCR) is refused, never cut */
-            const char* s = (const char*)data;
-            for (size_t i = 0, j; i < n; i = j + 1) {
-                for (j = i; j < n && s[j] != '\r' && s[j] != '\n' && s[j]; j++) {}
-                if (j > i && x_drop_uri(idx, s + i, j - i)) taken = true;
-            }
-        }
+        if (idx >= 0 && type != A_INCR && fmt == 8 && !after)   /* a list sent in pieces (INCR) is refused, never cut */
+            taken = px_drops_push(sw_id(idx), x_uri_paths((const char*)data, n), g_sw_mods);
         X.Free(data);
     }
     x_dnd_finish(taken);
@@ -13962,22 +14025,37 @@ static int m_win_idx(id w) {
 }
 
 static void m_fd_ready(void* f, unsigned long what, void* info);
+/* the files on a pasteboard, as "path\0path\0\0" (malloc); NULL without one. A path also resolves a file reference URL. */
+static char* m_files(id pb) {
+    size_t n = 0, cap = 256;
+    char* out = pb ? (char*)malloc(cap) : NULL;
+    id items = out ? mo0(pb, "pasteboardItems") : NULL;
+    long cnt = items ? ml0(items, "count") : 0;
+    for (long i = 0; out && i < cnt; i++) {
+        id s = mo1(mo_u(items, "objectAtIndex:", (unsigned long)i), "stringForType:", m_str("public.file-url"));
+        id url = s ? mo1(mc_cls("NSURL"), "URLWithString:", s) : NULL;
+        const char* path = url ? m_utf8(mo0(url, "path")) : NULL;
+        if (!path || !*path) continue;
+        size_t k = strlen(path) + 1;
+        while (n + k + 1 > cap) cap *= 2;
+        char* more = (char*)realloc(out, cap);
+        if (!more) { free(out); out = NULL; break; }
+        out = more;
+        memcpy(out + n, path, k);
+        n += k;
+    }
+    if (out) out[n] = 0;
+    return out;
+}
+
 /* a window hands drags to its delegate too: the two methods a drop needs */
 static unsigned long m_drag_entered(id self, SEL cmd, id info) { (void)self; (void)cmd; (void)info; return 1; }   /* NSDragOperationCopy */
 
 static signed char m_drag_drop(id self, SEL cmd, id info) {
     (void)self; (void)cmd;
-    id items = mo0(mo0(info, "draggingPasteboard"), "pasteboardItems");
-    long n = items ? ml0(items, "count") : 0, sent = 0;
-    for (long i = 0; i < n; i++) {
-        id s = mo1(mo_u(items, "objectAtIndex:", (unsigned long)i), "stringForType:", m_str("public.file-url"));
-        id url = s ? mo1(mc_cls("NSURL"), "URLWithString:", s) : NULL;      /* its path also resolves a file reference URL */
-        const char* p = url ? m_utf8(mo0(url, "path")) : NULL;
-        char ev[PX_EV_LEN];
-        if (p && snprintf(ev, sizeof(ev), "drop:%s", p) < (int)sizeof(ev)) { sw_push(0, ev, g_sw_mods); sent++; }
-    }
-    if (sent) m_fd_ready(NULL, 0, NULL);                        /* an empty event ends a ui.step that waits */
-    return sent > 0;
+    bool taken = px_drops_push(0, m_files(mo0(info, "draggingPasteboard")), g_sw_mods);
+    if (taken) m_fd_ready(NULL, 0, NULL);                       /* an empty event ends a ui.step that waits */
+    return taken;
 }
 
 /* the close button asks the window's delegate first: one object of a class made here serves every window */
@@ -14478,25 +14556,7 @@ static bool be_files_set(const char* list) {
 static char* be_files_get(void) {
     if (!be_start()) return NULL;
     id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
-    id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
-    size_t n = 0, cap = 256;
-    char* out = pb ? (char*)malloc(cap) : NULL;
-    id items = out ? mo0(pb, "pasteboardItems") : NULL;
-    long cnt = items ? ml0(items, "count") : 0;
-    for (long i = 0; out && i < cnt; i++) {
-        id s = mo1(mo_u(items, "objectAtIndex:", (unsigned long)i), "stringForType:", m_str("public.file-url"));
-        id url = s ? mo1(mc_cls("NSURL"), "URLWithString:", s) : NULL;
-        const char* path = url ? m_utf8(mo0(url, "path")) : NULL;
-        if (!path || !*path) continue;
-        size_t k = strlen(path) + 1;
-        while (n + k + 1 > cap) cap *= 2;
-        char* more = (char*)realloc(out, cap);
-        if (!more) { free(out); out = NULL; break; }
-        out = more;
-        memcpy(out + n, path, k);
-        n += k;
-    }
-    if (out) out[n] = 0;
+    char* out = m_files(mo0(mc_cls("NSPasteboard"), "generalPasteboard"));
     mv0(pool, "release");
     return out;
 }
@@ -19381,11 +19441,11 @@ static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
         return hua_choice_named("event.Signal", 7, "name", 1, hua_text(g_usr_names[u]));
     }
     int kind = s->kind;
-    char text[PX_EV_LEN] = "quit";      /* what u.step says of a window that is not open */
-    if (kind == EV_UI && !s->unknown && !(lp->clock ? hua_px_event_pop(text, sizeof text) != 0 : ui_take(text))) text[0] = 0;
+    HuaVal text = hua_nothing();
+    if (kind == EV_UI && (s->unknown || !(lp->clock ? px_take(&text) : ui_take(&text)))) text = hua_text(s->unknown ? "quit" : "");   /* quit: what u.step says of a window that is not open */
     if (s->unknown) ev_drop(lp, s);
     else if (kind == EV_PROC && ev_proc_ended(ps_get(id))) s->told = true;
-    if (kind == EV_UI) return hua_choice_named("event.Ui", 0, "text", 1, hua_text(text));
+    if (kind == EV_UI) return hua_choice_named("event.Ui", 0, "text", 1, text);
     if (kind == EV_NET) return hua_choice_named("event.Net", 1, "id", 1, id);
     return hua_choice_named("event.Proc", 2, "id", 1, id);
 }

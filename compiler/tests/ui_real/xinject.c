@@ -190,6 +190,15 @@ static void drag_files(Window w) {
     drag(w, "spaces and UTF-8", uris, 1, "file:///tmp/my%20dir/h%C3%A9llo%20%E2%98%83%23%25.txt\r\n", 0, 0, 1, 1);
     drag(w, "a raw UTF-8 path, no final newline", uris, 1, "file:///tmp/\xc3\xbcn/100%", 0, 0, 1, 1);
     drag(w, "five types", many, 5, "file:///tmp/many\n", 0, 0, 1, 1);
+    {   /* more files than the event ring has slots, and a path longer than one of its slots */
+        static char big[200000];
+        size_t k = 0;
+        for (int i = 0; i < 3000; i++) k += (size_t)snprintf(big + k, sizeof(big) - k, "file:///tmp/all/f%d.txt\r\n", i);
+        drag(w, "3000 files", uris, 1, big, 0, 0, 1, 1);
+        k = (size_t)snprintf(big, sizeof(big), "file:///tmp/long");
+        for (int i = 0; i < 40; i++) k += (size_t)snprintf(big + k, sizeof(big) - k, "/%0100d", i);
+        drag(w, "a path of 4000 bytes", uris, 1, big, 0, 0, 1, 1);
+    }
     drag(w, "text only", text, 2, "file:///tmp/NO1", 0, 0, 0, 0);
     drag(w, "text only, dropped anyway", text, 2, "file:///tmp/NO2", 0, 1, 0, 0);
     drag(w, "a web link", uris, 1, "https://example.com/x\r\nfile://elsewhere.invalid/NO3\r\nfile:///tmp/NO%00\r\n", 0, 0, 1, 0);

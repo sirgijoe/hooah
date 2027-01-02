@@ -1199,6 +1199,9 @@ void hua_px_move_reset(PxMove* m);
 void hua_px_event_push(const char* ev);
 int hua_px_event_pop(char* out, size_t cap);
 int64_t hua_px_event_count(void);
+#if defined(_WIN32) || defined(HUA_PX_TEST)
+int hua_px_drops_push(int win, char* list, int mods);
+#endif
 int hua_px_hit_test(int64_t x, int64_t y, int64_t left, int64_t top, int64_t right, int64_t bottom, int64_t border, int maximized);
 void hua_px_fit_rect(int64_t r[4], const int64_t* screens, int64_t nints);
 

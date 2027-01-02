@@ -62,6 +62,7 @@ Not released: there is no tag or published release for this work yet.
 - Compile errors say what to write for block words used as names, `mod`, tuples, a rule inside `data`, a hidden module and foreign Option names.
 - `u.place` and `u.geometry` act on the window `u.target` chose (they always took the main one). After that window was closed, `u.place` answers `false` until the next `u.target`.
 - `memcached`, `mysql`, `postgres`: bytes the server sends beyond the end of a reply close the connection with a protocol error, so they are never read as the next answer.
+- Files dropped on a window all arrive, however many they are and however long a path is: more than 511 files, or a path over about 1,090 bytes, were lost while the program they came from was told that the drop worked.
 - Linux: files dropped on a window arrive as `drop:<path>` events, as on Windows.
 - `install.sh` and `install.ps1` install a released Hooah into `~/.hooah` after checking its SHA-256; `tools/package.sh` and a release workflow started by hand build the archives as a draft release. The workflow has never been run and there is no release, so the install scripts have nothing to download yet; they are tested against an archive built locally.
 

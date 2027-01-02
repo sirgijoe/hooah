@@ -150,6 +150,8 @@ tick
 quit
 bye 50,60,500,400,0
 EOW
+# the big drops, after /tmp/many
+awk '{ print } $0 == "drop:/tmp/many" { for (i = 0; i < 3000; i++) print "drop:/tmp/all/f" i ".txt"; s = "drop:/tmp/long"; for (i = 0; i < 40; i++) s = s sprintf("/%0100d", i); print s }' "$T/want.txt" >"$T/want2.txt" && mv "$T/want2.txt" "$T/want.txt"
 if ! cmp -s "$T/out.txt" "$T/want.txt"; then fail "the program's events differ from what was sent (diff: expected < > got)"; diff "$T/want.txt" "$T/out.txt" | head -30; fi
 # place and geometry act on the targeted window
 if "$CC" -O1 "$D/place_check.c" -o "$T/place_c" -lX11 >"$T/cc.out" 2>&1 && "$ROOT/hua.sh" build "$D/place_target.hua" -o "$T/place" >"$T/build.out" 2>&1; then
