@@ -273,7 +273,7 @@
     "vendor/mbedtls/include/mbedtls/build_info.h": "sha256:4dc8ea1524cd0870504481896eae9bd410f569452958363bedd297179ccd9198",
     "vendor/mbedtls/include/mbedtls/private/config_adjust_ssl.h": "sha256:906637ce3c4cbaad589de7f0a310d74c6ab51fc3a75e4efff59a15667e8020a6",
     "vendor/mbedtls/include/mbedtls/private/config_adjust_x509.h": "sha256:37f5e9bf29aa6b1cf8d4c1e442b7642ff4b82dd0fe52cad081923fe97cda1f8b",
-    "vendor/SOURCE.txt": "sha256:ef7e07c3c7bdc6924c231b6490bedeab3910e5c9801e5c3a08fe5581835217f3",
+    "vendor/SOURCE.txt": "sha256:52b9e5ba0b65294c77cf27ca6e0d7740faebd1ad390d15a8c91b1d9eeafbf0d7",
     "vendor/apply_config.sh": "sha256:8b2d5a89397334d3a69513b2da57710d9d8f9959d20c1ba8e52415a42c5e902e",
     "vendor/mbedtls/LICENSE": "sha256:9b405ef4c89342f5eae1dd828882f931747f71001cfba7d114801039b52ad09b",
     "vendor/mbedtls/tf-psa-crypto/LICENSE": "sha256:da8c58f05f135a9d15e9ffad4ecf854cfcc1f014c8abfd75ba05f62630ccc118",

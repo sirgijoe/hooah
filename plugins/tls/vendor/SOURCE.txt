@@ -11,7 +11,7 @@ changes      1. Trimmed: tests, programs, docs, scripts, framework, 3rdparty, th
                 files, and every .c file that compiles to nothing under the configuration below were left out. plugin.json lists what is built.
              2. GENERATED files. The sdist ships none; Mbed TLS makes them with its own scripts, which were run once (python3, jinja2 and
                 jsonschema installed) in a scratch copy of the sdist: `python3 framework/scripts/make_generated_files.py` in tf-psa-crypto/
-                and `python3 scripts/make_generated_files.py` in the mbedtls folder (Joseph approved running exactly these two). They
+                and `python3 scripts/make_generated_files.py` in the mbedtls folder (the project owner approved running exactly these two). They
                 wrote 11 files, copied here unchanged:
                   library/error.c, library/version_features.c, library/ssl_debug_helpers_generated.c,
                   library/mbedtls_config_check_before.h, _user.h, _final.h,

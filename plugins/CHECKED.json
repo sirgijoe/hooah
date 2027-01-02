@@ -151,7 +151,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:0be687dfe483dce8d24e4f1a0b13dff57db3c1c302a1ad60ed2326f6b20b7e23"
+      "manifest": "sha256:5014693b448491a39cc85bf27220869eb5c9716a6bd47f3231a4b041fdac15cf"
     },
     "toml": {
       "version": "0.1.0",
