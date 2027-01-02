@@ -12363,6 +12363,9 @@ rule _check_module(mod_name Text, prog ast.ProgramAst, mods {Text: ast.ProgramAs
             prog.errors.add(f"line {kd.line}: constant `{kd.name}` is defined twice")
         end
         seen_k.add(kd.name)
+        if _is_value_name(prog, kd.name)
+            prog.errors.add(f"line {kd.line}: `{kd.name}` is a value (a choice variant, or `Absent`), so it cannot name a constant; use another name")
+        end
     end
     seen_c = [Text]()
     each c from prog.choices

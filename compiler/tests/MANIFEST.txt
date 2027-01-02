@@ -634,6 +634,7 @@ reject	compiler/tests/name_collision/reject_inline_variant.hua	line 8: `Red` is 
 reject	compiler/tests/name_collision/reject_inline_absent.hua	line 3: `Absent` is a value
 reject	compiler/tests/name_collision/reject_rule_named_pass.hua	line 3: `Pass` holds a rule value
 reject	compiler/tests/name_collision/reject_rule_named_data.hua	line 6: `Item` holds a rule value
+reject	compiler/tests/name_collision/reject_const_variant.hua	line 7: `Red` is a value
 probe compiler/tests/name_collision/nc_x.hua
 probe compiler/tests/name_collision/nc_x_rule_y.hua
 pass compiler/tests/else_if_long.hua

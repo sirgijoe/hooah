@@ -1,0 +1,11 @@
+// The constant was read as the variant `Red`.
+choice Color
+    Red
+    Blue
+end
+
+Red = ["a", "b"]
+
+rule main(sys)
+    sys.print(Text(Red))
+end
