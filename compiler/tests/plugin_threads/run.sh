@@ -21,7 +21,8 @@ all() {
 }
 # stop <how> <part> <signal> <status> <all it prints>: a stop signal the program does not ask about
 stop() {
-  "$T/$1" "$2" >"$T/o" 2>&1 & P=$!
+  : >"$T/o"   # the job may empty it late: the "open" of the check before must not be taken for this one's
+  "$T/heed" "$T/$1" "$2" >"$T/o" 2>&1 & P=$!
   i=0; while ! grep -q '^open' "$T/o" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   sleep 0.2; kill -$3 $P; wait $P 2>/dev/null; rc=$?; n=$((n+1))
   [ $rc -eq "$4" ] && [ "$(tr '\n' '|' <"$T/o")" = "$5" ] || bad "$1 $2, SIG$3: status $rc, printed $(head -c 1500 "$T/o" | tr '\n' '|')"
@@ -33,14 +34,14 @@ build() {   # build <how> <C compiler and flags>
 }
 can() { printf 'int main(void){return 0;}' >"$T/t.c" && cc $1 "$T/t.c" -o "$T/t" 2>/dev/null && "$T/t" 2>/dev/null; }
 
+# A background job of sh ignores SIGINT, and what is ignored stays ignored in every program it starts, this suite too when it runs in one.
+printf '#include <signal.h>\n#include <unistd.h>\nint main(int c, char** v) { (void)c; signal(SIGINT, SIG_DFL); execv(v[1], v + 1); return 127; }\n' >"$T/heed.c"
+cc "$T/heed.c" -o "$T/heed" || exit 1
 build plain cc || exit 1
 all plain
 stop plain sleep TERM 143 "open|closed 2|closed 1|"
 stop plain next TERM 143 "open|closed 2|closed 1|"
-if [ "$(uname)" = Linux ]; then   # a background job of sh ignores SIGINT, and what is ignored stays ignored: timeout sends it
-  n=$((n+1)); timeout --preserve-status -s INT 1 "$T/plain" next >"$T/o" 2>&1; rc=$?
-  [ $rc -eq 130 ] && [ "$(tr '\n' '|' <"$T/o")" = "open|closed 2|closed 1|" ] || bad "SIGINT: status $rc, printed $(tr '\n' '|' <"$T/o")"
-fi
+stop plain next INT 130 "open|closed 2|closed 1|"
 stop plain busy TERM 143 "open|$LATE (the handle of a native rule); the program ends without it|"
 want plain stuck 3 "open|$LATE (the handle of evdemo.worker); the program ends without it|"
 want plain owner 1 "fault[R821]: native rule evdemo.no_owner: made an event source or a queue, but gives no handle that could own it|  in no_owner (evdemo.hua line 38) <- main (line 135)|"
