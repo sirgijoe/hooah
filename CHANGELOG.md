@@ -8,7 +8,7 @@ Not released: there is no tag or published release for this work yet.
 
 ### Breaking changes
 - A `when` over `event.Event` needs an arm for the new `Signal(name)` (or `_`): after `w.catch`, the event loop hands on SIGHUP, SIGUSR1 and SIGUSR2.
-- A native plugin whose C code asks the system for random bytes lists `random` in `needs`, and `hua trust` says so. The shipped `tls` now needs `["net", "random"]` and `sqlite` `["fs", "random"]`. A Hooah plugin cannot list it; it takes a `rand.Source` (`rand`).
+- A native plugin whose C code asks the system for random bytes lists `random` in `needs`, and `hua trust` says so. The shipped `tls` now needs `random` too, and `sqlite` needs `["fs", "random"]`. A Hooah plugin cannot list it; it takes a `rand.Source` (`rand`).
 - `httpd`: `start`, `new_server` and `serve` take a clock, and the plugin needs `clock`. A whole request has 5 minutes and a whole answer 10 (`Limits.request_ms`, `reply_ms`; 0 is off).
 - `postgres`: a password the server asks for in clear or as md5 goes out only over TLS; `allow_plain_password(o)` lets it go without, for a server on the same machine. SCRAM and trust logins are as before.
 - `websocket`: `connect`, `accept`, `start_client`, `start_server`, `client_over` and `server_over` take a clock, and the plugin needs `clock`. A whole opening handshake has 60 seconds (`with_handshake_ms`; 0 is off).
