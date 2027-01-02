@@ -166,7 +166,7 @@ if ($all.Count -ge 1 -and [string]$all[0] -eq "toolchain") {
     exit $LASTEXITCODE
 }
 # source tools: hua fmt, outline, impact, context, fm, search, deps, slice, rename, new, diagnose; help, --help, -h print every command (search, deps, slice, rename, new, diagnose, help: UNTESTED-WIN)
-# hua.cmd pack: a Windows folder, a Linux folder and a macOS app (tools\pack.hua), as in hua.sh. UNTESTED-WIN
+# hua.cmd pack: a Windows folder, a Linux folder and a macOS app (tools\pack.hua), as in hua.sh.
 if ($all.Count -ge 1 -and [string]$all[0] -eq "pack") {
     $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
     . (Join-Path $Root "tools\toolchain.lib.ps1")
