@@ -435,3 +435,24 @@ rule two_keys() Bool
 end
 
 >> two_keys()
+
+// ---- sub-protocol names are compared as written (RFC 6455 section 4.2.2), not lower-cased
+rule with_proto(offer Text) Text
+    rep(OKREQ, "\r\n\r\n", "\r\nSec-WebSocket-Protocol: " + offer + "\r\n\r\n")
+end
+
+>> shake(with_proto("chatV2"), websocket.with_protocols(websocket.default_config(), ["chatV2"])) == "1/chatV2//chat"
+>> shake(with_proto("x, MQTT"), websocket.with_protocols(websocket.default_config(), ["MQTT"])) == "1/MQTT//chat"
+>> shake(with_proto("chat"), websocket.with_protocols(websocket.default_config(), ["Chat"])) == "1///chat"
+>> answer_text(with_proto("v10.Stomp"), websocket.with_protocols(websocket.default_config(), ["v10.Stomp"])).contains("Sec-WebSocket-Protocol: v10.Stomp\r\n")
+
+// ---- a header value with a control character (a bare CR or LF) is refused, on both ends
+rule with_field(value Text) Text
+    rep(OKREQ, "\r\n\r\n", "\r\nX-Note: " + value + "\r\n\r\n")
+end
+
+>> shake(with_field("a\tb"), websocket.default_config()) == "1///chat"
+>> shake(with_field("a\nb"), websocket.default_config()) == "Handshake "
+>> shake(with_field("a\rb"), websocket.default_config()) == "Handshake "
+>> shake(with_field("a\u{1b}[2Jb"), websocket.default_config()) == "Handshake "
+>> answer(HEAD101 + "X-Note: a\nSet-Cookie: x\r\n\r\n", websocket.default_config()) == "Handshake"

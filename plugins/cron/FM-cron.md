@@ -1,6 +1,6 @@
 # FM-cron
 
-`use cron` is a pure-Hooah 5-field cron expression parser and UTC schedule calculator. It requires no capabilities (`needs: []`) and operates purely on Unix timestamps (`Int` seconds, UTC). It supports lists, ranges, steps, named months (`JAN`..`DEC`) and weekdays (`SUN`..`SAT`, `0` and `7` = Sunday), `@yearly`/`@annually`/`@monthly`/`@weekly`/`@daily`/`@midnight`/`@hourly` aliases, Gregorian leap years, and the Vixie cron day-of-month OR day-of-week rule.
+`use cron` is a pure-Hooah 5-field cron expression parser and UTC schedule calculator. It has `needs: []` and works on Unix timestamps (`Int` seconds, UTC). It supports lists, ranges, steps, named months (`JAN`..`DEC`) and weekdays (`SUN`..`SAT`, `0` and `7` = Sunday), `@yearly`/`@annually`/`@monthly`/`@weekly`/`@daily`/`@midnight`/`@hourly` aliases, Gregorian leap years, and the Vixie cron day-of-month OR day-of-week rule.
 
 - **Types:**
   - `Error`:
@@ -22,7 +22,7 @@
 - **Not supported:** 6-field seconds cron, `L`/`W`/`#` modifiers, IANA timezones (UTC only), running background jobs.
 
 - **Common mistakes:**
-  - Expecting `0 0 15 * FRI` to mean "Friday the 15th only" (in Vixie cron, when both `dom` and `dow` are non-`*`, a day matches if **either** `dom` **or** `dow` matches).
+  - Expecting `0 0 15 * FRI` to mean "Friday the 15th only" (in Vixie cron, if neither field starts with `*`, **either** may match; else, as with `*/2`, both must).
   - Passing a 6-field expression with seconds (returns `CrSyntax`).
   - Passing timestamps in milliseconds instead of Unix seconds.
   - Calling `matches(s, ts)` with a non-zero `ts % 60` (always returns `false` because cron resolution is minutes).

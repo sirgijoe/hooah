@@ -16,7 +16,7 @@
   "fm": "FM-smtp.md",
   "fake": "",
   "files": {
-    "smtp.hua": "sha256:0eacaa00452129d97e25b239f46b6dc72ed9debe79674630d2b36290c167999e",
-    "FM-smtp.md": "sha256:8a8c79861d53e2f76401d77f495ea8e0c41a6271f534f17663d1480947128b39"
+    "smtp.hua": "sha256:154ec97d1676399df9dbfe9a75bd9426c8acc31955caa64e92b7e27e9258562c",
+    "FM-smtp.md": "sha256:7967f2798e572fefa975f51b19a4f051cedc360f8c77f99185907db4800b6e80"
   }
 }

@@ -1,10 +1,10 @@
 # FM-sigv4
 
-`use sigv4` is a pure-Hooah AWS Signature Version 4 request signer built on the core `hash` module (`hash.sha256`, `hash.hmac_sha256`, `hash.hmac_sha256_raw`). It requires no capabilities (`needs: []`), never reads the system clock, and never sends HTTP requests: callers pass `amz_date` (`YYYYMMDDTHHMMSSZ`) and `Request` values and receive signed headers or presigned query strings.
+`use sigv4` is a pure-Hooah AWS Signature Version 4 request signer built on core `hash` (`sha256`, `hmac_sha256`, `hmac_sha256_raw`). It has `needs: []`, reads no clock and sends nothing: callers pass `amz_date` (`YYYYMMDDTHHMMSSZ`) and `Request` values and receive signed headers or presigned query strings.
 
 - **Types:**
   - `Error`:
-    - `AwsMisuse(why Text)` — empty credentials, empty region/service/method, missing `host` header, empty header name, malformed `amz_date` (not `YYYYMMDDTHHMMSSZ`), or `expires_sec` outside `1..604800` in `presign`.
+    - `AwsMisuse(why Text)` — empty credentials, empty region/service, bad method or header name, control characters, a header spelled twice, no `host`, malformed `amz_date` (not `YYYYMMDDTHHMMSSZ`), or `expires_sec` outside `1..604800` in `presign`.
   - `Credentials`: `access_key Text`, `secret_key Text`, `session_token Text` (`""` when unused).
   - `Request`: `method Text`, `path Text`, `query {Text: Text}`, `headers {Text: Text}`, `body Bytes`.
   - `Signed`: `authorization Text`, `headers {Text: Text}` (lowercased, with `x-amz-date`, optional `x-amz-security-token`, and `authorization`), `canonical_request Text`, `string_to_sign Text`, `signature Text`.
@@ -13,7 +13,7 @@
 - **Rules:**
   - `uri_encode(s Text, encode_slash Bool) Text` — RFC 3986 percent-encoding (`encode_slash: false` preserves `/` for URI paths).
   - `signing_key(secret_key Text, date_stamp Text, region Text, service Text) Bytes` — 4-step HMAC-SHA256 key derivation.
-  - `sign(creds Credentials, region Text, service Text, amz_date Text, req Request) Signed fails Error` — computes `Authorization` header and updated header map.
+  - `sign(creds Credentials, region Text, service Text, amz_date Text, req Request) Signed fails Error` — `Authorization` and headers; `x-amz-content-sha256`, if given, is the payload hash.
   - `presign(creds Credentials, region Text, service Text, amz_date Text, expires_sec Int, req Request) Presigned fails Error` — computes `UNSIGNED-PAYLOAD` presigned query string (`expires_sec` in `1..604800`).
   - `error_text(e Error) Text` — formats `sigv4.Error` as a one-line string.
 

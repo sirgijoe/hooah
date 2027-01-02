@@ -11,7 +11,7 @@
     },
     "cron": {
       "version": "0.1.0",
-      "manifest": "sha256:c7b0b1438fbea0071a4222fddbfe989c9f83b09c2699d64df52df67bf22af173"
+      "manifest": "sha256:f7aa0020233b814b5fc1db9cabbcf4121c5986cd7e5eb1f734a1c78abfaf5457"
     },
     "crypto": {
       "version": "0.1.0",
@@ -51,11 +51,11 @@
     },
     "jwt": {
       "version": "0.1.0",
-      "manifest": "sha256:1539ea1799161c92ee73222f2c60d88998a3f9c0ad7ce6accbde327f3a8cab95"
+      "manifest": "sha256:bdca47e8cc07a4ae76c4de59ad5842a415339c0154f9fb496d1298dbcae2afb1"
     },
     "log": {
       "version": "0.1.0",
-      "manifest": "sha256:fcca7da548fa697c5d5068acf7bbb83b5d13a8a7a46cd1c17cf570d0bc1b5249"
+      "manifest": "sha256:eba636d5b0ebfe04d0092363acbe0ab6bf909f053ef4086ff782aa8b47f80289"
     },
     "markdown": {
       "version": "0.1.0",
@@ -115,11 +115,11 @@
     },
     "sigv4": {
       "version": "0.1.0",
-      "manifest": "sha256:7a2138f22a4be2f73233a05c98672b0614913371900d855b34dc41ae373f7e8b"
+      "manifest": "sha256:76d10aa3ff75a3f1f6b6ff368fb101b0e6af6afac15c110e590db66260e6f941"
     },
     "smtp": {
       "version": "0.1.0",
-      "manifest": "sha256:b7c6335af43f6bcc147e3b36a4d7bf1ffa92516802d81adc9d02add610a1c404"
+      "manifest": "sha256:635fde0142dd87982b7835908784db815916639e0540092788c21d5a687b924b"
     },
     "sqlite": {
       "version": "0.1.0",
@@ -155,7 +155,7 @@
     },
     "totp": {
       "version": "0.1.0",
-      "manifest": "sha256:9f87cf0e5e7e71860191d4aea753075d4cb13e0f8190caae904aa1861fb504c1"
+      "manifest": "sha256:8c3c5f405b5da1db2cf9d2119829c2e27e027456d89412b26391718be38ca2ad"
     },
     "unicode": {
       "version": "0.1.0",
@@ -175,7 +175,7 @@
     },
     "websocket": {
       "version": "0.1.0",
-      "manifest": "sha256:ce432e43e1019efb939854629171313e7cb49b71ee010bf7b665632b7af32876"
+      "manifest": "sha256:bd1a9804faa3955ede9552dbca5cb8cc2735970a7ab3f6f70d17d238b47f9324"
     },
     "xml": {
       "version": "0.1.0",

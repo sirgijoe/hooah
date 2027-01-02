@@ -36,3 +36,34 @@ end
 >> totp.totp(Bytes("secret"), 100, totp.with_digits(totp.options(), 4)).is_fail
 >> totp.totp(Bytes("secret"), 100, totp.with_period(totp.options(), 999999)).is_fail
 >> totp.verify_totp(Bytes("secret"), "123456", 100, totp.with_window(totp.options(), 500)).is_fail
+
+// ---- a refusal never repeats what may be the secret
+rule leaks(u Text) Bool
+    bad_uri(u).contains("GEZDGNBV") or bad_uri(u) == "ok"
+end
+
+>> not leaks("otpauth://totp/alice?secret%3DGEZDGNBV")
+>> not leaks("otpauth://totp/alice?secretGEZDGNBV")
+>> not leaks("otpauth://totp/alice?digits=6;secret=GEZDGNBV")
+>> not leaks("otpauth://totp/alice?period=30;secret=GEZDGNBV")
+>> not leaks("otpauth://hotp/alice?counter=1;secret=GEZDGNBV")
+>> not leaks("otpauth://totp/alice?algorithm=SHA1;secret=GEZDGNBV")
+
+// ---- `:` separates issuer and account in a label: build_uri refuses what parse_uri would read differently
+rule built(label Text, issuer Text) Text
+    info = totp.UriInfo("totp", label, issuer, Bytes("12345678901234567890"), totp.OtpSha1, 6, 30, 0)
+    when totp.build_uri(info)
+        Fail(e) => "refused"
+        Pass(u) =>
+            when totp.parse_uri(u)
+                Pass(p) => p.issuer + "|" + p.label
+                Fail(e) => totp.error_text(e)
+            end
+    end
+end
+
+>> built("alice", "Acme:Evil") == "refused"
+>> built("admin", "a:") == "refused"
+>> built("Bank:alice", "") == "refused"
+>> built("host:22", "Acme") == "Acme|host:22"
+>> built("alice", "Acme") == "Acme|alice"

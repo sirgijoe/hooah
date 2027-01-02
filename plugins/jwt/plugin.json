@@ -13,8 +13,8 @@
   "fm": "FM-jwt.md",
   "fake": "",
   "files": {
-    "jwt.hua": "sha256:16dc7f2cb545947c9d4bc59df9596933a38d8f6f210613939565bcd03689ca79",
-    "jwt_hmac.hua": "sha256:0edacb88f6400316ccaa1a64e87eaad5170c06dc7629101f6830c00a167cabda",
-    "FM-jwt.md": "sha256:00706c3127ea315451e72f885de8d1c40a904494fd702065fae87217eb883f2d"
+    "jwt.hua": "sha256:aaa4f0761e99d4fc0c21e7ffdf346c0d7d769140a32661f3709635a14632d86f",
+    "jwt_hmac.hua": "sha256:a91d52863b028e26871145e4c4772318f70c787ed6760092b9971b06daea832a",
+    "FM-jwt.md": "sha256:f7247d996b63abfbd6937ccc2d5b62a2bbe2afd613a021b23b2c358cc059c1f4"
   }
 }

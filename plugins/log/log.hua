@@ -103,8 +103,43 @@ rule timestamp(ms Int) Text
     time.iso(time.from_ms(ms))
 end
 
+// a character that ends a line or drives a terminal: C0 except tab, DEL, C1, U+2028 and U+2029
+rule _is_control(c Int) Bool
+    (c < 32 and c != 9) or (c >= 127 and c <= 159) or c == 8232 or c == 8233
+end
+
+rule _has_control(s Text) Bool
+    each c from s.codes
+        if _is_control(c)
+            return true
+        end
+    end
+    false
+end
+
+// CR and LF as \r and \n, every other control character as \u{hex}
+rule _no_controls(s Text) Text
+    if not _has_control(s)
+        return s
+    end
+    out = [Text]()
+    each ch from s.chars
+        c = Bytes(ch).as_text.or("").codes[0]
+        if c == 10
+            out.add("\\n")
+        else if c == 13
+            out.add("\\r")
+        else if _is_control(c)
+            out.add("\\u{" + hex.text(c, 2) + "}")
+        else
+            out.add(ch)
+        end
+    end
+    out.join("")
+end
+
 rule _escape(s Text) Text
-    s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    _no_controls(s.replace("\\", "\\\\").replace("\"", "\\\"")).replace("\t", "\\t")
 end
 
 // A value for key=value: unchanged when plain, else double-quoted with \" \\ \n \r \t escaped.
@@ -116,15 +151,23 @@ end
 >> quote("say \"hi\"") == "\"say \\\"hi\\\"\""
 >> quote("l1\nl2") == "\"l1\\nl2\""
 rule quote(v Text) Text
-    if v == "" or v.contains(" ") or v.contains("\t") or v.contains("\n") or v.contains("\r") or v.contains("=") or v.contains("\"") or v.contains("\\")
+    if v == "" or v.contains(" ") or v.contains("\t") or v.contains("\n") or v.contains("\r") or v.contains("=") or v.contains("\"") or v.contains("\\") or _has_control(v)
         return "\"" + _escape(v) + "\""
     end
     v
 end
 
-// A message with newlines written as the two characters \n, so a record stays on one line.
+// A name or message with control characters written out, so a record stays on one line.
 rule _one_line(s Text) Text
-    s.replace("\r", "\\r").replace("\n", "\\n")
+    _no_controls(s)
+end
+
+// a key is written bare when it is plain, else quoted like a value
+rule quote_key(k Text) Text
+    if k == ""
+        return "\"\""
+    end
+    quote(k)
 end
 
 // Logger fields first, then the call's extra fields.
@@ -140,11 +183,11 @@ end
 rule text_line(lg Logger, l Level, ms Int, msg Text, extra [Field]) Text
     out = timestamp(ms) + " " + level_name(l)
     if lg.name != ""
-        out = out + " " + lg.name
+        out = out + " " + _one_line(lg.name)
     end
     out = out + " " + _one_line(msg)
     each f from _all_fields(lg, extra)
-        out = out + " " + f.key + "=" + quote(f.value)
+        out = out + " " + quote_key(f.key) + "=" + quote(f.value)
     end
     out
 end

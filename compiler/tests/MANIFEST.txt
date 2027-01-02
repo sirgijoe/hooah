@@ -933,7 +933,7 @@ reject	compiler/tests/miscompile-tests/std_unknown_fn/hash_nope.hua	`hash` has n
 reject	compiler/tests/miscompile-tests/std_unknown_fn/json_nope.hua	`json` has no function `nope`
 reject	compiler/tests/miscompile-tests/std_unknown_fn/path_nope.hua	`path` has no function `nope`
 reject	compiler/tests/miscompile-tests/std_unknown_fn/regex_nope.hua	`regex` has no function `nope`
-pass	plugins/log/tests/all.hua	47 examples: 47 passed
+pass	plugins/log/tests/all.hua	54 examples: 54 passed
 pass	plugins/log/tests/use_log.hua	46 examples: 46 passed
 pass	plugins/flags/tests/all.hua	99 examples: 99 passed
 pass	plugins/flags/tests/use_flags.hua	34 examples: 34 passed
@@ -1378,11 +1378,11 @@ probe	compiler/tests/os_plugins/serial_real.hua
 # http and https without curl (G1 / X15): the core runtime client with the tls plugin engine; every scenario (throwaway CA, chunked, gzip, redirects, 1 MB, proxies, strace) is compiler/tests/http_tls/run.sh
 probe	compiler/tests/http_tls/driver.hua
 # smtp plugin (SMTP client over net and tls: strict replies, AUTH PLAIN/LOGIN, STARTTLS protocol side, message builder with RFC 2047 and MIME; scripted-server transcripts on net.fake, real TLS in memory) and websocket plugin (RFC 6455 client and server over net and tls, frame fuzz, loopback echo, wss in memory)
-pass	plugins/smtp/tests/message.hua	177 examples: 177 passed
-pass	plugins/smtp/tests/session.hua	145 examples: 145 passed
+pass	plugins/smtp/tests/message.hua	185 examples: 185 passed
+pass	plugins/smtp/tests/session.hua	149 examples: 149 passed
 pass	plugins/smtp/tests/secure.hua	13 examples: 13 passed
 pass	plugins/websocket/tests/frames.hua	134 examples: 134 passed
-pass	plugins/websocket/tests/handshake.hua	102 examples: 102 passed
+pass	plugins/websocket/tests/handshake.hua	111 examples: 111 passed
 pass	plugins/websocket/tests/loopback.hua	136 examples: 136 passed
 pass	plugins/websocket/tests/fuzz.hua	24 examples: 24 passed
 pass	plugins/smtp/tests/starttls.hua	7 examples: 7 passed
@@ -1491,11 +1491,11 @@ pass	plugins/memcached/tests/replies.hua	35 examples: 35 passed
 support	plugins/memcached/tests/tls_certs.hua
 pass	plugins/memcached/tests/tls_upgrade.hua	22 examples: 22 passed
 pass	plugins/memcached/tests/use_memcached.hua	19 examples: 19 passed
-pass	plugins/jwt/tests/all.hua	41 examples: 41 passed
-pass	plugins/jwt/tests/fuzz.hua	32 examples: 32 passed
-pass	plugins/jwt/tests/hostile.hua	42 examples: 42 passed
-pass	plugins/jwt/tests/use_jwt.hua	32 examples: 32 passed
-pass	plugins/cron/tests/all.hua	20 examples: 20 passed
+pass	plugins/jwt/tests/all.hua	42 examples: 42 passed
+pass	plugins/jwt/tests/fuzz.hua	33 examples: 33 passed
+pass	plugins/jwt/tests/hostile.hua	57 examples: 57 passed
+pass	plugins/jwt/tests/use_jwt.hua	33 examples: 33 passed
+pass	plugins/cron/tests/all.hua	26 examples: 26 passed
 pass	plugins/cron/tests/fuzz.hua	9 examples: 9 passed
 pass	plugins/cron/tests/hostile.hua	23 examples: 23 passed
 pass	plugins/cron/tests/use_cron.hua	9 examples: 9 passed
@@ -1511,7 +1511,7 @@ pass	plugins/textedit/tests/all.hua	74 examples: 74 passed
 pass	plugins/textedit/tests/hostile.hua	9 examples: 9 passed
 pass	plugins/totp/tests/all.hua	41 examples: 41 passed
 pass	plugins/totp/tests/fuzz.hua	15 examples: 15 passed
-pass	plugins/totp/tests/hostile.hua	32 examples: 32 passed
+pass	plugins/totp/tests/hostile.hua	43 examples: 43 passed
 pass	plugins/totp/tests/use_totp.hua	15 examples: 15 passed
 pass	plugins/semver/tests/all.hua	35 examples: 35 passed
 pass	plugins/semver/tests/fuzz.hua	4 examples: 4 passed
@@ -1519,7 +1519,7 @@ pass	plugins/semver/tests/hostile.hua	45 examples: 45 passed
 pass	plugins/semver/tests/use_semver.hua	4 examples: 4 passed
 pass	plugins/sigv4/tests/all.hua	6 examples: 6 passed
 pass	plugins/sigv4/tests/fuzz.hua	4 examples: 4 passed
-pass	plugins/sigv4/tests/hostile.hua	11 examples: 11 passed
+pass	plugins/sigv4/tests/hostile.hua	26 examples: 26 passed
 pass	plugins/sigv4/tests/use_sigv4.hua	4 examples: 4 passed
 pass	plugins/multipart/tests/all.hua	24 examples: 24 passed
 pass	plugins/multipart/tests/fuzz.hua	16 examples: 16 passed
@@ -1590,7 +1590,7 @@ reject	compiler/tests/s15/proc_with_env_reject.hua	argument 1 of `proc.Runner.wi
 pass	compiler/tests/s15/map_remove.hua	22 examples: 22 passed
 pass	compiler/tests/s15/doc_facts.hua	22 examples: 22 passed
 pass	compiler/tests/s15/fake_warned.hua	5 examples: 5 passed
-pass	plugins/jwt/tests/alg_none_case.hua	38 examples: 38 passed
+pass	plugins/jwt/tests/alg_none_case.hua	39 examples: 39 passed
 pass	plugins/cron/tests/describe_normalized.hua	16 examples: 16 passed
 
 # S16a fm loader (`hua fm` loads Core plus only the chunks a program needs; the checks on the printed manual are compiler/tests/fm_loader/run.sh)

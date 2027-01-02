@@ -1,15 +1,15 @@
 # FM-jwt
 
-`use jwt` is a pure-Hooah JSON Web Token (RFC 7515 / RFC 7519) encoder and verifier supporting HMAC-SHA algorithms `HS256`, `HS384`, and `HS512`. It requires no capabilities (`needs: []`) and never reads the system clock: all time-based claim checks (`exp`, `nbf`, `iat`) use the Unix timestamp (`now_sec Int`) supplied by the caller. Signatures are compared in constant time, and `alg: none` is always rejected.
+`use jwt` is a pure-Hooah JSON Web Token (RFC 7515 / RFC 7519) encoder and verifier supporting HMAC-SHA algorithms `HS256`, `HS384`, and `HS512`. It has `needs: []` and never reads the system clock: claim checks (`exp`, `nbf`, `iat`) use the Unix timestamp (`now_sec Int`) supplied by the caller. Signatures are compared in constant time, and `alg: none` is always rejected.
 
 - **Types:**
   - `Alg`: `JwtHS256`, `JwtHS384`, `JwtHS512`.
   - `Error`:
     - `JwtMalformed(why Text)` — token does not have 3 dot-separated segments, invalid unpadded base64url, non-UTF-8 header/claims, invalid JSON, or non-object claims.
-    - `JwtBadHeader(why Text)` — header is not a JSON object, missing string `alg`, `alg` is `none` (any case), unsupported `alg`, or `alg` is not in `Options.allowed`.
+    - `JwtBadHeader(why Text)` — header is not a JSON object, missing string `alg`, `alg` is `none` (any case), unsupported `alg`, `crit` (`verify`), or `alg` not in `Options.allowed`.
     - `JwtBadSig(why Text)` — constant-time HMAC signature check failed.
     - `JwtExpired(why Text)` — `exp <= now_sec - leeway_sec`.
-    - `JwtNotYet(why Text)` — `nbf > now_sec + leeway_sec` or `iat > now_sec + leeway_sec`.
+    - `JwtNotYet(why Text)` — `nbf > now_sec + leeway_sec` or `iat > now_sec + leeway_sec` (fractions round up).
     - `JwtBadClaim(why Text)` — missing required `exp`, `iss` mismatch, `aud` mismatch, or non-numeric `exp`/`nbf`/`iat`.
     - `JwtMisuse(why Text)` — `claims` passed to `encode` is not a `json.Map`, `Options.allowed` is empty, or `Options.leeway_sec < 0`.
   - `Options`: verification settings (`allowed [Alg]`, `issuer Text?`, `audience Text?`, `leeway_sec Int`, `require_exp Bool`).

@@ -47,3 +47,21 @@ rule test_next_n() Text
 end
 
 >> test_next_n() == "3:3600:7200:10800:true:false"
+
+// ---- Vixie cron: a field that starts with `*` (also `*/2`) does not turn the day rule into OR
+rule first_after(expr Text, ts Int) Int
+    when cron.parse(expr)
+        Fail(e) => -1
+        Pass(s) => cron.next(s, ts).or(-2)
+    end
+end
+
+// 1970-01-05 was the first Monday on an odd day of the month
+>> first_after("0 0 */2 * MON", 0) == 345600
+>> first_after("0 0 */2 * MON", 345600) == 1555200
+>> first_after("0 0 */1 * MON", 0) == 345600
+// day 1 that is a Sunday, Tuesday, Thursday or Saturday: 1970-02-01
+>> first_after("0 0 1 * */2", 0) == 2678400
+// both fields restricted without `*`: either one
+>> first_after("0 0 3 * MON", 0) == 172800
+>> first_after("0 0 1-31/2 * MON", 0) == 172800

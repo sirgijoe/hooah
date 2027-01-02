@@ -90,3 +90,21 @@ rule roundtrip_levels() Bool
     end
     true
 end
+
+// ---- one record stays one line and sends no control sequence to a terminal, whatever the name, message, keys or values hold
+rule clean(s Text) Bool
+    each c from s.codes
+        if (c < 32 and c != 9) or c == 127 or c == 133 or c == 8232 or c == 8233
+            return false
+        end
+    end
+    true
+end
+
+>> clean(log.text_line(log.logger("app\n1970-01-01T00:00:00Z ERROR x"), log.Info, 0, "m", []))
+>> clean(log.text_line(log.logger("a"), log.Info, 0, "m", [log.Field("k\nFORGED", "v")]))
+>> clean(log.text_line(log.logger("a"), log.Info, 0, "\u{1b}[2J\u{7}", []))
+>> clean(log.text_line(log.logger("a"), log.Info, 0, "a\u{2028}b\u{85}c", [log.Field("k", "v\u{1b}]0;t\u{7f}")]))
+>> log.text_line(log.logger("a"), log.Info, 0, "m", [log.Field("u=admin x", "1")]) == "1970-01-01T00:00:00Z INFO a m \"u=admin x\"=1"
+>> log.text_line(log.logger("a"), log.Info, 0, "x\u{1b}y", []) == "1970-01-01T00:00:00Z INFO a x\\u{1b}y"
+>> log.quote("a\u{1b}b") == "\"a\\u{1b}b\""

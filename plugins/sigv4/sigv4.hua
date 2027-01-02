@@ -73,6 +73,50 @@ rule _validate_date(amz_date Text) Text fails Error
     Pass(d)
 end
 
+// a control character would start a new header line
+rule _one_line(s Text) Bool
+    each c from s.codes
+        if (c < 32 and c != 9) or c == 127
+            return false
+        end
+    end
+    true
+end
+
+rule _header_name_ok(s Text) Bool
+    if s == ""
+        return false
+    end
+    each c from s.chars
+        if not c in "!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+            return false
+        end
+    end
+    true
+end
+
+// the headers under their lower-cased names; two spellings of one name are refused, since one value would be lost
+rule _lower_headers(hdrs {Text: Text}) {Text: Text} fails Error
+    out = {Text: Text}()
+    each k from hdrs.keys
+        lk = k.lower.trim
+        if lk == ""
+            return Fail(AwsMisuse("header name cannot be empty"))
+        end
+        if not _header_name_ok(lk)
+            return Fail(AwsMisuse("a header name is not valid"))
+        end
+        if lk in out
+            return Fail(AwsMisuse(f"the header `{lk}` is given twice"))
+        end
+        out[lk] = _collapse_ws(hdrs[k])
+    end
+    if not ("host" in out)
+        return Fail(AwsMisuse("headers must include `host`"))
+    end
+    Pass(out)
+end
+
 rule _validate_base(creds Credentials, region Text, service Text, req Request) Nothing fails Error
     if creds.access_key == "" or creds.secret_key == ""
         return Fail(AwsMisuse("access_key and secret_key cannot be empty"))
@@ -82,6 +126,14 @@ rule _validate_base(creds Credentials, region Text, service Text, req Request) N
     end
     if req.method == ""
         return Fail(AwsMisuse("HTTP method cannot be empty"))
+    end
+    if not _header_name_ok(req.method)
+        return Fail(AwsMisuse("HTTP method is not a token"))
+    end
+    each v from [creds.access_key, creds.session_token, region, service]
+        if not _one_line(v)
+            return Fail(AwsMisuse("a credential, region or service holds a control character"))
+        end
     end
     Pass(Nothing)
 end
@@ -103,8 +155,9 @@ data QPair
     line Text
 end
 
+// U+0001 is below every character of an encoded name, so a name sorts before a longer one that starts with it
 rule _qpair_key(p QPair) Text
-    p.k + "=" + p.v
+    p.k + "\u{1}" + p.v
 end
 
 rule _canonical_query(q {Text: Text}) Text
@@ -145,17 +198,7 @@ data CanonHeaders
 end
 
 rule _canonical_headers(hdrs {Text: Text}, amz_date Text, session_token Text) CanonHeaders fails Error
-    lower_map = {Text: Text}()
-    each k from hdrs.keys
-        lk = k.lower.trim
-        if lk == ""
-            return Fail(AwsMisuse("header name cannot be empty"))
-        end
-        lower_map[lk] = _collapse_ws(hdrs[k])
-    end
-    if not ("host" in lower_map)
-        return Fail(AwsMisuse("headers must include `host`"))
-    end
+    lower_map = _lower_headers(hdrs)?
     lower_map["x-amz-date"] = amz_date
     if session_token != ""
         lower_map["x-amz-security-token"] = session_token
@@ -189,7 +232,8 @@ rule sign(creds Credentials, region Text, service Text, amz_date Text, req Reque
     ch = _canonical_headers(req.headers, amz_date, creds.session_token)?
     curi = _canonical_uri(req.path)
     cq = _canonical_query(req.query)
-    payload_hash = hash.sha256(req.body)
+    // S3: the canonical request ends in the value of x-amz-content-sha256 ("UNSIGNED-PAYLOAD", ...) when that header is sent
+    payload_hash = ch.merged.get("x-amz-content-sha256").or(hash.sha256(req.body))
     creq = f"{req.method.upper}\n{curi}\n{cq}\n{ch.block}\n{ch.signed_names}\n{payload_hash}"
     scope = f"{ds}/{region}/{service}/aws4_request"
     sts = f"AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{hash.sha256(creq)}"
@@ -209,17 +253,7 @@ rule presign(creds Credentials, region Text, service Text, amz_date Text, expire
         return Fail(AwsMisuse("presign expires_sec must be 1..604800"))
     end
     // Canonicalize headers (host only if no other headers provided)
-    lower_map = {Text: Text}()
-    each k from req.headers.keys
-        lk = k.lower.trim
-        if lk == ""
-            return Fail(AwsMisuse("header name cannot be empty"))
-        end
-        lower_map[lk] = _collapse_ws(req.headers[k])
-    end
-    if not ("host" in lower_map)
-        return Fail(AwsMisuse("headers must include `host`"))
-    end
+    lower_map = _lower_headers(req.headers)?
     hlist = [HPair]()
     each k from lower_map.keys
         hlist.add(HPair(k, lower_map[k]))

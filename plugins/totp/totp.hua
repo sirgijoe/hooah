@@ -305,6 +305,14 @@ rule _alg_str(a Alg) Text
     end
 end
 
+// an algorithm name to repeat in an error; anything longer or odder may be a secret run into it
+rule _safe(s Text) Text
+    if s.len <= 8 and s != ""
+        return s
+    end
+    "?"
+end
+
 rule _parse_alg(s Text) Alg fails Error
     u = s.upper
     if u == "SHA1"
@@ -316,7 +324,7 @@ rule _parse_alg(s Text) Alg fails Error
     if u == "SHA512"
         return Pass(OtpSha512)
     end
-    Fail(OtpBadUri(f"unsupported algorithm `{s}`"))
+    Fail(OtpBadUri(f"unsupported algorithm `{_safe(s)}`"))
 end
 
 rule _pct_encode(s Text) Text
@@ -367,6 +375,10 @@ rule build_uri(info UriInfo) Text fails Error
     _validate_params(info.secret, info.digits, info.period, 0)?
     if info.kind == "hotp" and info.counter < 0
         return Fail(OtpMisuse("counter cannot be negative"))
+    end
+    // `:` parts issuer and account, also when percent-encoded (Key Uri Format), so neither may hold one by itself
+    if info.issuer.contains(":") or (info.issuer == "" and info.label.contains(":"))
+        return Fail(OtpBadUri("an issuer, or a label without an issuer, cannot hold `:`"))
     end
     lbl = _pct_encode(info.label)
     if info.issuer != ""
@@ -423,7 +435,7 @@ rule parse_uri(uri Text) UriInfo fails Error
         if pair == ""
             continue
         end
-        eq = pair.index_of("=").ok_or(OtpBadUri(f"malformed query parameter `{pair}`"))?
+        eq = pair.index_of("=").ok_or(OtpBadUri("a query parameter without `=`"))?
         k = pair[0..eq].lower
         v = _pct_decode(pair[eq + 1..pair.len])?
         if k == "secret"
@@ -433,11 +445,11 @@ rule parse_uri(uri Text) UriInfo fails Error
         else if k == "algorithm"
             alg = _parse_alg(v)?
         else if k == "digits"
-            digits = Int(v).ok_or(OtpBadUri(f"invalid digits `{v}`"))?
+            digits = Int(v).ok_or(OtpBadUri("invalid digits"))?
         else if k == "period"
-            period = Int(v).ok_or(OtpBadUri(f"invalid period `{v}`"))?
+            period = Int(v).ok_or(OtpBadUri("invalid period"))?
         else if k == "counter"
-            counter = Int(v).ok_or(OtpBadUri(f"invalid counter `{v}`"))?
+            counter = Int(v).ok_or(OtpBadUri("invalid counter"))?
             saw_counter = true
         end
     end

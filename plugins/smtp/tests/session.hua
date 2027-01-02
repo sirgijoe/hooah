@@ -519,3 +519,18 @@ end
 
 >> garbage_bytes(1, 200)
 >> garbage_bytes(2, 200)
+
+// ---- a UTF-8 character of a reply cut in two by the reads (16384 bytes each) is not a protocol error
+rule split_greeting(pad Int, tail Text) Text
+    script = ("220-" + "a".repeat(994) + CRLF).repeat(16) + "220-" + "a".repeat(pad) + tail + CRLF + "220 ok" + CRLF
+    e = env(script, popts())
+    when smtp.greeting(e.n, e.c)
+        Pass(c) => "ok"
+        Fail(err) => _en(err)
+    end
+end
+
+>> split_greeting(379, "\u{e9}") == "ok"
+>> split_greeting(378, "\u{20ac}") == "ok"
+>> split_greeting(377, "\u{1f600}") == "ok"
+>> split_greeting(0, "\u{e9}") == "ok"

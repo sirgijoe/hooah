@@ -8,6 +8,7 @@ use bits
 >> base64url_decode("eyJhbGciOiJIUzI1NiJ9") == Hold(Bytes("{\"alg\":\"HS256\"}"))
 >> base64url_decode("ab+c").is_absent
 >> base64url_decode("ab=c").is_absent
+>> base64url_decode("ab\nc").is_absent
 rule base64url_encode(b Bytes) Text
     s = base64.encode(b)
     s = s.replace("+", "-").replace("/", "_")
@@ -18,8 +19,11 @@ rule base64url_encode(b Bytes) Text
 end
 
 rule base64url_decode(t Text) Bytes?
-    if t.contains("+") or t.contains("/") or t.contains("=")
-        return Absent
+    // base64url only: the core decoder also skips blanks and line breaks, which would let one signature be written many ways
+    each c from t.codes
+        if not ((c >= 65 and c <= 90) or (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45 or c == 95)
+            return Absent
+        end
     end
     rem = t.len % 4
     if rem == 1

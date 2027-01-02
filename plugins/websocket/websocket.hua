@@ -393,6 +393,16 @@ rule _hs(why Text) Error
     WsHandshake(why)
 end
 
+// a control character other than tab (RFC 7230 section 3.2.6): a bare CR or LF would start a new line wherever the value is copied
+rule _has_bad_char(s Text) Bool
+    each c from s.codes
+        if (c < 32 and c != 9) or c == 127
+            return true
+        end
+    end
+    false
+end
+
 rule _parse_head(b Bytes, e Int) _Head fails Error
     text = b[0..e].as_text
     if text.is_absent
@@ -413,7 +423,11 @@ rule _parse_head(b Bytes, e Int) _Head fails Error
         if not _token_ok(name)
             return Fail(_hs("a header name is not valid"))
         end
-        hs.add(Header(name, line[at + 1..line.len].trim))
+        value = line[at + 1..line.len]
+        if _has_bad_char(value)
+            return Fail(_hs("a header value holds a control character"))
+        end
+        hs.add(Header(name, value.trim))
     end
     Pass(_Head(lines[0], hs))
 end
@@ -888,10 +902,11 @@ rule _server_check(n net.Net, c Conn, h _Head) Conn fails Error
     chosen = ""
     offered = [Text]()
     each v from _values(h.headers, "sec-websocket-protocol")
-        offered = offered.concat(_tokens(v))
+        // names are compared as written: only "Upgrade" and "Connection" tokens ignore case
+        offered = offered.concat(v.split(",").map(x => x.trim))
     end
     each p from offered
-        if chosen == "" and p in c.cfg.protocols
+        if chosen == "" and p != "" and p in c.cfg.protocols
             chosen = p
         end
     end

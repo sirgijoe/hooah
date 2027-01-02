@@ -1,12 +1,12 @@
 # FM-totp
 
-`use totp` is a pure-Hooah HOTP (RFC 4226) and TOTP (RFC 6238) authenticator library with RFC 4648 Base32 and `otpauth://` URI support. It requires no capabilities (`needs: []`) and never reads the system clock: callers pass Unix timestamps (`now_sec Int`) explicitly. Codes are compared in constant time.
+`use totp` is a pure-Hooah HOTP (RFC 4226) and TOTP (RFC 6238) authenticator library with RFC 4648 Base32 and `otpauth://` URI support. It has `needs: []` and never reads the system clock: callers pass Unix timestamps (`now_sec Int`) explicitly. Codes are compared in constant time.
 
 - **Types:**
   - `Alg`: `OtpSha1` (default), `OtpSha256`, `OtpSha512`.
   - `Error`:
     - `OtpBadBase32(why Text)` — invalid Base32 character, bad `=` padding, or invalid quantum length.
-    - `OtpBadUri(why Text)` — malformed `otpauth://` URI, missing `secret` or HOTP `counter`, or unsupported algorithm.
+    - `OtpBadUri(why Text)` — malformed `otpauth://` URI, missing `secret` or HOTP `counter`, unsupported algorithm, or an ambiguous `:`.
     - `OtpMisuse(why Text)` — empty secret, `digits` outside `6..8`, `period` outside `1..86400`, `window` outside `0..100`, or negative `counter`/`now_sec`.
   - `Options`: `alg Alg`, `digits Int`, `period Int`, `window Int`.
   - `UriInfo`: `kind Text` (`"totp"` or `"hotp"`), `label Text`, `issuer Text`, `secret Bytes`, `alg Alg`, `digits Int`, `period Int`, `counter Int`.

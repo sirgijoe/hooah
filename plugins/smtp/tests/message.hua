@@ -342,3 +342,30 @@ end
 >> smtp.is_transient(smtp.Permanent(550, "no")) == false
 >> smtp.is_transient(smtp.AuthFailed(535, "no")) == false
 >> smtp.is_transient(smtp.BadMessage("x")) == false
+
+// ---- header lines stay within the 998 characters of RFC 5322 section 2.1.1
+rule longest_header(m smtp.Message) Int
+    t = rend(m)
+    if t.starts_with("ERR ")
+        return -1
+    end
+    head = t.split("\r\n\r\n")[0]
+    most = 0
+    each line from head.split("\r\n")
+        most = most.max(line.len)
+    end
+    most
+end
+
+rule plain_msg(subject Text) smtp.Message
+    smtp.message("a@x.test", ["b@x.test"], subject, "hi")
+end
+
+>> longest_header(plain_msg("a".repeat(1500))) > 0
+>> longest_header(plain_msg("a".repeat(1500))) <= 998
+>> longest_header(plain_msg("see " + "u".repeat(1200) + " now")) <= 998
+>> rend(plain_msg("a".repeat(1500))).contains("=?UTF-8?B?")
+>> rend(smtp.with_header(plain_msg("s"), "X-Long", "v".repeat(1200))) == "ERR BadMessage"
+>> rend(smtp.with_message_id(plain_msg("s"), "i".repeat(1200) + "@x.test")) == "ERR BadMessage"
+>> rend(smtp.attach(plain_msg("s"), "n".repeat(1200), "text/plain", Bytes("x"))) == "ERR BadMessage"
+>> longest_header(smtp.with_header(plain_msg("s"), "X-Words", "word ".repeat(400))) <= 998

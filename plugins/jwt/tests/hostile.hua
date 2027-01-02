@@ -36,3 +36,40 @@ rule empty_allowed() Text
 end
 
 >> empty_allowed() == "misuse: Options.allowed must contain at least one algorithm"
+
+// ---- a token is accepted only as it was signed
+rule good() Text
+    jwt.encode(jwt.JwtHS256, json.Map({"sub": json.Text("u1")}), Bytes("secret")).or("")
+end
+
+rule sig_split(mid Text) Text
+    t = good()
+    probe(t[0..t.len - 10] + mid + t[t.len - 10..t.len])
+end
+
+>> probe(good()) == "ok"
+>> probe(good() + "\n") == "malformed: invalid base64url in JWT signature"
+>> probe(good() + " ") == "malformed: invalid base64url in JWT signature"
+>> probe(" " + good()) == "malformed: invalid base64url in JWT header"
+>> sig_split("\r\n") == "malformed: invalid base64url in JWT signature"
+
+// RFC 7515 section 4.1.11: a `crit` extension that is not understood makes the token invalid
+rule with_header(name Text, v json.Value) Text
+    probe(jwt.encode_with_header(jwt.JwtHS256, {name: v}, json.Map({"sub": json.Text("u1")}), Bytes("secret")).or(""))
+end
+
+>> with_header("crit", json.List([json.Text("exp2")])) == "bad header: unsupported `crit` header"
+>> with_header("crit", json.List([])) == "bad header: unsupported `crit` header"
+>> with_header("crit", json.Null) == "bad header: unsupported `crit` header"
+>> with_header("kid", json.Text("crit")) == "ok"
+
+// RFC 7519: not before `nbf`, also when it has a fraction (probe checks at second 1000)
+rule at_claim(name Text, v Float) Text
+    probe(jwt.encode(jwt.JwtHS256, json.Map({name: json.Float(v)}), Bytes("secret")).or(""))
+end
+
+>> at_claim("nbf", 1000.5) == "not yet valid: JWT is not valid yet (`nbf`)"
+>> at_claim("iat", 1000.25) == "not yet valid: JWT `iat` is in the future"
+>> at_claim("nbf", 999.5) == "ok"
+>> at_claim("nbf", 1000.0) == "ok"
+>> at_claim("exp", 1000.5) == "ok"

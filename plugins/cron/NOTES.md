@@ -6,5 +6,5 @@
 ## Design & assumptions
 - **Variant names:** Prefixed with `Cr` (`CrSyntax`, `CrOutOfRange`, `CrNoMatch`, `CrMisuse`) to avoid clashes across modules.
 - **Timezone:** All calculations are in UTC.
-- **`dom` OR `dow` rule:** When both day-of-month and day-of-week are restricted (neither is `*`), a day matches if EITHER `dom` OR `dow` matches (standard Vixie cron behavior).
+- **`dom` OR `dow` rule:** When neither day-of-month nor day-of-week begins with `*`, a day matches if EITHER `dom` OR `dow` matches; if one begins with `*` (also `*/2`), BOTH must match (standard Vixie cron behavior).
 - **Bounded search:** Day search is bounded to 3660 days (~10 years, covering 4-year leap cycles and 8-year leap-skip boundaries); impossible schedules like `0 0 31 2 *` return `Fail(CrNoMatch(...))`.

@@ -160,8 +160,9 @@ rule parse(expr Text) Schedule fails Error
     if dows_raw[7]
         dows[0] = true
     end
-    dom_wild = parts[2] == "*"
-    dow_wild = parts[4] == "*"
+    // as Vixie cron: a field that begins with `*` (so `*/2` too) does not count as restricting the day
+    dom_wild = parts[2].starts_with("*")
+    dow_wild = parts[4].starts_with("*")
     Pass(Schedule(parts.join(" "), mins, hrs, doms, months, dows, dom_wild, dow_wild))
 end
 
@@ -202,14 +203,9 @@ rule _day_matches(s Schedule, dt DateUtc) Bool
     if not s.months[dt.month]
         return false
     end
-    if s.dom_wild and s.dow_wild
-        return true
-    end
-    if s.dom_wild
-        return s.dows[dt.dow]
-    end
-    if s.dow_wild
-        return s.doms[dt.day]
+    // with a `*` field both must match (a plain `*` matches every day); without one, either
+    if s.dom_wild or s.dow_wild
+        return s.doms[dt.day] and s.dows[dt.dow]
     end
     s.doms[dt.day] or s.dows[dt.dow]
 end

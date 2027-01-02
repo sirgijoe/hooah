@@ -33,3 +33,44 @@ end
 
 >> bad_presign(0) == "misuse: presign expires_sec must be 1..604800"
 >> bad_presign(604801) == "misuse: presign expires_sec must be 1..604800"
+
+// ---- the canonical query is ordered by the parameter name, then the value (not by the joined "name=value")
+rule query_line(q {Text: Text}) Text
+    req = sigv4.Request("GET", "/", q, {"Host": "h"}, Bytes(""))
+    when sigv4.sign(sigv4.Credentials("ak", "sk", ""), "r", "s", "20150830T123600Z", req)
+        Pass(s) => s.canonical_request.split("\n")[2]
+        Fail(e) => sigv4.error_text(e)
+    end
+end
+
+>> query_line({"a1": "x", "a": "y"}) == "a=y&a1=x"
+>> query_line({"key.1": "2", "key": "1"}) == "key=1&key.1=2"
+>> query_line({"p-x": "", "p": "z"}) == "p=z&p-x="
+>> query_line({"k%": "1", "k": "2"}) == "k=2&k%25=1"
+
+// ---- nothing that goes into a header line may hold a line break
+rule signed(ak Text, token Text, method Text, headers {Text: Text}) Text
+    req = sigv4.Request(method, "/", {Text: Text}(), headers, Bytes("body"))
+    when sigv4.sign(sigv4.Credentials(ak, "sk", token), "r", "s", "20150830T123600Z", req)
+        Pass(s) => s.canonical_request.split("\n").last.or("")
+        Fail(e) => "refused"
+    end
+end
+
+BODY_HASH = "230d8358dc8e8890b4c58deeb62912ee2f20357ae92a5cc861b98e68fe31acb5"
+
+>> signed("ak", "", "GET", {"Host": "h"}) == BODY_HASH
+>> signed("ak", "", "GET", {"Host": "h", "X-A\r\nX-Evil": "1"}) == "refused"
+>> signed("ak", "", "GET", {"Host": "h", "X-A: 1": "1"}) == "refused"
+>> signed("ak", "tok\r\nX-Evil: 1", "GET", {"Host": "h"}) == "refused"
+>> signed("ak\nX-Evil: 1", "", "GET", {"Host": "h"}) == "refused"
+>> signed("ak", "", "GET /x HTTP/1.1\r\n", {"Host": "h"}) == "refused"
+
+// two spellings of one header name would lose a value
+>> signed("ak", "", "GET", {"Host": "h", "X-A": "1", "x-a": "2"}) == "refused"
+>> signed("ak", "", "GET", {"Host": "a", "host": "b"}) == "refused"
+
+// the payload hash of the canonical request is the x-amz-content-sha256 header when the caller sets it (S3)
+>> signed("ak", "", "PUT", {"Host": "h", "x-amz-content-sha256": "UNSIGNED-PAYLOAD"}) == "UNSIGNED-PAYLOAD"
+>> signed("ak", "", "PUT", {"Host": "h", "X-Amz-Content-Sha256": "STREAMING-UNSIGNED-PAYLOAD-TRAILER"}) == "STREAMING-UNSIGNED-PAYLOAD-TRAILER"
+>> signed("ak", "", "PUT", {"Host": "h", "x-amz-content-sha256": BODY_HASH}) == BODY_HASH

@@ -367,13 +367,23 @@ rule _wrap(s Text, width Int) Text
     out.join("\r\n")
 end
 
-// RFC 2047: text with non-ASCII characters becomes `=?UTF-8?B?...?=` words of at most 75 characters (never cutting a character), joined by
+// a word this long cannot be folded into a line of 998 characters (RFC 5322 section 2.1.1)
+rule _long_word(s Text) Bool
+    each w from s.split(" ")
+        if w.len > 900
+            return true
+        end
+    end
+    false
+end
+
+// RFC 2047: text with non-ASCII characters (or a word of over 900, which cannot be folded) becomes `=?UTF-8?B?...?=` words of at most 75 characters (never cutting a character), joined by
 // a folding space. Plain ASCII text stays as it is (folded at spaces when over 76 characters).
 rule encode_header(text Text) Text fails Error
     if _has_ctl(text)
         return Fail(_bad("a header value holds a line break"))
     end
-    if _ascii(text) and not text.contains("=?")
+    if _ascii(text) and not text.contains("=?") and not _long_word(text)
         return Pass(_fold(text))
     end
     words = [Text]()
@@ -584,6 +594,18 @@ rule _bad_header_name(n Text) Bool
     false
 end
 
+// true when a header (folded lines joined by CRLF) has a line no server has to accept
+rule _long_line(headers [Text]) Bool
+    each h from headers
+        each line from h.split("\r\n")
+            if line.len > 998
+                return true
+            end
+        end
+    end
+    false
+end
+
 // The whole message as text with CRLF line ends (not yet dot-stuffed), headers then body. Bcc is not written. A text with non-ASCII
 // characters or very long lines goes base64; a subject and display names with non-ASCII characters become RFC 2047 words.
 rule render(m Message) Text fails Error
@@ -627,7 +649,14 @@ rule render(m Message) Text fails Error
         if low == "bcc" or low == "content-type" or low == "mime-version" or low == "content-transfer-encoding" or low == "from" or low == "to" or low == "subject"
             return Fail(_bad(f"the header {h.name} is set by the message fields"))
         end
-        lines.add(f"{h.name}: {h.value}")
+        line = f"{h.name}: {h.value}"
+        if line.len > 998
+            line = f"{h.name}: " + _fold(h.value)
+        end
+        lines.add(line)
+    end
+    if _long_line(lines)
+        return Fail(_bad("a header line is over 998 characters"))
     end
     body = _text_part("plain", m.text)
     if m.html != ""
@@ -637,7 +666,11 @@ rule render(m Message) Text fails Error
     if not m.attachments.is_empty
         mixed = [_render_part(body)]
         each a from m.attachments
-            mixed.add(_render_part(_file_part(a)?))
+            part = _file_part(a)?
+            if _long_line(part.headers)
+                return Fail(_bad("a header line of an attachment is over 998 characters"))
+            end
+            mixed.add(_render_part(part))
         end
         body = _multipart("mixed", m.subject + m.sender, mixed)
     end
@@ -803,7 +836,18 @@ rule _scan(buf Bytes) _Scan fails Error
     if buf.len == 0
         return Pass(ScanMore)
     end
-    t = buf.as_text
+    // only whole lines are decoded: a read may end in the middle of a UTF-8 character
+    end_at = buf.len
+    while end_at > 0 and buf[end_at - 1] != 10
+        end_at -= 1
+    end
+    if end_at == 0
+        if buf.len > MAX_LINE
+            return Fail(SmtpProtocol("a reply line is too long"))
+        end
+        return Pass(ScanMore)
+    end
+    t = buf[0..end_at].as_text
     if t.is_absent
         return Fail(SmtpProtocol("the reply is not text"))
     end
@@ -848,7 +892,7 @@ rule _scan(buf Bytes) _Scan fails Error
             return Pass(ScanDone(Reply(code, texts), used))
         end
     end
-    if pieces[pieces.len - 1].len > MAX_LINE
+    if buf.len - end_at > MAX_LINE
         return Fail(SmtpProtocol("a reply line is too long"))
     end
     Pass(ScanMore)

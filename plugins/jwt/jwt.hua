@@ -200,7 +200,8 @@ rule _num_claim(claims json.Value, key Text) Int? fails Error
                     if x != x or x < -9000000000000000000.0 or x > 9000000000000000000.0
                         Fail(JwtBadClaim(f"claim `{key}` is out of range"))
                     else
-                        Pass(Hold(x.floor))
+                        // rounded up: `nbf` 10.5 is not reached at second 10, and `exp` 10.5 is not yet passed
+                        Pass(Hold(x.ceil))
                     end
                 _ => Fail(JwtBadClaim(f"claim `{key}` must be a number"))
             end
@@ -245,6 +246,10 @@ rule verify(token Text, secret Bytes, now_sec Int, o Options) Token fails Error
         return Fail(JwtMisuse("the secret is empty: anyone could sign with it"))
     end
     p = _parse_parts(token)?
+    // no extension is understood here, so any `crit` makes the token invalid (RFC 7515 section 4.1.11)
+    if p.header.get("crit").is_hold
+        return Fail(JwtBadHeader("unsupported `crit` header"))
+    end
     if not (p.alg in o.allowed)
         return Fail(JwtBadHeader(f"algorithm `{alg_name(p.alg)}` is not in allowed list"))
     end
