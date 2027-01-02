@@ -6422,7 +6422,8 @@ int64_t hua_clock_mono_us(HuaVal cap) {
 }
 
 /* Waits up to `us` microseconds, or until `wake` has something, ending when asked: the system's plain sleeps run 10 to 15 ms
-   late on Windows (the timer tick) and macOS (wake-ups are put together); Linux's are on time. No wake: NULL on Windows, -1 on macOS. */
+   late on Windows (the timer tick) and macOS (wake-ups are put together); Linux's nanosleep is on time, its poll is not (below).
+   No wake: NULL on Windows, -1 on macOS. */
 #ifdef _WIN32
 static void rt_wait_us(int64_t us, HANDLE wake) {
     HANDLE on[2];
@@ -6436,13 +6437,15 @@ static void rt_wait_us(int64_t us, HANDLE wake) {
     if (n) WaitForMultipleObjects(n, on, FALSE, t ? INFINITE : ms); else Sleep(ms);
     if (t) CloseHandle(t);
 }
-#elif defined(__APPLE__)
-/* macOS may end a wait late by a part of its length, NOTE_CRITICAL or not (9 ms of 120 on a virtual Mac). So a long wait is asked for in
-   parts: this one leaves an eighth, at least 12 ms, for the next, and the last is too short to end late by much. */
+#else
+/* macOS may end a wait late by a part of its length, NOTE_CRITICAL or not (9 ms of 120 on a virtual Mac), and so may Linux end a poll
+   (0.1 % of its time limit, 0.5 % in a niced program: 10 ms of 2000). So a long wait is asked for in parts: this one leaves an eighth,
+   at least 12 ms, for the next, and the last is too short to end late by much. */
 static int64_t rt_part_us(int64_t left) {
     int64_t rest = left / 8 > 12000 ? left / 8 : 12000;
     return left > 16000 ? left - rest : left;
 }
+#ifdef __APPLE__
 /* poll, until `us` is up (-1: no limit), with the kqueue's timer: poll's own limit ends 2 ms late or more. `pf` has room for one more. */
 static void rt_poll_us(struct pollfd* pf, int n, int64_t us) {
     static int kq = -1;
@@ -6479,6 +6482,17 @@ static void rt_wait_us(int64_t us, int wake) {
     struct timespec ts = { (time_t)(us / 1000000), (long)((us % 1000000) * 1000) };
     nanosleep(&ts, NULL);
 }
+#else
+/* poll, until `us` is up (-1: no limit) or something is ready or a signal came */
+static void rt_poll_us(struct pollfd* pf, int n, int64_t us) {
+    int64_t end = us > 0 ? rt_mono_us() + us : 0;
+    for (int64_t left = us;; left = end - rt_mono_us()) {
+        int64_t part = rt_part_us(left);
+        if (poll(pf, (nfds_t)n, left < 0 ? -1 : part > 2000000000LL ? 2000000 : (int)((part + 999) / 1000)) != 0) return;
+        if (us <= 0 || end - rt_mono_us() <= 0) return;
+    }
+}
+#endif
 #endif
 
 /* clock.sleep(ms): a real clock waits (console and Joe programs only, never inside a window loop); a fake clock
@@ -13428,7 +13442,6 @@ static void x_handle(XEv* ev) {
     }
 }
 
-static int ev_poll_ms(int64_t us) { return us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000); }
 static void be_wait(struct pollfd* pf, int n, int64_t us) {
     struct pollfd own;
     if (!pf) pf = &own;
@@ -13439,11 +13452,11 @@ static void be_wait(struct pollfd* pf, int n, int64_t us) {
     }
     a11y_lx_pump();
     int ax = a11y_lx_fd();
-    if (ax < 0) { poll(pf, (nfds_t)n, ev_poll_ms(us)); return; }
+    if (ax < 0) { rt_poll_us(pf, n, us); return; }
     struct pollfd* all = (struct pollfd*)xmalloc(((size_t)n + 1) * sizeof(*all));     /* also wake for a screen reader */
     if (n) memcpy(all, pf, (size_t)n * sizeof(*all));
     all[n].fd = ax; all[n].events = POLLIN; all[n].revents = 0;
-    poll(all, (nfds_t)(n + 1), ev_poll_ms(us));
+    rt_poll_us(all, n + 1, us);
     if (n) memcpy(pf, all, (size_t)n * sizeof(*all));
     xfree(all);
 }
@@ -19359,11 +19372,7 @@ static void ev_wait(EvLoop* lp, int64_t until) {
     if (until >= 0 && left <= 0) return;
     if (unseen && (left < 0 || left > 20000)) left = 20000;
     if (ev_find(lp, EV_UI, 0)) be_wait(pf, n, left);
-#ifdef __APPLE__
     else rt_poll_us(pf, n, left);
-#else
-    else poll(pf, (nfds_t)n, left < 0 ? -1 : left > 2000000000LL ? 2000000 : (int)((left + 999) / 1000));
-#endif
     ev_trace();
     char junk[64];
     while (g_ev_wake[0] >= 0 && read(g_ev_wake[0], junk, sizeof junk) > 0) {}
@@ -29269,7 +29278,7 @@ static bool rt_nap(int64_t ms) {
 #else
         struct pollfd p = { g_ev_wake[0], POLLIN, 0 };
         char junk[64];
-        poll(&p, 1, (int)((left + 999) / 1000));
+        rt_poll_us(&p, 1, left);
 #endif
         while (read(g_ev_wake[0], junk, sizeof junk) > 0) {}
 #endif

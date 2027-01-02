@@ -10,6 +10,9 @@ oks() { n=$((n+1)); [ "$(grep -c '^ok ' "$1")" -eq "$2" ] && ! grep -Eq '^FAIL|S
 
 sh "$HS" run $D/clock_us.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '^clock_us ok' "$T/o" || bad "clock_us: $(cat "$T/o")"
 sh "$HS" run $D/sleep_time.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '^sleep_time ok' "$T/o" || bad "sleep_time: $(cat "$T/o")"
+if [ "$(uname)" = Linux ]; then   # a niced program: Linux may end its poll late by 0.5 % of the time limit (10 ms of 2000)
+  nice -n 5 sh "$HS" run $D/sleep_time.hua >"$T/o" 2>&1; n=$((n+1)); grep -q '^sleep_time ok' "$T/o" || bad "sleep_time, niced: $(cat "$T/o")"
+fi
 
 # -DHUA_EV_TRACE writes a line for each time the system wait comes back; the sanitizers watch the memory of what waits
 OPTS="detect_leaks=1:detect_stack_use_after_return=0"; [ "$(uname)" = Darwin ] && OPTS="detect_leaks=0"
