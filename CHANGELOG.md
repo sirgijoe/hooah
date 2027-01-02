@@ -55,6 +55,7 @@ Not released: there is no tag or published release for this work yet.
 
 ### CLI, plugins and tests
 - `hua pack <file> [-o folder] [--target windows|linux|macos] [-Gui]` makes a Windows folder, a Linux folder and a macOS app of one program, each with its licence files. The bundled compiler (`hua toolchain`) builds all three from any system; another C compiler builds only for its own. A program whose plugins need Apple's frameworks is packed for macOS on a Mac. The test runs the program built for its own system and only inspects the others. Nothing is signed.
+- `hua mcp` on Windows answers by the name alone when a path is on another computer or on a drive that is not the root's.
 - `hua.exe` and `hua.cmd` start PowerShell by its full path in the system folder.
 - `hua fmt`, `rename`, `patch`, `lsp` and `mcp`: fixes for unusual input. A symbolic link stays a link, a byte order mark is kept, `patch` leaves the examples of other rules alone, `rename` keeps a field label that has the rule's name, `lsp` reads percent-encoded paths and counts columns in UTF-16, and `mcp` drops a cached answer when a file it came from changes.
 - Plugins, stricter with damaged or hostile input, each with tests: `dates`, `html`, `ini`, `ipnet`, `semver`, `tar`, `textdiff`, `toml`, `unicode`, `xml`, `yaml`, `zones`; `memcached`, `mqtt`, `mysql`, `postgres`, `redis`, `sqlite`; `smtp`, `websocket`, `jwt`, `log`, `sigv4`, `totp`, `cron`; and the native parts of `audio`, `image`, `secrets`, `sysinfo`, `tls` and `watch`.

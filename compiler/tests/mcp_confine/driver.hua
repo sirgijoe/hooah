@@ -208,7 +208,20 @@ rule _calls_c() [Call]
     ]
 end
 
-rule _check(files fs.Files, runner proc.Runner, hua Text, w Text, file_links Bool) [Text]
+// Windows: another computer, or a drive that is not the root's. Nothing may look there, so the answer names the reason and not what was found.
+rule _calls_far() [Call]
+    why = "another computer or drive"
+    [
+        Call("hua_outline", "{\"file\":\"\\\\\\\\127.0.0.1\\\\none\\\\a.hua\"}", "refused", why),
+        Call("hua_outline", "{\"file\":\"//127.0.0.1/none/a.hua\"}", "refused", why),
+        Call("hua_search", "{\"word\":\"x\",\"folder\":\"//127.0.0.1/none\"}", "refused", why),
+        Call("hua_fm", "{\"file\":\"//127.0.0.1/none/a.hua\"}", "refused", why),
+        Call("hua_new", "{\"name\":\"evil\",\"folder\":\"//127.0.0.1/none\"}", "refused", why),
+        Call("hua_check", "{\"file\":\"q:/a.hua\"}", "refused", why)
+    ]
+end
+
+rule _check(files fs.Files, runner proc.Runner, hua Text, w Text, file_links Bool, windows Bool) [Text]
     out_a = path.join(w, "a/outside")
     root_a = path.join(w, "a/root")
     out_b = path.join(w, "b/outside")
@@ -228,7 +241,11 @@ rule _check(files fs.Files, runner proc.Runner, hua Text, w Text, file_links Boo
     if after.len != before.len
         bad.add(f"{before.len} files before, {after.len} after")
     end
-    bad.concat(_session(runner, hua, path.join(w, "c"), w, _calls_c()))
+    bad = bad.concat(_session(runner, hua, path.join(w, "c"), w, _calls_c()))
+    if windows
+        bad = bad.concat(_session(runner, hua, path.join(w, "c"), w, _calls_far()))
+    end
+    bad
 end
 
 rule main(sys) fails Text
@@ -238,7 +255,7 @@ rule main(sys) fails Text
     if sys.args.len != 4 or sys.args[0] != "check"
         return Fail("usage: driver.hua make <dir> | check <hua> <dir> <yes|no>")
     end
-    bad = _check(sys.files, sys.proc, sys.args[1], sys.args[2], sys.args[3] == "yes")
+    bad = _check(sys.files, sys.proc, sys.args[1], sys.args[2], sys.args[3] == "yes", sys.os() == "windows")
     each b from bad
         sys.print(f"FAIL mcp_confine: {b}")
     end

@@ -160,6 +160,23 @@ rule _lexical_norm(p Text, is_win Bool) Text
     prefix + stack.join("/")
 end
 
+// Whether `p` names another computer, or a drive that is not the workspace root's (Windows). The text alone says it: only to look at such a
+// path already connects to what it names.
+rule _elsewhere(p Text, cfg McpCfg) Bool
+    at = _norm_path(p, true)
+    each root from [cfg.work_root, cfg.raw_root]
+        r = _norm_path(root, true)
+        if at.starts_with("//") or at.starts_with("/?")
+            if r.starts_with("//") and _is_within(_lexical_norm(at, true), _lexical_norm(r, true), true)
+                return false
+            end
+        else if at.len < 2 or at[1] != ":" or at[0..2] == r[0..2]
+            return false
+        end
+    end
+    true
+end
+
 rule _confine_path(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_dir Text) Text fails Text
     if raw.trim == ""
         return Fail("empty path")
@@ -171,6 +188,9 @@ rule _confine_path(files fs.Files, cfg McpCfg, raw Text, for_write Bool, base_di
     joined = raw
     if not _is_abs(raw, cfg.is_win)
         joined = path.join(base, raw)
+    end
+    if cfg.is_win and _elsewhere(joined, cfg)
+        return Fail(f"Refused: '{raw}' is on another computer or drive, outside workspace root {cfg.work_root}")
     end
     unclear = f"Refused: '{raw}' cannot be resolved (a link that leads nowhere?), so it may lie outside workspace root {cfg.work_root}"
     resolved = ""
@@ -292,6 +312,31 @@ end
 >> _project_refusal(fs.fake({"/w/hua.toml": "", "/w/s/hua.toml": "", "/w/s/a.hua": ""}), _test_cfg("/w/s"), "a.hua", "/w/s/a.hua") == ""
 rule _test_cfg(root Text) McpCfg
     McpCfg(root, root, "/repo", "/repo/bin/hua", false, false, "/tmp", "test")
+end
+
+// a path on another computer or drive is refused before the disk is asked
+>> _far("C:/w", "\\\\host\\share\\a.hua") == "refused"
+>> _far("C:/w", "//host/share/a.hua") == "refused"
+>> _far("C:/w", "/\\host/share/a.hua") == "refused"
+>> _far("C:/w", "\\??\\UNC\\host\\share\\a.hua") == "refused"
+>> _far("C:/w", "D:/a.hua") == "refused"
+>> _far("C:/w", "c:\\w\\a.hua") == "ok"
+>> _far("C:/w", "a.hua") == "ok"
+>> not _elsewhere("\\\\HOST\\share\\a.hua", _test_cfg("//host/share"))
+>> _elsewhere("//host/share/../other/a.hua", _test_cfg("//host/share"))
+>> _elsewhere("C:/w/a.hua", _test_cfg("//host/share"))
+rule _far(root Text, raw Text) Text
+    files = fs.fake({"C:/w/a.hua": ""})
+    cfg = _test_cfg(root)
+    cfg.is_win = true
+    when _confine_path(files, cfg, raw, false, "")
+        Pass(_) => "ok"
+        Fail(why) =>
+            if why.contains("another computer or drive")
+                return "refused"
+            end
+            why
+    end
 end
 
 // _confine_path for a file or folder whose project the command reads: its module root must be inside the workspace root too.
