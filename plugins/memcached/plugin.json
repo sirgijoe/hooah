@@ -16,7 +16,7 @@
   "fm": "FM-memcached.md",
   "fake": "",
   "files": {
-    "memcached.hua": "sha256:f662e031cfa6b3b58dc36ee91facc48cfa54c2edbaef35faa3ddfdfdf8eae808",
-    "FM-memcached.md": "sha256:0ad8d01a854c22a5a84f4d8acf4f569d2555c48d9034b7c8ea3826bb364f5d85"
+    "memcached.hua": "sha256:379f17115a8882f6db309dc79311bfed296b9c2ac4890d633b2357d2b3391057",
+    "FM-memcached.md": "sha256:b6d2b3e8db6216bdb5c9d0922b276dae4ce3db92f4391c8cbd2a8cca076ed980"
   }
 }

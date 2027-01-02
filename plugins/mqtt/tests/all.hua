@@ -324,3 +324,134 @@ end
 >> after_failure("bad packet") == "true a1q1 b2q0 c3q1 false true"
 >> after_failure("wrong id") == "true a1q1 b2q0 c3q1 false true"
 >> after_failure("disconnect") == "false a1q1 b2q0 c3q1 false true"
+
+// ---- strings MQTT cannot carry ---------------------------------------------------------------------------------
+
+rule long_text(n Int) Text
+    t = "a"
+    while t.len < n
+        t = t + t
+    end
+    t[0..n]
+end
+
+// the result of one call, and how many bytes it put on the wire
+rule refused(call Text, bad Text) Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(9), "mq", opts())
+    feed(k, fixtures.puback(1))
+    out = "ok"
+    if call == "publish"
+        when mqtt.publish(k.n, cl, bad, Bytes("x"), 0, false)
+            Fail(e) => out = mqtt.error_text(e).split(":")[0]
+            Pass(_) => _ = 0
+        end
+    else if call == "subscribe"
+        when mqtt.subscribe(k.n, cl, ["ok", bad], 0)
+            Fail(e) => out = mqtt.error_text(e).split(":")[0]
+            Pass(_) => _ = 0
+        end
+    else
+        when mqtt.unsubscribe(k.n, cl, [bad])
+            Fail(e) => out = mqtt.error_text(e).split(":")[0]
+            Pass(_) => _ = 0
+        end
+    end
+    f"{out} {sent(k).len}"
+end
+
+// a length field is two bytes: a longer string would have its tail read as the payload or as the next packet
+>> refused("publish", long_text(65536)) == "misuse 0"
+>> refused("publish", long_text(65540)) == "misuse 0"
+>> refused("subscribe", long_text(65536)) == "misuse 0"
+>> refused("unsubscribe", long_text(70000)) == "misuse 0"
+>> refused("publish", "a/+") == "misuse 0"
+>> refused("publish", "a/#") == "misuse 0"
+>> refused("subscribe", "") == "misuse 0"
+>> refused("unsubscribe", "") == "misuse 0"
+
+// the same in CONNECT; the socket is closed when it is refused, as for every failed attach
+rule refused_connect(o mqtt.Options) Text
+    k = link()
+    feed(k, fixtures.CONNACK_OK)
+    when mqtt.attach(k.n, rand.fake(7), k.cli, "mq", o)
+        Pass(_) => "ok"
+        Fail(e) => f"{mqtt.error_text(e).split(":")[0]} closed={k.n.write(k.cli, Bytes("x")).is_fail}"
+    end
+end
+
+rule plain(client_id Text) mqtt.Options
+    mqtt.with_tls(mqtt.options(client_id), mqtt.MqTlsOff)
+end
+
+>> refused_connect(plain(long_text(65536))) == "misuse closed=true"
+>> refused_connect(mqtt.with_auth(plain("c"), long_text(65536), "p")) == "misuse closed=true"
+>> refused_connect(mqtt.with_auth(plain("c"), "u", long_text(65536))) == "misuse closed=true"
+>> refused_connect(mqtt.with_will(plain("c"), long_text(65536), Bytes("x"), 0, false)) == "misuse closed=true"
+>> refused_connect(mqtt.with_will(plain("c"), "t", Bytes(long_text(65536)), 0, false)) == "misuse closed=true"
+>> refused_connect(mqtt.with_will(plain("c"), "t/#", Bytes("x"), 0, false)) == "misuse closed=true"
+>> refused_connect(mqtt.with_will(plain("c"), "", Bytes("x"), 0, false)) == "misuse closed=true"
+>> refused_connect(mqtt.with_keepalive(plain("c"), 70000)) == "misuse closed=true"
+>> refused_connect(plain(long_text(65535))) == "ok"
+
+// ---- hostile answers -------------------------------------------------------------------------------------------
+
+// SUBACK carries exactly one code per filter, and never more than was asked for
+rule suback_codes(codes [Int], qos Int) Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(9), "mq", opts())
+    feed(k, fixtures.suback(rand.fake(9).int(1, 65535), codes))
+    when mqtt.subscribe(k.n, cl, ["a"], qos)
+        Pass(g) => f"ok {g[0]}"
+        Fail(e) => mqtt.error_text(e)
+    end
+end
+
+>> suback_codes([0, 0], 1) == "protocol: malformed SUBACK packet"
+>> suback_codes([1], 0) == "protocol: invalid SUBACK return code 1"
+>> suback_codes([2], 1) == "protocol: invalid SUBACK return code 2"
+>> suback_codes([0], 1) == "ok 0"
+
+// a topic that is not UTF-8 ends the connection like every other bad packet
+rule bad_topic(xs [Int]) Text
+    k = link()
+    cl = mqtt.new_client(k.cli, rand.fake(9), "mq", opts())
+    feed(k, xs)
+    when mqtt.recv(k.n, cl)
+        Pass(_) => "ok"
+        Fail(e) => f"{mqtt.error_text(e).split(":")[0]} closed={k.n.write(k.cli, Bytes("x")).is_fail}"
+    end
+end
+
+>> bad_topic([48, 4, 0, 2, 255, 254]) == "bad value closed=true"
+>> bad_topic([50, 6, 0, 2, 255, 254, 0, 5]) == "bad value closed=true"
+>> bad_topic([48, 3, 0, 1, 0]) == "bad value closed=true"
+
+// ---- reconnecting ----------------------------------------------------------------------------------------------
+
+// a program reconnects for as long as it runs: a closed client gives its sockets back
+rule reconnects(times Int) Int
+    n = net.fake()
+    l = n.listen("mq:1883").or(0)
+    defer n.close(l)
+    o = plain("c")
+    good = 0
+    each i from 0..times
+        c = n.connect("mq:1883", 0).or(0)
+        s = n.accept(l, 0).or(0)
+        defer n.close(s)
+        _ = n.write(s, fixtures.raw(fixtures.CONNACK_OK))
+        when mqtt.attach(n, rand.fake(1), c, "mq", o)
+            Fail(_) => break
+            Pass(cl) =>
+                _ = n.write(s, fixtures.raw(fixtures.publish_qos0("t", "x", false).concat(fixtures.PINGRESP)))
+                if mqtt.ping(n, cl).is_pass and mqtt.recv(n, cl).is_pass
+                    good += 1
+                end
+                mqtt.disconnect(n, cl)
+        end
+    end
+    good
+end
+
+>> reconnects(300) == 300

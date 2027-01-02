@@ -1,0 +1,178 @@
+// Arguments and replies that were once accepted wrongly, over `net.fake()`.
+use memcached
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("mc:11211").or(0)
+    defer n.close(l)
+    c = n.connect("mc:11211", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule opts() memcached.Options
+    memcached.with_tls(memcached.options(), memcached.McTlsOff)
+end
+
+rule sent(k Link) Text
+    k.n.read(k.srv, 65536, 0).or(Bytes("")).as_text.or("")
+end
+
+rule do_set(n net.Net, mc memcached.Client, flags Int, value Text) Text
+    when memcached.set(n, mc, "k", Bytes(value), flags, 0)
+        Pass(v) => return f"{v}"
+        Fail(e) => return memcached.error_text(e)
+    end
+end
+
+rule do_cas(n net.Net, mc memcached.Client, token Int) Text
+    when memcached.cas(n, mc, "k", Bytes("x\r\nflush_all\r\n"), 0, 0, token)
+        Pass(v) => return f"{v}"
+        Fail(e) => return memcached.error_text(e)
+    end
+end
+
+// A number the server cannot parse makes it read the VALUE as commands, so it must not reach the wire.
+rule bad_flags(flags Int) Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    _ = k.n.write(k.srv, Bytes("STORED\r\n"))
+    r = do_set(k.n, mc, flags, "x\r\nflush_all\r\n")
+    f"{r} | {sent(k).len}"
+end
+
+>> bad_flags(-1) == "misuse: memcached flags must be 0..4294967295 | 0"
+>> bad_flags(4294967296) == "misuse: memcached flags must be 0..4294967295 | 0"
+>> bad_flags(4294967295).starts_with("true | ")
+
+rule bad_cas() Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    _ = k.n.write(k.srv, Bytes("STORED\r\n"))
+    r = do_cas(k.n, mc, -1)
+    f"{r} | {sent(k).len}"
+end
+
+>> bad_cas() == "misuse: memcached CAS token must not be negative | 0"
+
+// A store the server did not understand leaves it reading the value as commands: drop the connection.
+rule refused_store(reply Text) Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    _ = k.n.write(k.srv, Bytes(reply))
+    first = do_set(k.n, mc, 0, "v")
+    _ = k.n.write(k.srv, Bytes("STORED\r\n"))
+    second = do_set(k.n, mc, 0, "v")
+    f"{first} | {second.starts_with("connection closed")}"
+end
+
+>> refused_store("CLIENT_ERROR bad command line format\r\n") == "server: CLIENT_ERROR bad command line format | true"
+>> refused_store("ERROR\r\n") == "server: ERROR | true"
+>> refused_store("SERVER_ERROR out of memory storing object\r\n") == "server: SERVER_ERROR out of memory storing object | false"
+
+// Bytes after the end of a reply would be taken as the next command's answer.
+rule extra(reply Text, which Int) Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    _ = k.n.write(k.srv, Bytes(reply))
+    r = ""
+    if which == 0
+        r = do_set(k.n, mc, 0, "v")
+    else if which == 1
+        when memcached.get(k.n, mc, "k")
+            Pass(_) => r = "ok"
+            Fail(e) => r = memcached.error_text(e)
+        end
+    else
+        when memcached.stats(k.n, mc, "")
+            Pass(_) => r = "ok"
+            Fail(e) => r = memcached.error_text(e)
+        end
+    end
+    r
+end
+
+EXTRA = "protocol: unread data after the reply: the two sides are out of step"
+>> extra("STORED\r\nSTORED\r\n", 0) == EXTRA
+>> extra("END\r\nVALUE k 0 1\r\nz\r\nEND\r\n", 1) == EXTRA
+>> extra("STAT a 1\r\nEND\r\nEND\r\n", 2) == EXTRA
+
+// Only the keys asked for, and no more values than keys.
+rule values(reply Text, keys [Text]) Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    _ = k.n.write(k.srv, Bytes(reply))
+    when memcached.multi_get(k.n, mc, keys)
+        Pass(m) => return f"{m.len}"
+        Fail(e) => return memcached.error_text(e)
+    end
+end
+
+>> values("VALUE evil 0 1\r\nz\r\nEND\r\n", ["k"]) == "protocol: the server sent a value for `evil`, which was not asked for"
+>> values("VALUE k 0 1\r\na\r\nVALUE k 0 1\r\nb\r\nEND\r\n", ["k"]) == "protocol: the server sent more values than keys asked for"
+>> values("VALUE k 0 1\r\na\r\nVALUE k 0 1\r\na\r\nEND\r\n", ["k", "k"]) == "1"
+
+// `stats reset` answers RESET.
+rule reset() Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    _ = k.n.write(k.srv, Bytes("RESET\r\n"))
+    when memcached.stats(k.n, mc, "reset")
+        Pass(m) => return f"{m.len}"
+        Fail(e) => return memcached.error_text(e)
+    end
+end
+
+>> reset() == "0"
+
+// An incr reply that is no number leaves the connection unusable, not half read.
+rule bad_incr() Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    _ = k.n.write(k.srv, Bytes("STORED\r\n"))
+    _ = memcached.incr(k.n, mc, "k", 1)
+    _ = k.n.write(k.srv, Bytes("STORED\r\n"))
+    do_set(k.n, mc, 0, "v")
+end
+
+>> bad_incr().starts_with("connection closed")
+
+// A value far larger than one read arrives whole.
+rule large(size Int) Bool
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    body = "abcdefg".repeat(size div 7)
+    _ = k.n.write(k.srv, Bytes(f"VALUE k 0 {body.len}\r\n{body}\r\nEND\r\n"))
+    when memcached.get(k.n, mc, "k")
+        Pass(v) =>
+            when v
+                Hold(it) => return it.value == Bytes(body)
+                Absent => return false
+            end
+        Fail(_) => return false
+    end
+end
+
+>> large(1000000)
+
+// A counter past the largest Int is reported, and the connection still answers.
+rule huge_counter(line Text) Text
+    k = link()
+    mc = memcached.new_client(k.cli, "mc", opts())
+    _ = k.n.write(k.srv, Bytes(line))
+    first = ""
+    when memcached.incr(k.n, mc, "k", 0)
+        Pass(_) => first = "ok"
+        Fail(e) => first = memcached.error_text(e)
+    end
+    _ = k.n.write(k.srv, Bytes("STORED\r\n"))
+    f"{first} | {do_set(k.n, mc, 0, "v")}"
+end
+
+>> huge_counter("18446744073709551615\r\n") == "too big: the counter 18446744073709551615 is too large for an Int | true"

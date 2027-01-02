@@ -16,7 +16,7 @@
     - `MqProtocol(why Text)` — unknown packet type, malformed remaining-length varint, packet ID mismatch, unexpected packet type, or unsupported QoS.
     - `MqBadValue(why Text)` — incoming `PUBLISH` topic is not valid UTF-8.
     - `MqTooBig(why Text)` — incoming packet remaining length exceeded `max_packet`.
-    - `MqMisuse(why Text)` — invalid caller argument (empty `host`, `keepalive` outside `0..65535`, `password` set without `username`, unsupported QoS `!= 0, 1`, empty `topic` in `publish`, or empty `filters` in `subscribe`/`unsubscribe`).
+    - `MqMisuse(why Text)` — invalid caller argument (empty `host`, `keepalive` outside `0..65535`, `password` set without `username`, unsupported QoS `!= 0, 1`, an empty topic or filter, no filters at all, `+`/`#` in a published or will topic, or a string or will payload over 65535 bytes).
   - `Message`: incoming `PUBLISH` (`topic Text`, `payload Bytes`, `qos Int`, `retain Bool`, `dup Bool`).
   - `Client`: connection handle (`sock Int`, `conn tls.Conn?`, `rng rand.Source`, `host Text`, `timeout_ms Int`, `max_packet Int`, `session_present Bool`, `held net.Net`, `held_in Int`, `held_out Int`: a queue in memory, for the plugin only). Copies of a `Client` share the queue. A client takes three of the 128 sockets a program can have open (one real, two for the queue).
 
@@ -56,8 +56,6 @@
 
 - **Common mistakes:**
   - Setting `password` without `username` in `with_auth` (MQTT 3.1.1 forbids a password flag without a username flag; returns `Fail(MqMisuse(...))`).
-  - Passing QoS `2` to `publish`, `subscribe`, or `with_will` (only QoS `0` and `1` are supported; returns `Fail(MqMisuse(...))`).
-  - Calling `publish` with an empty `topic` or `subscribe`/`unsubscribe` with an empty `filters` list (returns `Fail(MqMisuse(...))`).
   - Expecting `recv` to return non-`PUBLISH` packets (only `PUBLISH` is returned, `PINGRESP` is skipped, and other packet types fail with `MqProtocol`).
   - Using `Client` after a failed call (all errors except `MqSubFailed` abort the underlying socket).
   - Putting quotes inside `f"..."` when formatting `msg.payload.as_text.or("")` (bind the expression to a variable first).

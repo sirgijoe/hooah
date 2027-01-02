@@ -882,3 +882,25 @@ end
 >> _like("é%", "École") == Pass(0)
 >> _like("%日%", "今日は") == Pass(1)
 >> _like("_", "😀") == Pass(1)
+
+
+// a second statement is refused before SQLite sees it: some PRAGMAs act while they are only being prepared
+rule _smuggled(sql Text) Text fails sqlite.Error
+    db = sqlite.memory()?
+    first = _try_in(db, "", sql, _none())
+    t = sqlite.query_table(db, "PRAGMA foreign_keys", _none())?
+    Pass(f"{first} {sqlite.as_int(t.rows[0][0]).or(-1)}")
+end
+
+>> _smuggled("SELECT 1; PRAGMA foreign_keys = OFF") == Pass("Misuse 1")
+>> _smuggled("SELECT 1;; /* a */ PRAGMA foreign_keys=0") == Pass("Misuse 1")
+>> _smuggled("SELECT 1; -- x\n PRAGMA foreign_keys(0);") == Pass("Misuse 1")
+>> _try("", "SELECT 1;  /* a ; b */ ; -- c\n ;\t\r\n", _none()) == "ok 0"
+>> _try("", "SELECT 1; /* open comment", _none()) == "ok 0"
+>> _try("", "SELECT 1; - 1", _none()) == "Misuse"
+
+// exec drops the rows without reading them: a row that cannot become a Value does not fail a statement that already ran
+>> _try("", "SELECT CAST(x'ff' AS TEXT)", _none()) == "ok 0"
+>> _try("", "SELECT 1e999", _none()) == "ok 0"
+>> _try("CREATE TABLE t(a)", "INSERT INTO t VALUES (?) RETURNING CAST(x'00ff' AS TEXT)", [_i(1)]) == "ok 1"
+>> _try("CREATE TABLE t(a)", "INSERT INTO t VALUES (?) RETURNING a * 1e999", [_i(1)]) == "ok 1"

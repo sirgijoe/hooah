@@ -501,7 +501,7 @@ end
 
 rule _rd_lenenc_bytes(b Bytes, pos Int) LenStr fails Error
     le = _rd_lenenc(b, pos)?
-    if le.val < 0 or le.next + le.val > b.len
+    if le.val < 0 or le.val > b.len - le.next
         return Fail(MyProtocol("length-encoded string extends past end of packet"))
     end
     Pass(LenStr(b[le.next..le.next + le.val], le.next + le.val))
@@ -623,6 +623,18 @@ rule _read_packet(n net.Net, db Db, ib Inbox, expected_seq Int) Packet fails Err
         plen = _rd_u24(buf, pos)
         got_seq = buf[pos + 3]
         if got_seq != seq
+            // A server that ends an idle session says why in an ERR packet numbered 0 (MySQL 8.0.24+: code 4031).
+            if got_seq == 0 and parts.len == 0 and plen >= 3 and plen < 65536
+                if buf.len - pos < 4 + plen
+                    buf = _fill(n, db, buf, pos, 4 + plen)?
+                    pos = 0
+                end
+                if buf[pos + 4] == 255
+                    f = _parse_err(buf[pos + 4..pos + 4 + plen])?
+                    why = error_text(MyServer(f))
+                    return Fail(MyClosed(f"the server ended the session: {why}"))
+                end
+            end
             return Fail(MyProtocol(f"expected packet sequence {seq}, got {got_seq}"))
         end
         if total + plen > db.max_message
@@ -1043,6 +1055,7 @@ data ColDef
     col_type Int
     charset Int
     flags Int
+    decimals Int
 end
 
 data ColRead
@@ -1068,7 +1081,8 @@ rule _parse_coldef(pl Bytes) ColDef fails Error
     // col_len at pos+2..pos+6
     col_type = pl[pos + 6]
     flags = _rd_u16(pl, pos + 7)
-    Pass(ColDef(c_name.text, col_type, charset, flags))
+    decimals = pl[pos + 9]
+    Pass(ColDef(c_name.text, col_type, charset, flags, decimals))
 end
 
 rule _read_coldefs(n net.Net, db Db, ib Inbox, start_seq Int, count Int) ColRead fails Error
@@ -1155,6 +1169,23 @@ rule _pad6(n Int) Text
     s
 end
 
+// The fraction of a second as the text protocol writes it for a column with `decimals` digits. The binary
+// protocol leaves out a zero fraction, and always counts in microseconds.
+>> _fraction(500000, 3) == ".500"
+>> _fraction(0, 6) == ".000000"
+>> _fraction(0, 0) == ""
+>> _fraction(5, 31) == ".000005"
+rule _fraction(micros Int, decimals Int) Text
+    digits = _pad6(micros)
+    if decimals >= 1 and decimals <= 6
+        return "." + digits[0..decimals]
+    end
+    if micros == 0
+        return ""
+    end
+    "." + digits
+end
+
 // Decode a cell in the binary protocol (returns Value and next offset in `pl`).
 data BinCell
     val Value
@@ -1228,28 +1259,33 @@ rule _decode_binary_cell(cd ColDef, pl Bytes, pos Int) BinCell fails Error
         if p + dlen > pl.len
             return Fail(MyProtocol("truncated DATE/DATETIME payload in binary row"))
         end
-        if dlen == 0
-            if t == 10
-                return Pass(BinCell(MyText("0000-00-00"), p))
-            end
-            return Pass(BinCell(MyText("0000-00-00 00:00:00"), p))
-        end
-        if dlen < 4
+        if dlen != 0 and dlen < 4
             return Fail(MyProtocol(f"invalid DATE/DATETIME length {dlen}"))
         end
-        yr = _rd_u16(pl, p)
-        mo = pl[p + 2]
-        dy = pl[p + 3]
-        out = f"{_pad4(yr)}-{_pad2(mo)}-{_pad2(dy)}"
+        // a shorter value means the parts it leaves out are zero
+        yr = 0
+        mo = 0
+        dy = 0
+        hr = 0
+        mi = 0
+        sc = 0
+        us = 0
+        if dlen >= 4
+            yr = _rd_u16(pl, p)
+            mo = pl[p + 2]
+            dy = pl[p + 3]
+        end
         if dlen >= 7
             hr = pl[p + 4]
             mi = pl[p + 5]
             sc = pl[p + 6]
-            out = f"{out} {_pad2(hr)}:{_pad2(mi)}:{_pad2(sc)}"
         end
         if dlen >= 11
             us = _rd_u32(pl, p + 7)
-            out = f"{out}.{_pad6(us)}"
+        end
+        out = f"{_pad4(yr)}-{_pad2(mo)}-{_pad2(dy)}"
+        if t != 10
+            out = f"{out} {_pad2(hr)}:{_pad2(mi)}:{_pad2(sc)}{_fraction(us, cd.decimals)}"
         end
         return Pass(BinCell(MyText(out), p + dlen))
     end
@@ -1263,28 +1299,29 @@ rule _decode_binary_cell(cd ColDef, pl Bytes, pos Int) BinCell fails Error
         if p + tlen > pl.len
             return Fail(MyProtocol("truncated TIME payload in binary row"))
         end
-        if tlen == 0
-            return Pass(BinCell(MyText("00:00:00"), p))
-        end
-        if tlen < 8
+        if tlen != 0 and tlen < 8
             return Fail(MyProtocol(f"invalid TIME length {tlen}"))
         end
-        neg = pl[p] != 0
-        days = _rd_u32(pl, p + 1)
-        hr = pl[p + 5] + days * 24
-        mi = pl[p + 6]
-        sc = pl[p + 7]
         sign = ""
-        if neg
-            sign = "-"
+        hr = 0
+        mi = 0
+        sc = 0
+        us = 0
+        if tlen >= 8
+            if pl[p] != 0
+                sign = "-"
+            end
+            hr = pl[p + 5] + _rd_u32(pl, p + 1) * 24
+            mi = pl[p + 6]
+            sc = pl[p + 7]
         end
-        out = f"{sign}{_pad2(hr)}:{_pad2(mi)}:{_pad2(sc)}"
         if tlen >= 12
             us = _rd_u32(pl, p + 8)
-            out = f"{out}.{_pad6(us)}"
         end
+        out = f"{sign}{_pad2(hr)}:{_pad2(mi)}:{_pad2(sc)}{_fraction(us, cd.decimals)}"
         return Pass(BinCell(MyText(out), p + tlen))
     end
+
     // String / Blob / Decimal / Json / Enum / Set
     ls = _rd_lenenc_bytes(pl, pos)?
     if _is_blob_or_str(t) and cd.charset == 63
@@ -1592,7 +1629,9 @@ rule run(n net.Net, db Db, sql Text, params [Value]) Reply fails Error
     when res
         Fail(e) =>
             when e
+                // the connection lives on after these two, so the server must forget the statement
                 MyServer(f) => close_stmt(n, db, stmt)
+                MyMisuse(why) => close_stmt(n, db, stmt)
                 _ => return Fail(e)
             end
             return Fail(e)

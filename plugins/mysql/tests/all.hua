@@ -278,6 +278,41 @@ end
 
 >> test_binary_dates_and_types() == "2026-12-14 | 2026-12-14 08:05:09 | -01:02:03 | true | aabb"
 
+// A binary temporal cell reads the same as the text protocol writes it for that column type and precision.
+rule temporal(col_type Int, decimals Int, cell [Int]) Text
+    k = link()
+    db = mysql.new_db(k.cli, "my", opts("app", "pw", "shop"))
+    feed(k, fixtures.pkt(1, [1]).concat(fixtures.coldef_dec_pkt(2, "x", col_type, 63, 0, decimals)).concat(fixtures.eof_pkt(3, 0, 2)).concat(fixtures.pkt(4, [0, 0].concat(cell))).concat(fixtures.eof_pkt(5, 0, 2)))
+    when mysql.execute(k.n, db, mysql.Stmt(1, 0, 1), [])
+        Fail(e) => mysql.error_text(e)
+        Pass(r) => mysql.get_text(r.rows[0], "x").or("?")
+    end
+end
+
+// midnight is sent without a time part
+>> temporal(12, 0, [4, 228, 7, 1, 1]) == "2020-01-01 00:00:00"
+>> temporal(7, 0, [4, 229, 7, 2, 3]) == "2021-02-03 00:00:00"
+>> temporal(10, 0, [4, 228, 7, 1, 1]) == "2020-01-01"
+// the column's precision decides the fraction digits
+>> temporal(12, 6, [7, 228, 7, 1, 1, 10, 0, 0]) == "2020-01-01 10:00:00.000000"
+>> temporal(12, 3, [11, 228, 7, 1, 1, 10, 0, 0, 32, 161, 7, 0]) == "2020-01-01 10:00:00.500"
+>> temporal(12, 3, [0]) == "0000-00-00 00:00:00.000"
+>> temporal(11, 3, [12, 0, 0, 0, 0, 0, 1, 2, 3, 32, 161, 7, 0]) == "01:02:03.500"
+>> temporal(11, 2, [0]) == "00:00:00.00"
+
+// A wrong number of parameters must not leave the prepared statement open on the server.
+rule wrong_param_count() Text
+    k = link()
+    db = mysql.new_db(k.cli, "my", opts("app", "pw", "shop"))
+    feed(k, fixtures.pkt(1, [0].concat(fixtures.u32le(7)).concat(fixtures.u16le(0)).concat(fixtures.u16le(1)).concat([0, 0, 0])).concat(fixtures.coldef_pkt(2, "?", 253, 63, 0)).concat(fixtures.eof_pkt(3, 0, 2)))
+    when mysql.run(k.n, db, "SELECT ?", [])
+        Pass(r) => "ran"
+        Fail(e) => f"{mysql.error_text(e)} | {mysql.to_hex(sent(k)).contains("050000001907000000")}"
+    end
+end
+
+>> wrong_param_count() == "misuse: statement expects 1 parameters, got 0 | true"
+
 // ---- ping, use_db, transactions, state -----------------------------------------------------------------------
 
 rule test_ping_and_tx() Text

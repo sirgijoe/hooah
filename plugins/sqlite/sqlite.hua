@@ -171,7 +171,13 @@ end
 
 rule _run_of(st sqlite_raw.Stmt, params [Value]) Int fails NativeError
     _bind_all(st, params)?
-    _ = _read_all(st)?
+    // the rows are stepped over, not read: a cell that no Value can hold must not fail a change that is already made
+    while true
+        more = sqlite_raw.step(st)?
+        if more == 0
+            break
+        end
+    end
     sqlite_raw.stmt_changes(st)
 end
 

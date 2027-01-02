@@ -31,7 +31,7 @@
   - `with_limits(o Options, max_bulk Int, max_array Int, max_depth Int) Options` — caps bulk string size, array item count, and array nesting depth.
 
 - **Connect, TLS & Low-Level:**
-  - `connect(n net.Net, host Text, port Int, o Options) Db fails Error` — connects TCP, upgrades TLS if `RdTlsRequire`, runs `AUTH` if `password != ""`, and runs `SELECT` if `db > 0`.
+  - `connect(n net.Net, host Text, port Int, o Options) Db fails Error` — connects TCP, upgrades TLS if `RdTlsRequire`, `AUTH` if `user` or `password` set, `SELECT` if `db > 0`.
   - `close(n net.Net, db Db)` — sends `QUIT` and closes the socket/TLS session; never fails; call at most once per connection.
   - `new_db(sock Int, host Text, o Options) Db` — wraps an already-connected socket (for tests/stepwise setup).
   - `start_tls(db Db, o Options) Db fails Error` — attaches a `tls.Conn` client session to `db` without running the handshake yet.

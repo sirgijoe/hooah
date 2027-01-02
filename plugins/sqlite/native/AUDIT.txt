@@ -91,6 +91,7 @@ strlen
 strncmp
 strrchr
 strspn
+strstr
 sysconf
 tan
 tanh

@@ -1,0 +1,111 @@
+// Replies and options that were once read wrongly, over `net.fake()`.
+use redis
+
+data Link
+    n net.Net
+    srv Int
+    cli Int
+end
+
+rule link() Link
+    n = net.fake()
+    l = n.listen("rd:6379").or(0)
+    defer n.close(l)
+    c = n.connect("rd:6379", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    Link(n, s, c)
+end
+
+rule opts() redis.Options
+    redis.with_tls(redis.queued_for_tests(redis.options()), redis.RdTlsOff)
+end
+
+rule _read(n net.Net, db redis.Db, which Int) Bytes? fails redis.Error
+    if which == 1
+        return redis.lpop(n, db, "k")
+    end
+    if which == 2
+        return redis.hget(n, db, "k", "f")
+    end
+    if which == 3
+        return redis.rpop(n, db, "k")
+    end
+    redis.get(n, db, "k")
+end
+
+// Inside MULTI the server answers `+QUEUED`: that is not the value of the key.
+rule queued(which Int) Text
+    k = link()
+    db = redis.new_db(k.cli, "rd", opts())
+    _ = k.n.write(k.srv, Bytes("+QUEUED\r\n"))
+    res = _read(k.n, db, which)
+    when res
+        Pass(v) => return f"value {v.or(Bytes("")).as_text.or("")}"
+        Fail(e) => return redis.error_text(e)
+    end
+end
+
+QUEUED_ERR = "misuse: the command was queued in a transaction, so it has no value yet"
+>> queued(0) == QUEUED_ERR
+>> queued(1) == QUEUED_ERR
+>> queued(2) == QUEUED_ERR
+>> queued(3) == QUEUED_ERR
+
+// A server quotes the command's own bytes in its error: they need not be UTF-8, and the connection stays usable.
+rule err_line(tail Int) Bytes
+    b = Buffer(Bytes("-ERR unknown command '?'\r\n"))
+    b[tail] = 255
+    b.to_bytes
+end
+
+rule binary_error(at Int) Text
+    k = link()
+    db = redis.new_db(k.cli, "rd", opts())
+    _ = k.n.write(k.srv, err_line(at))
+    first = ""
+    when redis.cmd(k.n, db, ["X"])
+        Pass(_) => first = "ok"
+        Fail(e) => first = redis.error_text(e)
+    end
+    _ = k.n.write(k.srv, Bytes("+PONG\r\n"))
+    f"{first} | {redis.ping(k.n, db).or("dead")}"
+end
+
+>> binary_error(22) == "server: ERR unknown command '?' | PONG"
+>> binary_error(2) == "server: E?R unknown command '?' | PONG"
+
+rule binary_error_in_pipeline() Text
+    k = link()
+    db = redis.new_db(k.cli, "rd", opts())
+    _ = k.n.write(k.srv, err_line(22).concat(Bytes("+PONG\r\n")))
+    when redis.pipeline_text(k.n, db, [["X"], ["PING"]])
+        Pass(v) => return f"{v.len}"
+        Fail(e) => return redis.error_text(e)
+    end
+end
+
+>> binary_error_in_pipeline() == "2"
+
+// A user name with an empty password (an ACL `nopass` user) must still log in as that user.
+rule auth_sent(user Text, password Text) Text
+    k = link()
+    _ = k.n.write(k.srv, Bytes("+OK\r\n"))
+    _ = redis.attach(k.n, k.cli, "rd", redis.with_auth(opts(), user, password))
+    got = k.n.read(k.srv, 4096, 0).or(Bytes("")).as_text.or("")
+    got.replace("\r\n", " ").trim
+end
+
+>> auth_sent("alice", "") == "*3 $4 AUTH $5 alice $0"
+>> auth_sent("alice", "pw") == "*3 $4 AUTH $5 alice $2 pw"
+>> auth_sent("", "") == ""
+
+// A reply far larger than one read arrives whole.
+rule large(size Int) Bool
+    k = link()
+    db = redis.new_db(k.cli, "rd", opts())
+    body = "abcdefg".repeat(size div 7)
+    _ = k.n.write(k.srv, Bytes(f"${body.len}\r\n{body}\r\n"))
+    redis.get(k.n, db, "k").or(Absent).or(Bytes("")) == Bytes(body)
+end
+
+>> large(1000000)

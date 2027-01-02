@@ -96,3 +96,17 @@ end
 
 // max_rows limit exceeded
 >> probe_script(fixtures.text_resultset(), 67108864, 1) == "too big: result exceeded max_rows limit of 1"
+
+// A length-encoded length near the Int limit must not overflow the bounds check.
+HUGE = [254, 255, 255, 255, 255, 255, 255, 255, 127]
+
+>> probe_script(fixtures.pkt(1, [1]).concat(fixtures.coldef_pkt(2, "s", 253, 45, 0)).concat(fixtures.eof_pkt(3, 0, 2)).concat(fixtures.pkt(4, HUGE)), 67108864, 1000) == "protocol: length-encoded string extends past end of packet"
+>> probe_script(fixtures.pkt(1, [1]).concat(fixtures.pkt(2, HUGE)), 67108864, 1000) == "protocol: length-encoded string extends past end of packet"
+>> probe_bin(fixtures.pkt(1, [1]).concat(fixtures.coldef_pkt(2, "s", 253, 45, 0)).concat(fixtures.eof_pkt(3, 0, 2)).concat(fixtures.pkt(4, [0, 0].concat(HUGE)))) == "protocol: length-encoded string extends past end of packet"
+
+// An ERR packet with sequence 0 is the server ending an idle session (MySQL 8.0.24+ sends 4031 before closing).
+IDLE = [255, 191, 15, 35, 72, 89, 48, 48, 48, 98, 121, 101]
+
+>> probe_script(fixtures.pkt(0, IDLE), 67108864, 1000) == "connection closed: the server ended the session: ERROR 4031 (HY000): bye"
+>> probe_bin(fixtures.pkt(0, IDLE)) == "connection closed: the server ended the session: ERROR 4031 (HY000): bye"
+>> probe_script(fixtures.pkt(0, [0, 0, 0]), 67108864, 1000) == "protocol: expected packet sequence 1, got 0"

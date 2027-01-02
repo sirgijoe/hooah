@@ -383,3 +383,75 @@ SCRAM_OK = fixtures.LOGIN_SCRAM_0_S
 >> login_with(postgres.from_hex(SCRAM_OK).or(Bytes("")), "") == "login failed: the server asks for a password and none was given"
 >> login_with(postgres.from_hex(flip(SCRAM_OK, "0000000c763d", 0)).or(Bytes("")), "scrampw") == "login failed: the server's SCRAM signature does not match: it does not know the password"
 >> login_with(postgres.from_hex(flip(SCRAM_OK, "0000000b723d", 0)).or(Bytes("")), "scrampw") == "login failed: the server's SCRAM nonce does not extend ours"
+
+// ---- COMMIT of a failed transaction ----------------------------------------------------------------------------------
+
+// The server answers COMMIT with the tag ROLLBACK (and no error) when a statement of the transaction had failed: nothing was kept,
+// so `commit` must fail. The connection stays usable.
+rule commit_answer(tag Text) Text
+    k = link()
+    feed(k, raw(complete(tag).concat(ready(73))))
+    db = db_on(k, opts(67108864, 10))
+    first = ""
+    when postgres.commit(k.n, db)
+        Pass(done) => first = "ok"
+        Fail(e) => first = postgres.sqlstate(e)
+    end
+    feed(k, raw(good()))
+    when postgres.run(k.n, db, "SELECT 1", [])
+        Pass(r) => return f"{first}, then {r.rows.len}"
+        Fail(e) => return f"{first}, then {postgres.error_text(e)}"
+    end
+end
+
+>> commit_answer("COMMIT") == "ok, then 1"
+>> commit_answer("ROLLBACK") == "25P02, then 1"
+
+rule end_of_tx(tag Text, undo Bool) Text
+    k = link()
+    feed(k, raw(complete(tag).concat(ready(73))))
+    db = db_on(k, opts(67108864, 10))
+    if undo
+        return Text(postgres.rollback(k.n, db).is_pass)
+    end
+    Text(postgres.script(k.n, db, "COMMIT").is_pass)
+end
+
+// a ROLLBACK that was asked for is no failure, and `script` reports the tag as the server sent it
+>> end_of_tx("ROLLBACK", true) == "true"
+>> end_of_tx("ROLLBACK", false) == "true"
+
+// ---- a server that sends notices without end -------------------------------------------------------------------------
+
+rule noisy(count Int, statements Int) Text
+    one = msg(78, [77].concat(cs("n")).concat([0]))
+    xs = [Int]()
+    each s from 0..statements
+        each i from 0..count
+            each b from one
+                xs.add(b)
+            end
+        end
+        each b from complete("DO")
+            xs.add(b)
+        end
+    end
+    k = link()
+    feed(k, raw(xs.concat(ready(73))))
+    db = db_on(k, opts(67108864, 10))
+    when postgres.script(k.n, db, "DO x")
+        Pass(rs) =>
+            out = ""
+            each r from rs
+                out = out + f"{r.notices.len};"
+            end
+            return out
+        Fail(e) => return postgres.error_text(e)
+    end
+end
+
+// at most 10000 notices are kept for one statement (the rest are read and dropped)
+>> noisy(3, 1) == "3;"
+>> noisy(10000, 1) == "10000;"
+>> noisy(10001, 1) == "10000;"
+>> noisy(10002, 2) == "10000;10000;"

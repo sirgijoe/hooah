@@ -14,7 +14,7 @@
     - `McProtocol(why Text)` — unexpected reply line, malformed `VALUE`/`STAT` header, or missing `\r\n` terminator.
     - `McBadValue(why Text)` — response line is not valid UTF-8.
     - `McTooBig(why Text)` — response line exceeded `65536` bytes, value exceeded `max_value`, or `multi_get`/`stats` exceeded `max_items`.
-    - `McMisuse(why Text)` — empty `host`, invalid key (empty, > 250 bytes, or containing spaces/control chars), or negative `incr`/`decr` delta.
+    - `McMisuse(why Text)` — empty `host`, bad key, `flags` (0..4294967295), CAS token or `delta`.
   - `Item`: retrieved item (`key Text`, `value Bytes`, `flags Int`, `cas Int`; `cas` is `0` for `get`/`multi_get`).
   - `Client`: connection handle (`sock Int`, `conn tls.Conn?`, `host Text`, `timeout_ms Int`, `max_value Int`, `max_items Int`).
 

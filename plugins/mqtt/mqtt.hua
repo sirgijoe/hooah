@@ -203,6 +203,39 @@ rule _frame(pkt_type Int, flags Int, body Bytes) Bytes
     hdr.concat(_encode_rem_len(body.len)).concat(body)
 end
 
+// A string or binary field has a two-byte length; a longer one would have its tail read as what follows it.
+rule _field(what Text, size Int) Nothing fails Error
+    if size > 65535
+        return Fail(MqMisuse(f"the {what} is longer than 65535 bytes"))
+    end
+    Pass(Nothing)
+end
+
+rule _filter(what Text, t Text) Nothing fails Error
+    if t == ""
+        return Fail(MqMisuse(f"the {what} cannot be empty"))
+    end
+    _field(what, Bytes(t).len)
+end
+
+// A topic that is published to, as opposed to a filter, has no wildcards.
+rule _topic_name(what Text, t Text) Nothing fails Error
+    _filter(what, t)?
+    if t.contains("+") or t.contains("#")
+        return Fail(MqMisuse(f"the {what} cannot contain `+` or `#`"))
+    end
+    Pass(Nothing)
+end
+
+>> _packet_size(268435455).is_pass
+>> _packet_size(268435456).is_fail
+rule _packet_size(size Int) Nothing fails Error
+    if size > MAX_REMAINING
+        return Fail(MqTooBig(f"MQTT packet of {size} bytes exceeds the protocol limit {MAX_REMAINING}"))
+    end
+    Pass(Nothing)
+end
+
 // ---- network & TLS -------------------------------------------------------------------------------------------
 
 rule _addr(host Text, port Int) Text
@@ -461,6 +494,9 @@ rule _encode_connect(o Options) Bytes fails Error
     if o.keepalive < 0 or o.keepalive > 65535
         return Fail(MqMisuse("keepalive must be 0..65535"))
     end
+    _field("client id", Bytes(o.client_id).len)?
+    _field("user name", Bytes(o.username).len)?
+    _field("password", Bytes(o.password).len)?
     cflags = 0
     if o.clean_session
         cflags += 2
@@ -471,6 +507,8 @@ rule _encode_connect(o Options) Bytes fails Error
             if w.qos != 0 and w.qos != 1
                 return Fail(MqMisuse("only will QoS 0 and 1 are supported"))
             end
+            _topic_name("will topic", w.topic)?
+            _field("will payload", w.payload.len)?
             cflags += 4 + w.qos * 8
             if w.retain
                 cflags += 32
@@ -509,7 +547,13 @@ end
 
 rule attach(n net.Net, rng rand.Source, sock Int, host Text, o Options) Client fails Error
     cl = new_client(sock, rng, host, o)
-    pkt = _encode_connect(o)?
+    pkt = Bytes("")
+    when _encode_connect(o)
+        Fail(e) =>
+            n.close(sock)
+            return Fail(e)
+        Pass(p) => pkt = p
+    end
     if o.tls_mode == MqTlsRequire
         when start_tls(cl, o)
             Fail(e) =>
@@ -583,9 +627,8 @@ end
 
 // Publish a message (QoS 0 or QoS 1). For QoS 1, waits for PUBACK with matching packet id.
 rule publish(n net.Net, cl Client, topic Text, payload Bytes, qos Int, retain Bool) Nothing fails Error
-    if topic == ""
-        return Fail(MqMisuse("PUBLISH topic cannot be empty"))
-    end
+    _topic_name("PUBLISH topic", topic)?
+    _packet_size(Bytes(topic).len + payload.len + 4)?
     if qos != 0 and qos != 1
         return Fail(MqMisuse("only QoS 0 and QoS 1 are supported"))
     end
@@ -633,6 +676,9 @@ rule subscribe(n net.Net, cl Client, filters [Text], qos Int) [Int] fails Error
     if filters.len == 0
         return Fail(MqMisuse("SUBSCRIBE requires at least one topic filter"))
     end
+    each f from filters
+        _filter("topic filter", f)?
+    end
     if qos != 0 and qos != 1
         return Fail(MqMisuse("only QoS 0 and QoS 1 are supported"))
     end
@@ -653,7 +699,7 @@ rule subscribe(n net.Net, cl Client, filters [Text], qos Int) [Int] fails Error
                     _abort(n, cl)
                     return Fail(e)
                 Pass(ack) =>
-                    if ack.pkt_type != 9 or ack.body.len < 2 + filters.len
+                    if ack.pkt_type != 9 or ack.body.len != 2 + filters.len
                         _abort(n, cl)
                         return Fail(MqProtocol("malformed SUBACK packet"))
                     end
@@ -668,7 +714,7 @@ rule subscribe(n net.Net, cl Client, filters [Text], qos Int) [Int] fails Error
                         if rc == 128
                             return Fail(MqSubFailed(f"subscription rejected for filter `{filters[i]}`"))
                         end
-                        if rc > 2
+                        if rc > qos
                             _abort(n, cl)
                             return Fail(MqProtocol(f"invalid SUBACK return code {rc}"))
                         end
@@ -682,6 +728,9 @@ end
 rule unsubscribe(n net.Net, cl Client, filters [Text]) Nothing fails Error
     if filters.len == 0
         return Fail(MqMisuse("UNSUBSCRIBE requires at least one topic filter"))
+    end
+    each f from filters
+        _filter("topic filter", f)?
     end
     pid = _next_id(cl)
     parts = [_be16(pid)]
@@ -753,7 +802,13 @@ rule _message(n net.Net, cl Client, flags Int, b Bytes, held Bool) Message fails
         _abort(n, cl)
         return Fail(MqProtocol("PUBLISH topic extends past end of packet"))
     end
-    topic = b[pos..pos + tlen].as_text.ok_or(MqBadValue("PUBLISH topic is not valid UTF-8"))?
+    topic = ""
+    when b[pos..pos + tlen].as_text
+        Absent =>
+            _abort(n, cl)
+            return Fail(MqBadValue("PUBLISH topic is not valid UTF-8"))
+        Hold(t) => topic = t
+    end
     pos += tlen
     if qos == 1
         if pos + 2 > b.len

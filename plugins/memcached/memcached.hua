@@ -49,6 +49,7 @@ end
 
 READ_MAX = 262144
 MAX_LINE = 65536
+MAX_FLAGS = 4294967295
 
 // ---- options -------------------------------------------------------------------------------------------------
 
@@ -293,12 +294,46 @@ rule _read_line(n net.Net, mc Client, ib Inbox) LineRead fails Error
     Fail(McProtocol("unreachable"))
 end
 
-rule _read_exact(n net.Net, mc Client, ib Inbox, need Int) Inbox fails Error
-    cur = ib
-    while cur.buf.len - cur.pos < need
-        cur = _fill_more(n, mc, cur)?
+rule _join(parts [Bytes]) Bytes
+    xs = parts
+    while xs.len > 1
+        merged = [Bytes]()
+        i = 0
+        while i < xs.len
+            if i + 1 < xs.len
+                merged.add(xs[i].concat(xs[i + 1]))
+            else
+                merged.add(xs[i])
+            end
+            i += 2
+        end
+        xs = merged
     end
-    Pass(cur)
+    xs[0]
+end
+
+// The chunks are joined once at the end: appending each to one growing buffer copies a large value over and over.
+rule _read_exact(n net.Net, mc Client, ib Inbox, need Int) Inbox fails Error
+    have = ib.buf.len - ib.pos
+    if have >= need
+        return Pass(ib)
+    end
+    parts = [ib.buf[ib.pos..ib.buf.len]]
+    while have < need
+        chunk = _recv(n, mc, READ_MAX)?
+        have += chunk.len
+        parts.add(chunk)
+    end
+    Pass(Inbox(_join(parts), 0))
+end
+
+// A server says nothing after the end of a reply: bytes there would be taken as the next command's answer.
+rule _all_read(n net.Net, mc Client, ib Inbox) Nothing fails Error
+    if ib.pos < ib.buf.len
+        _abort(n, mc)
+        return Fail(McProtocol("unread data after the reply: the two sides are out of step"))
+    end
+    Pass(Nothing)
 end
 
 rule _check_key(key Text) Nothing fails Error
@@ -333,7 +368,15 @@ rule _send_and_line(n net.Net, mc Client, wire Bytes) Text fails Error
                     _abort(n, mc)
                     return Fail(e)
                 Pass(lr) =>
-                    _check_server_err(lr.line)?
+                    when _check_server_err(lr.line)
+                        Fail(e) =>
+                            if lr.inbox.pos < lr.inbox.buf.len
+                                _abort(n, mc)
+                            end
+                            return Fail(e)
+                        Pass(_) => _ = 0
+                    end
+                    _all_read(n, mc, lr.inbox)?
                     return Pass(lr.line)
             end
     end
@@ -356,12 +399,25 @@ rule _multi_get_inner(n net.Net, mc Client, cmd Text, keys [Text]) {Text: Item} 
             return Fail(e)
         Pass(_) =>
             ib = Inbox(Bytes(""), 0)
+            asked = {Text: Bool}()
+            each k from keys
+                asked[k] = true
+            end
+            seen = 0
             while true
                 lr = _read_line(n, mc, ib)?
                 ib = lr.inbox
                 line = lr.line
-                _check_server_err(line)?
+                when _check_server_err(line)
+                    Fail(e) =>
+                        if ib.pos < ib.buf.len
+                            _abort(n, mc)
+                        end
+                        return Fail(e)
+                    Pass(_) => _ = 0
+                end
                 if line == "END"
+                    _all_read(n, mc, ib)?
                     return Pass(out)
                 end
                 if not line.starts_with("VALUE ")
@@ -375,6 +431,13 @@ rule _multi_get_inner(n net.Net, mc Client, cmd Text, keys [Text]) {Text: Item} 
                     return Fail(McProtocol(f"malformed VALUE line: `{line}`"))
                 end
                 k = parts[1]
+                if not asked.contains(k)
+                    return Fail(McProtocol(f"the server sent a value for `{k}`, which was not asked for"))
+                end
+                seen += 1
+                if seen > keys.len
+                    return Fail(McProtocol("the server sent more values than keys asked for"))
+                end
                 flags = Int(parts[2]).ok_or(McProtocol("invalid flags in VALUE line"))?
                 nbytes = Int(parts[3]).ok_or(McProtocol("invalid byte count in VALUE line"))?
                 if nbytes < 0 or nbytes > mc.max_value
@@ -439,6 +502,13 @@ end
 
 rule _store(n net.Net, mc Client, cmd Text, key Text, value Bytes, flags Int, exptime Int, has_cas Bool, cas_tok Int) Bool fails Error
     _check_key(key)?
+    // A number the server cannot parse makes it read the value that follows as commands.
+    if flags < 0 or flags > MAX_FLAGS
+        return Fail(McMisuse(f"memcached flags must be 0..{MAX_FLAGS}"))
+    end
+    if cas_tok < 0
+        return Fail(McMisuse("memcached CAS token must not be negative"))
+    end
     if value.len > mc.max_value
         return Fail(McTooBig(f"value of {value.len} bytes exceeds max_value {mc.max_value}"))
     end
@@ -447,7 +517,20 @@ rule _store(n net.Net, mc Client, cmd Text, key Text, value Bytes, flags Int, ex
         hdr = f"{cmd} {key} {flags} {exptime} {value.len} {cas_tok}\r\n"
     end
     wire = Bytes(hdr).concat(value).concat(Bytes("\r\n"))
-    line = _send_and_line(n, mc, wire)?
+    line = ""
+    when _send_and_line(n, mc, wire)
+        Pass(got) => line = got
+        Fail(e) =>
+            // A server that did not understand the first line goes on to read the value as commands.
+            when e
+                McServer(why) =>
+                    if why == "ERROR" or why.starts_with("CLIENT_ERROR ")
+                        _abort(n, mc)
+                    end
+                _ => _ = 0
+            end
+            return Fail(e)
+    end
     if line == "STORED"
         return Pass(true)
     end
@@ -495,6 +578,16 @@ rule delete(n net.Net, mc Client, key Text) Bool fails Error
     Fail(McProtocol(f"unexpected delete reply `{line}`"))
 end
 
+rule _all_digits(t Text) Bool
+    b = Bytes(t)
+    each i from 0..b.len
+        if b[i] < 48 or b[i] > 57
+            return false
+        end
+    end
+    b.len > 0
+end
+
 rule _incr_decr(n net.Net, mc Client, cmd Text, key Text, delta Int) Int? fails Error
     _check_key(key)?
     if delta < 0
@@ -504,8 +597,16 @@ rule _incr_decr(n net.Net, mc Client, cmd Text, key Text, delta Int) Int? fails 
     if line == "NOT_FOUND"
         return Pass(Absent)
     end
-    v = Int(line).ok_or(McProtocol(f"expected integer or NOT_FOUND, got `{line}`"))?
-    Pass(Hold(v))
+    when Int(line)
+        Hold(v) => return Pass(Hold(v))
+        Absent =>
+            // A counter above the largest Int is a whole, well-formed reply: the connection stays usable.
+            if _all_digits(line)
+                return Fail(McTooBig(f"the counter {line} is too large for an Int"))
+            end
+            _abort(n, mc)
+            return Fail(McProtocol(f"expected integer or NOT_FOUND, got `{line}`"))
+    end
 end
 
 rule incr(n net.Net, mc Client, key Text, delta Int) Int? fails Error
@@ -578,7 +679,8 @@ rule stats(n net.Net, mc Client, arg Text) {Text: Text} fails Error
                             Fail(e) => return Fail(e)
                             Pass(_) => _ = 0
                         end
-                        if line == "END"
+                        if line == "END" or (line == "RESET" and arg == "reset")
+                            _all_read(n, mc, ib)?
                             return Pass(out)
                         end
                         if not line.starts_with("STAT ")

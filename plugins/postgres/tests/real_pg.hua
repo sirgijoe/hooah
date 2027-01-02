@@ -313,6 +313,19 @@ rule sqlstates(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
             Fail(e) => want(postgres.sqlstate(e) == wanted[i], f"`{cases[i]}`: wanted {wanted[i]}, got {txt(e)}")?
         end
     end
+    // a failed transaction: COMMIT keeps nothing, and `commit` says so (first a duplicate key, then a syntax error)
+    _ = postgres.script(n, db, "CREATE TEMP TABLE tf(id int primary key)")?
+    each bad_sql from ["INSERT INTO tf VALUES (1), (1)", "SELEC 1", "SELECT 1/0"]
+        postgres.begin(n, db)?
+        _ = postgres.exec(n, db, "INSERT INTO tf VALUES (7)", [])?
+        want(postgres.run(n, db, bad_sql, []).is_fail, "the statement fails")?
+        when postgres.commit(n, db)
+            Pass(done) => return Fail(bad("commit of a failed transaction must fail"))
+            Fail(e) => want(postgres.sqlstate(e) == "25P02", f"wanted 25P02, got {txt(e)}")?
+        end
+        left = postgres.query(n, db, "SELECT count(*) AS c FROM tf", [])?
+        want(postgres.get_int(left[0], "c") == Hold(0), "nothing was kept")?
+    end
     postgres.close(n, db)
     Pass("sqlstates ok")
 end

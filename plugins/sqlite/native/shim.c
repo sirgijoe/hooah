@@ -360,6 +360,20 @@ int32_t hp_sqlite_version(HpCall* c) {
     return 0;
 }
 
+/* nothing but white space, semicolons and comments, as SQLite's tokenizer reads them */
+static int only_blank(const char* p) {
+    while (p && *p) {
+        if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\f' || *p == '\r' || *p == ';') p++;
+        else if (p[0] == '-' && p[1] == '-') { while (*p && *p != '\n') p++; }
+        else if (p[0] == '/' && p[1] == '*' && p[2]) {   /* an unclosed comment runs to the end */
+            const char* end = strstr(p + 2, "*/");
+            if (!end) return 1;
+            p = end + 2;
+        } else return 0;
+    }
+    return 1;
+}
+
 /* prepare exactly one statement. A statement with text after it, or no statement at all, is -101 */
 int32_t hp_sqlite_prepare(HpCall* c, void* h, const char* sql, int64_t n, void** out) {
     Db* d = (Db*)h;
@@ -370,13 +384,9 @@ int32_t hp_sqlite_prepare(HpCall* c, void* h, const char* sql, int64_t n, void**
     int rc = sqlite3_prepare_v2(d->db, sql, -1, &st, &tail);
     if (rc != SQLITE_OK) { if (st) sqlite3_finalize(st); return fail_db(c, d, rc); }
     if (!st) return fail_msg(c, E_MISUSE, "there is no SQL statement in the text");
-    sqlite3_stmt* more = NULL;
-    const char* tail2 = NULL;
-    rc = sqlite3_prepare_v2(d->db, tail ? tail : "", -1, &more, &tail2);
-    if (rc != SQLITE_OK || more) {
-        if (more) sqlite3_finalize(more);
+    /* the rest is looked at here, never prepared: some PRAGMAs act while they are only being prepared */
+    if (!only_blank(tail)) {
         sqlite3_finalize(st);
-        if (rc != SQLITE_OK) return fail_db(c, d, rc);
         return fail_msg(c, E_MISUSE, "the text holds more than one SQL statement; run them one at a time (or use script)");
     }
     Stmt* s = (Stmt*)calloc(1, sizeof(Stmt));

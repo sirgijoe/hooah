@@ -106,6 +106,10 @@ end
 
 // ColumnDefinition41 packet
 rule coldef_pkt(seq Int, name Text, col_type Int, charset Int, flags Int) [Int]
+    coldef_dec_pkt(seq, name, col_type, charset, flags, 0)
+end
+
+rule coldef_dec_pkt(seq Int, name Text, col_type Int, charset Int, flags Int, decimals Int) [Int]
     body = (lenenc_str("def")
         .concat(lenenc_str("test"))
         .concat(lenenc_str("t"))
@@ -117,7 +121,7 @@ rule coldef_pkt(seq Int, name Text, col_type Int, charset Int, flags Int) [Int]
         .concat(u32le(255))
         .concat([col_type])
         .concat(u16le(flags))
-        .concat([0, 0, 0]))
+        .concat([decimals, 0, 0]))
     pkt(seq, body)
 end
 

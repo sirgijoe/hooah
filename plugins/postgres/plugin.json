@@ -18,8 +18,8 @@
   "fm": "FM-postgres.md",
   "fake": "",
   "files": {
-    "postgres.hua": "sha256:c0473eedc81e756577451399bbaf86da68a2944ede16c9e2a3441bcda408eae4",
+    "postgres.hua": "sha256:7cffd5967611f7e897fb008da0db9c08e4304c4c018d9b1b7ab6a7f0f6621a4d",
     "postgres_auth.hua": "sha256:17aa29466bf1068fad4b41ac56f2efd7563872b0111455d82046ce8e695457e2",
-    "FM-postgres.md": "sha256:e15491f5a058af336949b50b279dade7846f1b96fb9a0b0282516dfaacd72db9"
+    "FM-postgres.md": "sha256:97f7e6bf6770f96b1139c147ce5197643980910dc3129fe4f22b8895bd43a410"
   }
 }

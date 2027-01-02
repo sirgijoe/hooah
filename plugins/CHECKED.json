@@ -63,11 +63,11 @@
     },
     "memcached": {
       "version": "0.1.0",
-      "manifest": "sha256:98f2988b12a70dfffbc54ebb40f77bcb37b84d76772506eb0303a1849583983c"
+      "manifest": "sha256:1e57125d31bc7b2f80eb0911100e724fa84bed6011337b60f16774a7271353f6"
     },
     "mqtt": {
       "version": "0.1.0",
-      "manifest": "sha256:816b976a27a07a02fa034dd3ad30d096b0d4bf2b43d7ba6c82f16c11e5e4850d"
+      "manifest": "sha256:8994fd4a82f7eee6fbfbbf8856be9d59f927097290e5503719cdeadcaa03721b"
     },
     "multipart": {
       "version": "0.1.0",
@@ -75,7 +75,7 @@
     },
     "mysql": {
       "version": "0.1.0",
-      "manifest": "sha256:992735d03b886636c0b19bed412f28a47280da08f21d29787f98a9a9c9e0bf2b"
+      "manifest": "sha256:be06a4fe0db94a4fc740934180bdb5b131feb0aadd9ab73a53eb147a9a700bcb"
     },
     "nativedemo": {
       "version": "0.1.0",
@@ -91,11 +91,11 @@
     },
     "postgres": {
       "version": "0.1.0",
-      "manifest": "sha256:d7555e7c1aac54f54d4bfcab3ab9ad997f4fa88af67695fb2f04685db1375db4"
+      "manifest": "sha256:ee299819ad19f1a07fc828caa3be65203e2f87f043572f662b6f23ab4de8b4c4"
     },
     "redis": {
       "version": "0.1.0",
-      "manifest": "sha256:b2dd02796f42544f71795bef73e532587048dc6bd4d3ca4461781ee27aa2eb62"
+      "manifest": "sha256:06233c0dd830f645cc168e017a3de6ccb48ec03995b0c54687609d8201935593"
     },
     "secrets": {
       "version": "0.2.0",
@@ -115,7 +115,7 @@
     },
     "sqlite": {
       "version": "0.1.0",
-      "manifest": "sha256:d1989ac8c1e5b89e6e4060928aab602c26840c5be116059ec6207c482c127844"
+      "manifest": "sha256:f918a78166fe94004489c3726656944e83ad06e2d69d763baf847742eb4fe074"
     },
     "stream": {
       "version": "0.1.0",

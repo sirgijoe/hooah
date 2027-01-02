@@ -274,6 +274,17 @@ rule _fill_more(n net.Net, db Db, ib Inbox, want Int) Inbox fails Error
     Pass(Inbox(ib.buf[ib.pos..ib.buf.len].concat(chunk), 0))
 end
 
+// A server's error quotes the command's own bytes, which need not be UTF-8: those bytes are shown as `?`.
+rule _ascii(b Bytes) Text
+    out = Buffer(b)
+    each i from 0..b.len
+        if b[i] > 127
+            out[i] = 63
+        end
+    end
+    out.to_bytes.as_text.or("")
+end
+
 // `more` is the fewest bytes that must follow this line (MIN_REPLY for each reply still to come), so one read can take them along.
 rule _read_line(n net.Net, db Db, ib Inbox, more Int) LineRead fails Error
     cur = ib
@@ -285,7 +296,13 @@ rule _read_line(n net.Net, db Db, ib Inbox, more Int) LineRead fails Error
         j = pos + seen
         while j + 1 < buf.len
             if buf[j] == 13 and buf[j + 1] == 10
-                txt = buf[pos..j].as_text.ok_or(RdBadValue("RESP2 line is not valid UTF-8"))?
+                raw = buf[pos..j]
+                txt = ""
+                if j > pos and buf[pos] == 45
+                    txt = raw.as_text.or(_ascii(raw))
+                else
+                    txt = raw.as_text.ok_or(RdBadValue("RESP2 line is not valid UTF-8"))?
+                end
                 return Pass(LineRead(txt, Inbox(buf, j + 2)))
             end
             j += 1
@@ -306,12 +323,19 @@ rule _read_line(n net.Net, db Db, ib Inbox, more Int) LineRead fails Error
     Fail(RdProtocol("unreachable"))
 end
 
+// The chunks are joined once at the end: appending each to one growing buffer copies a large value over and over.
 rule _read_exact(n net.Net, db Db, ib Inbox, need Int, more Int) Inbox fails Error
-    cur = ib
-    while cur.buf.len - cur.pos < need
-        cur = _fill_more(n, db, cur, need - (cur.buf.len - cur.pos) + more)?
+    have = ib.buf.len - ib.pos
+    if have >= need
+        return Pass(ib)
     end
-    Pass(cur)
+    parts = [ib.buf[ib.pos..ib.buf.len]]
+    while have < need
+        chunk = _recv(n, db, (need - have + more).min(READ_MAX), db.timeout_ms)?
+        have += chunk.len
+        parts.add(chunk)
+    end
+    Pass(Inbox(_join(parts), 0))
 end
 
 // `more`: the fewest bytes that must follow this reply, as for _read_line.
@@ -442,7 +466,7 @@ rule attach(n net.Net, sock Int, host Text, o Options) Db fails Error
         end
     end
     ib = Inbox(Bytes(""), 0)
-    if o.password != ""
+    if o.password != "" or o.user != ""
         args = [Bytes("AUTH")]
         if o.user != ""
             args.add(Bytes(o.user))
@@ -625,7 +649,11 @@ rule _as_opt_bytes(v Value) Bytes? fails Error
     when v
         RdNil => Pass(Absent)
         RdBulk(b) => Pass(Hold(b))
-        RdSimple(s) => Pass(Hold(Bytes(s)))
+        RdSimple(s) =>
+            if s == "QUEUED"
+                return Fail(RdMisuse("the command was queued in a transaction, so it has no value yet"))
+            end
+            return Pass(Hold(Bytes(s)))
         _ => Fail(RdProtocol("expected bulk string or nil reply from Redis"))
     end
 end
