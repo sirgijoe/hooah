@@ -1,0 +1,3 @@
+rule same<T>(x T) T
+    x
+end

@@ -1,0 +1,15 @@
+data Box<T>
+    v T
+end
+
+rule apply<T, U>(x T, f rule(T) U) U
+    f(x)
+end
+
+rule twice<T>(f rule(T) T, x T) T
+    f(f(x))
+end
+
+rule sizes<T>(xs [T]) Int
+    xs.keep(x => true).len + xs.map(x => x).len
+end

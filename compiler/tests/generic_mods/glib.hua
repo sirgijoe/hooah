@@ -1,0 +1,77 @@
+// Generic rules that the entry file calls with its own types, some named like the ones here.
+use json
+use csv
+use gthird
+
+data Item
+    sku Text
+end
+
+choice Kind
+    Small
+    Big(n Int)
+end
+
+data Box<T>
+    v T
+end
+
+LIMIT = 3
+NAMES = ["a", "b"]
+
+rule parse<T>(like T, t Text) Text
+    _ = like
+    when json.parse<T>(t)
+        Pass(x) => return f"ok {x}"
+        Fail(_) => return "bad"
+    end
+end
+
+rule parse_list<T>(like T, t Text) Int
+    _ = like
+    when json.parse<[T]>(t)
+        Pass(xs) => return xs.len
+        Fail(_) => return -1
+    end
+end
+
+rule rows<T>(like T, t Text) Int
+    _ = like
+    when csv.recs<T>(t)
+        Pass(xs) => return xs.len
+        Fail(_) => return -1
+    end
+end
+
+rule own_item<T>(x T) Text
+    i = Item("s1")
+    k = Big(2)
+    _ = x
+    f"{i.sku} {k}"
+end
+
+rule capped<T>(xs [T]) Int
+    xs.len + LIMIT
+end
+
+rule named<T>(x T) Text
+    _ = x
+    NAMES.join(",")
+end
+
+rule through<T>(xs [T]) Int
+    capped(xs) + gthird.count(xs)
+end
+
+rule holds<T>(x T) [T]
+    [x]
+end
+
+rule boxed<T>(x T) Box<T>
+    Box(x)
+end
+
+rule mine(n Int) Int
+    own = holds(Item("q"))
+    n + own.len
+end

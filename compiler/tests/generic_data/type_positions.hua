@@ -1,0 +1,57 @@
+// A type parameter inside a larger type in `[..]()` and `{..}()` of a generic rule.
+data Box<T>
+    v T
+end
+
+data Pair<A, B>
+    a A
+    b B
+end
+
+data Point
+    x Int
+end
+
+rule boxes<T>(x T) Int
+    xs = [Box<T>]()
+    xs.add(Box(x))
+    nested = [[Box<Box<T>>]]()
+    nested.add([Box(Box(x))])
+    xs.len + nested[0].len
+end
+
+rule by_name<T>(x T) Int
+    m = {Text: Box<T>}()
+    m["a"] = Box(x)
+    p = {Text: [Pair<T, Int>]}()
+    p["b"] = [Pair(x, 1)]
+    m.len + p["b"].len
+end
+
+rule maybe<T>(x T) Int
+    ys = [T?]()
+    ys.add(Hold(x))
+    zs = [Box<T>?]()
+    zs.add(Absent)
+    ls = [[T]?]()
+    ls.add(Hold([x]))
+    ms = {Text: T?}()
+    ms["k"] = Absent
+    ys.len + zs.len + ls.len + ms.len
+end
+
+rule cells<T>(x T) Int
+    cs = [Cell<T>]()
+    cs.add(Cell(x))
+    cs.len
+end
+
+>> boxes(1) == 2
+>> boxes("s") == 2
+>> boxes(Point(1)) == 2
+>> by_name("s") == 2
+>> by_name([1]) == 2
+>> maybe(2) == 4
+>> maybe(Point(2)) == 4
+>> maybe(Box("b")) == 4
+>> cells(1) == 1

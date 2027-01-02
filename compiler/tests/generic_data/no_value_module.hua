@@ -1,0 +1,6 @@
+use inline_value_lib
+
+rule main(sys)
+    f = inline_value_lib.same
+    _ = f
+end

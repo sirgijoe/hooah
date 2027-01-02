@@ -151,6 +151,7 @@ data Parser
     stmt_base Int
     prev_exprs [ast.ExprNode]
     variants {Text}   // the variants of the file's choices: inside a pattern, such a name is a pattern and any other bare name binds
+    type_depth Int    // types inside types being read now
 end
 
 rule _tok(p Parser) lexer.Token
@@ -532,7 +533,22 @@ rule _type_like(name Text) Bool
     c.is_letters and c == c.upper and (name.len == 1 or name != name.upper)
 end
 
+// One type. Every type inside a type comes back through here, so this is where their depth ends: 100,000 nested `Box<` or
+// `rule()` ran the parser's recursion out (R815) instead of giving an error.
 rule _read_type_str(p Parser) BlockParse
+    if p.type_depth >= 200
+        p = _err(p, _tok(p).line, "types nested more than 200 deep; give an inner part its own `data` record")
+        p.pos = p.tokens.len   // the rest of the nest would be read again and again
+        return BlockParse(p, [Int]())
+    end
+    p.type_depth += 1
+    tb = _read_one_type(p)
+    p = tb.p
+    p.type_depth -= 1
+    BlockParse(p, tb.stmts)
+end
+
+rule _read_one_type(p Parser) BlockParse
     // Reuse a lightweight parser returning [dummy] and storing text in EIdent; returns p + dummy
     t = _tok(p)
     if _is_fn_ty_at(p, p.pos)
@@ -1600,7 +1616,7 @@ rule _parse_fstr(p Parser, raw Text, ln Int) ExprParse
             each stk from lr.tokens
                 sub_toks.add(lexer.Token(stk.kind, stk.val, ln, stk.col))
             end
-            sub_p = Parser(sub_toks, 0, p.prog, p.expr_base, p.stmt_base, p.prev_exprs, p.variants)
+            sub_p = Parser(sub_toks, 0, p.prog, p.expr_base, p.stmt_base, p.prev_exprs, p.variants, 0)
             ep = _parse_expr(sub_p)
             p.prog = ep.p.prog
             if not ep.ok or _tok(ep.p).kind != "EOF"
@@ -2999,7 +3015,7 @@ rule parse(src Text) ast.ProgramAst
             return prog
         end
     end
-    p = Parser(lr.tokens, 0, prog, 0, 0, [ast.ExprNode](), _file_variants(lr.tokens))
+    p = Parser(lr.tokens, 0, prog, 0, 0, [ast.ExprNode](), _file_variants(lr.tokens), 0)
     all_exprs = [ast.ExprNode]()
     all_stmts = [ast.StmtNode]()
     pending_tests = [Int]()

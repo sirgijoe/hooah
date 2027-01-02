@@ -1,0 +1,7 @@
+data Box<T>
+    v T
+end
+
+rule main(sys)
+    _ = Cell(Box(Box(sys.out)))
+end

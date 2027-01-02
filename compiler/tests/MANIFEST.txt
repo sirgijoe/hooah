@@ -2953,6 +2953,12 @@ reject	compiler/tests/neon_fixes/msg_match.hua	write `when`
 pass	compiler/tests/neon_fixes/fixes.hua
 pass	compiler/src/lsp.hua
 pass	compiler/tests/generics/app.hua
+pass	compiler/tests/generics/inline.hua
+support	compiler/tests/generics/inline_lib.hua
+pass	compiler/tests/generics/value_wrapped.hua
+support	compiler/tests/generic_mods/glib.hua
+support	compiler/tests/generic_mods/gthird.hua
+pass	compiler/tests/generic_mods/clash.hua
 pass	compiler/tests/generics/gsub.hua
 pass	compiler/tests/generics/gutil.hua
 pass	compiler/tests/p0_runtime_fixes.hua
@@ -3003,6 +3009,18 @@ pass	compiler/tests/generic_data/uses.hua
 pass	compiler/tests/generic_data/less_than.hua
 pass	compiler/tests/generic_data/json_csv.hua
 pass	compiler/tests/generic_data/places.hua
+pass	compiler/tests/generic_data/cells.hua
+pass	compiler/tests/generic_data/type_positions.hua
+reject	compiler/tests/generic_data/no_cap_cell_nested.hua	a Cell holds plain data only
+support	compiler/tests/generic_data/inline_value_lib.hua
+reject	compiler/tests/generic_data/no_value_map.hua	is a generic rule, so it has no one type to be a value
+reject	compiler/tests/generic_data/no_value_name.hua	is a generic rule, so it has no one type to be a value
+reject	compiler/tests/generic_data/no_value_arg.hua	is a generic rule, so it has no one type to be a value
+reject	compiler/tests/generic_data/no_value_sorted.hua	is a generic rule, so it has no one type to be a value
+reject	compiler/tests/generic_data/no_value_module.hua	is a generic rule, so it has no one type to be a value
+reject	compiler/tests/generic_data/no_deep_param.hua	types nested more than 200 deep
+reject	compiler/tests/generic_data/no_deep_rule.hua	types nested more than 200 deep
+reject	compiler/tests/generic_data/no_deep_cell.hua	types nested more than 200 deep
 reject	compiler/tests/generic_data/no_arity.hua	`Pair<A, B>` takes 2 type argument(s), found 1
 reject	compiler/tests/generic_data/no_bare.hua	`Box` needs its type arguments
 reject	compiler/tests/generic_data/no_plain.hua	data `P` has no type parameters
@@ -3016,7 +3034,7 @@ reject	compiler/tests/generic_data/no_unused.hua	type parameter `T` of data `Box
 reject	compiler/tests/generic_data/no_grows.hua	ever larger types
 reject	compiler/tests/generic_data/no_mixed.hua	field `val` of `Box<Int>` is Int, found Text
 reject	compiler/tests/generic_data/no_cmp.hua	field `val` of `Box<Int>` is Int, found Text
-reject	compiler/tests/generic_data/no_list.hua	Box<Text>
+reject	compiler/tests/generic_data/no_list.hua	field `val` of `Box<Int>` is Int, found Text
 reject	compiler/tests/generic_data/no_field.hua	Int
 reject	compiler/tests/generic_data/no_targ.hua	Text
 reject	compiler/tests/generic_data/no_key.hua	a map key must be Text or Int, found Float in field `m` of `Cache<Float, Int>`

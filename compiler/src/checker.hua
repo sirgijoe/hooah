@@ -294,6 +294,29 @@ rule _qualify_ty(modn Text, mp ast.ProgramAst, t Text) Text
     out
 end
 
+// The type text `t`, written outside module `modn`, as it reads inside it: `modn.Item` is `Item` there.
+>> _localise_ty("m", "{m.Key: [xm.Item]}") == "{Key: [xm.Item]}"
+rule _localise_ty(modn Text, t Text) Text
+    out = ""
+    word = ""
+    pre = modn + "."
+    each ch from t.chars
+        if ch.is_letters or ch.is_digits or ch == "_" or ch == "."
+            word = word + ch
+        else
+            if word.starts_with(pre)
+                word = word.after(pre)
+            end
+            out = out + word + ch
+            word = ""
+        end
+    end
+    if word.starts_with(pre)
+        word = word.after(pre)
+    end
+    out + word
+end
+
 // The fields of a record or variant of module `modn`, with their types as they read from outside (`modn.Type`).
 rule _qual_fields(modn Text, mp ast.ProgramAst, fields [ast.FieldDecl]) [ast.FieldDecl]
     out = [ast.FieldDecl]()
@@ -2316,7 +2339,7 @@ rule _check_try_as(prog ast.ProgramAst, env Env, inner Int, ity Text, ln Int) as
         return prog
     end
     rn = env.cur_rule
-    if rn == "~inline"
+    if rn.ends_with("~inline")
         return _check_try_inline(prog, env, inner, ln)
     end
     rule_fails = env.cur_err != ""
@@ -2465,6 +2488,10 @@ rule _check_fn_arg(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Tex
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` takes a rule, but `{shown}` is an action, which may hold a capability; a list rule has no authority: write the loop with `each` instead")
                 return prog
             end
+            if rd.tparams.len > 0
+                prog.errors.add(f"line {ln}: `{shown}` {_generic_value_msg()}")
+                return prog
+            end
             if rd.params.len != 1
                 prog.errors.add(f"line {ln}: `.{mname}({shown})` needs a rule that takes exactly 1 parameter (the item), but `{shown}` takes {rd.params.len}")
             else if _capability_ty(rd.params[0].ty)
@@ -2512,6 +2539,10 @@ rule _check_fold(prog ast.ProgramAst, env Env, ln Int, args [Int], list_ty Text)
             shown = _fn_arg_name(prog, aid)
             if ast.is_action_ty(prog.exprs[aid].ty)
                 prog.errors.add(f"line {ln}: `.fold(.., {shown})` takes a rule, but `{shown}` is an action, which may hold a capability; a list rule has no authority: write the loop with `each` instead")
+                return prog
+            end
+            if rd.tparams.len > 0
+                prog.errors.add(f"line {ln}: `{shown}` {_generic_value_msg()}")
                 return prog
             end
             if rd.params.len != 2
@@ -2637,7 +2668,9 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
             end
             if env.rules.contains(nm)
                 rd = env.rules[nm]
-                if rd.params.len != 1
+                if rd.tparams.len > 0
+                    prog.errors.add(f"line {ln}: `{nm}` {_generic_value_msg()}")
+                else if rd.params.len != 1
                     prog.errors.add(f"line {ln}: `.sorted({nm})` needs a rule that takes exactly 1 parameter (the item), but `{nm}` takes {rd.params.len}")
                 else if list_ty.starts_with("[") and not _value_fits(_elem_type(list_ty), rd.params[0].ty)
                     prog.errors.add(f"line {ln}: `.sorted({nm})` passes each {_elem_type(list_ty)} to `{nm}`, which expects {rd.params[0].ty}")
@@ -2680,7 +2713,9 @@ rule _check_sort_key(prog ast.ProgramAst, env Env, ln Int, aid Int, list_ty Text
                     each mr from env.mods[modn].rules
                         if mr.name == mname
                             found = true
-                            if mr.params.len != 1
+                            if mr.tparams.len > 0
+                                prog.errors.add(f"line {ln}: `{modn}.{mname}` {_generic_value_msg()}")
+                            else if mr.params.len != 1
                                 prog.errors.add(f"line {ln}: `.sorted({modn}.{mname})` needs a rule that takes exactly 1 parameter (the item), but it takes {mr.params.len}")
                             else if list_ty.starts_with("[") and _known_ty(list_ty)
                                 kpt = _qualify_ty(modn, env.mods[modn], mr.params[0].ty)
@@ -2802,7 +2837,9 @@ rule _check_ctor_types(prog ast.ProgramAst, ln Int, cname Text, fields [ast.Fiel
                 ac = _ty_class(got)
                 done = fc != "" and ac != "" and fc != ac
             end
-            if not done and not _value_fits(got, want)
+            // inside a rule type `?` is a type not known yet (an option is written `~` there): a generic rule's first check
+            unsaid = ast.is_rule_ty(got) and got.contains("?")
+            if not done and not unsaid and not _value_fits(got, want)
                 prog.errors.add(f"line {ln}: field `{fnm}` of `{cname}` is {want}, found {got}{_hold_hint(got, want)}")
             end
         end
@@ -5268,7 +5305,15 @@ rule _no_rule_value(r ast.RuleDecl, prog ast.ProgramAst) Text
     if f"rule {r.name}" in prog.natives
         return "is a native rule, so it cannot be a value; write a rule that calls it and use that name"
     end
+    if r.tparams.len > 0
+        return _generic_value_msg()
+    end
     ""
+end
+
+// A generic rule has one copy of its code for each set of types it is called with, so its name alone is no rule value.
+rule _generic_value_msg() Text
+    "is a generic rule, so it has no one type to be a value; write an inline rule that calls it instead, like `x => f(x)`"
 end
 
 // The type of what a call to a value of the rule type `t` gives: `Int`, `Nothing`, `Int!Text`.
@@ -5312,7 +5357,8 @@ end
 
 // The rule type of the field `name` of a record of type `bt`, as it reads here; "" when there is no such field or it holds something else.
 rule _field_rule_ty(env Env, bt Text, name Text) Text
-    if not _known_ty(bt) or _is_opt(bt)
+    // `F(=?)`, in the first check of a generic rule, still has the fields of `F`
+    if (not _known_ty(bt) and not ast.is_gen_data_ty(bt)) or _is_opt(bt)
         return ""
     end
     when _lookup_data_in_mods(env, bt)
@@ -5582,7 +5628,7 @@ rule _arg_want(prog ast.ProgramAst, env Env, callee Int, args [Int], names [Text
                     st = prog.exprs[args[0]].ty
                     return "~fold " + ast.rule_ty([st, item], st, "")
                 end
-                if m == "add"
+                if m in ["add", "index_of", "count", "contains"]
                     return item
                 end
                 if m == "concat"
@@ -5610,6 +5656,82 @@ rule _target_ty(prog ast.ProgramAst, env Env, target Int) Text
         _ => return _check_expr(prog, env, target, "~lhs").exprs[target].ty
     end
     ""
+end
+
+// Does the value build a generic record, itself or in a list or map literal?
+rule _has_ctor(prog ast.ProgramAst, env Env, id Int) Bool
+    when prog.exprs[id].kind
+        ast.EList(items) => return items.any(i => _has_ctor(prog, env, i))
+        ast.EMap(_, vs) => return vs.any(v => _has_ctor(prog, env, v))
+        _ => return _builds_generic(prog, env, id)
+    end
+    false
+end
+
+// The parameters (or fields) and type parameters of the generic rule or record a call names, as they read from here.
+rule _generic_sig(prog ast.ProgramAst, env Env, callee Int) ast.DataDecl?
+    when prog.exprs[callee].kind
+        ast.EIdent(cn) =>
+            if env.rules.contains(cn)
+                r = env.rules[cn]
+                if r.tparams.len > 0
+                    return Hold(ast.DataDecl(cn, r.params.map(q => ast.FieldDecl(q.name, q.ty)), 0, 0, r.tparams))
+                end
+            else if env.datas.contains(cn) and env.datas[cn].tparams.len > 0
+                return Hold(env.datas[cn])
+            end
+        ast.EField(b, m) =>
+            modn = prog.exprs[b].ty.after("UserMod:")
+            if prog.exprs[b].ty.starts_with("UserMod:") and env.mods.contains(modn)
+                mp = env.mods[modn]
+                each mr from mp.rules
+                    if mr.name == m and mr.tparams.len > 0
+                        return Hold(ast.DataDecl(m, mr.params.map(q => ast.FieldDecl(q.name, _qualify_ty(modn, mp, q.ty))), 0, 0, mr.tparams))
+                    end
+                end
+                each md from mp.datas
+                    if md.name == m and md.tparams.len > 0
+                        return Hold(ast.DataDecl(m, _qual_fields(modn, mp, md.fields), 0, 0, md.tparams))
+                    end
+                end
+            end
+        _ => return Absent
+    end
+    Absent
+end
+
+// The type argument `ai` of a generic callee is expected to have, with the type parameters that the other arguments (or the
+// written type arguments, or the place the record goes to) say; "?" for one that nothing says. `other` when no parameter is meant.
+rule _generic_want(prog ast.ProgramAst, sig ast.DataDecl, args [Int], names [Text], ai Int, want Text, other Text) Text
+    slot = _slot_ty(sig.fields, names.get(ai).or(""), ai)
+    if not _has_tparam(slot, sig.tparams)
+        return other
+    end
+    ur = UnifyRes({Text: Text}(), [Text]())
+    targs = [Text]()
+    if names.len > args.len and names[args.len] != ""
+        targs = _split_top_type_args(names[args.len])
+    else if ast.is_gen_data_ty(want) and ast.gen_data_base(want).ends_with(sig.name)
+        targs = ast.gen_data_args(want)
+    end
+    if targs.len == sig.tparams.len
+        each ti from 0..targs.len
+            ur.subs[sig.tparams[ti]] = targs[ti]
+        end
+    else
+        each j from 0..args.len
+            if j != ai
+                fty = _slot_ty(sig.fields, names.get(j).or(""), j)
+                ur = _unify_ty(fty, prog.exprs[args[j]].ty, sig.tparams, ur, 0, sig.name)
+            end
+        end
+    end
+    each tp from sig.tparams
+        if not ur.subs.contains(tp)
+            ur.subs[tp] = "?"
+        end
+    end
+    _subst_ty(slot, ur.subs)
 end
 
 // The type parameters of the generic rule a call names; [] for any other callee. A parameter's type that mentions one says nothing about an argument.
@@ -5766,7 +5888,12 @@ rule _check_inline(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramA
         return prog
     end
     benv = env
+    // the first check of a generic rule does not know its type parameters, inside an inline rule either
+    genpre = env.cur_rule.starts_with("__genpre__")
     benv.cur_rule = "~inline"
+    if genpre
+        benv.cur_rule = "__genpre__~inline"
+    end
     benv.cur_ret = ""
     benv.cur_err = ""
     ptys = [Text]()
@@ -5777,6 +5904,8 @@ rule _check_inline(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramA
             prog = _check_written_type(prog, env, ln, pty)
         else if has and _known_ty(wt.params[i]) and not _open_ty(wt.params[i])
             pty = wt.params[i]
+        else if genpre
+            pty = "?"
         else
             if n0 == 0 or not has
                 prog.errors.add(f"line {ln}: the type of `{p.name}` is not known here; write it: `({p.name} Int) => ..`")
@@ -5844,7 +5973,7 @@ rule _check_inline(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramA
         end
         if _yields_result(prog, body)
             prog.errors.add(f"line {ln}: the value of this inline rule can fail; handle the failure inside it (`.or(default)`), or write a named rule that `fails`")
-        else if err == "?" or ret != "Nothing" and (not _known_ty(ret) or _open_ty(ret))
+        else if (err == "?" or ret != "Nothing" and (not _known_ty(ret) or _open_ty(ret))) and not genpre
             prog.errors.add(f"line {ln}: cannot tell what this inline rule gives; write an empty value with its type (`[Int]()`), or write a named rule")
         end
     end
@@ -5856,7 +5985,7 @@ rule _check_inline(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramA
         c = caps[ci]
         if c.ty == "System"
             prog.errors.add(f"line {ln}: an inline rule cannot use `{c.name}` itself; bind the capability first (`out = {c.name}.out`) and use that")
-        else if _open_ty(c.ty) or not (_known_ty(c.ty) or c.ty == "Nothing")
+        else if (_open_ty(c.ty) or not (_known_ty(c.ty) or c.ty == "Nothing")) and not genpre
             prog.errors.add(f"line {ln}: cannot tell what `{c.name}` holds where this inline rule captures it; give it a type before this line, for example `{c.name} = [Int]()`")
         end
         cc = _cap_in(env, c.ty)
@@ -7198,8 +7327,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 _ => _ = 0
             end
             // an inline rule takes the types of its parameters from the receiver or the callee, so that is checked before the arguments
+            // a new generic record takes its type arguments from there too: `xs.add(Box([]))`
             pre = false
-            if _any_inline(prog, args)
+            if _any_inline(prog, args) or args.any(a => _has_ctor(prog, env, a))
                 when prog.exprs[callee].kind
                     ast.EIdent(_) => _ = 0
                     ast.EList(_) => _ = 0
@@ -7218,11 +7348,21 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         pre = true
                 end
             end
-            each ai0 from 0..args.len
+            // the arguments of a generic callee say its type parameters, so its inline rules are checked after the others
+            gsig = _generic_sig(prog, env, callee)
+            order = (0..args.len).map(i => i)
+            if gsig.is_hold
+                order = order.keep(i => not _has_inline(prog, args[i])).concat(order.keep(i => _has_inline(prog, args[i])))
+            end
+            each ai0 from order
                 a = args[ai0]
                 a_want = ""
                 if _has_inline(prog, a)
                     a_want = _arg_want(prog, env, callee, args, arg_names, ai0, want)
+                    when gsig
+                        Hold(sig) => a_want = _generic_want(prog, sig, args, arg_names, ai0, want, a_want)
+                        Absent => _ = 0
+                    end
                 else if _is_open_lit(prog, a) or _builds_generic(prog, env, a)
                     aw0 = _arg_want(prog, env, callee, args, arg_names, ai0, want)
                     if aw0 != "" and not aw0.starts_with("~") and not _has_tparam(aw0, _callee_tparams(prog, env, callee))
@@ -10418,9 +10558,13 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
             dst.exprs.add(ast.ExprNode(ast.EBytesData(b), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.EIdent(nm) =>
-            if in_ty and subs.contains(nm)
-                rep = subs[nm]
-                if rep.contains(".") and not rep.starts_with("[") and not rep.starts_with("{")
+            // in a type position the whole word is a type: `T`, `Box(=T)`, `Cell(=T)`, `m.Pair(=T|Int)`
+            rep = nm
+            if in_ty
+                rep = _subst_ty(nm, subs)
+            end
+            if rep != nm
+                if rep.contains(".") and not rep.chars.any(c => c in ["[", "{", "(", "?"])
                     dot_i = rep.index_of(".").or(-1)
                     if dot_i > 0
                         dst.exprs.add(ast.ExprNode(ast.EIdent(rep[0..dot_i]), ln, ""))
@@ -10540,7 +10684,7 @@ rule _clone_expr(src ast.ProgramAst, dst ast.ProgramAst, id Int, subs {Text: Tex
             dst.exprs.add(ast.ExprNode(ast.EUnary(op, cr.id), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
         ast.ETry(inn) =>
-            ci = _clone_expr(src, dst, inn, subs, false, src_mod, mod_syms)
+            ci = _clone_expr(src, dst, inn, subs, in_ty, src_mod, mod_syms)
             dst = ci.prog
             dst.exprs.add(ast.ExprNode(ast.ETry(ci.id), ln, ""))
             return CloneExprRes(dst, dst.exprs.len - 1)
@@ -10772,6 +10916,7 @@ rule _inst_data_ctor(prog ast.ProgramAst, env Env, ln Int, dname Text, dd ast.Da
         if not ur.subs.contains(tp) or not (_known_ty(ur.subs[tp]) or ur.subs[tp] == "Nothing")
             if env.cur_rule.starts_with("__genpre__")
                 resolved.add("?")
+                ur.subs[tp] = "?"
             else
                 prog.errors.add(f"line {ln}: cannot infer type parameter `{tp}` of `data {dname}`; write the types: `{dname}<{dd.tparams.map(_ => "Int").join(", ")}>(..)` (or the ones you mean)")
                 ok = false
@@ -10869,7 +11014,15 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
             prog.errors.add(f"line {ln}: argument `{rd.params[ai].name}` of `{dname}` expects {pty}, found {aty}{_hold_hint(aty, pty)}{_jv_hint(aty, pty)}{_bytes_hint(prog, args[ai], aty, pty)}{_float_hint(prog, args[ai], aty, pty)}")
         end
     end
-    mname = _mono_name("", rd.name, rd.tparams, ur.subs)
+    // Across modules the type arguments go as the defining module reads them: the caller's `Item` is `caller.Item` there, so it
+    // is never taken for that module's own `Item` (the shape `json.parse<T>` builds, the instance's name, verify mode).
+    msubs = ur.subs
+    if src_mod != ""
+        each tp_q from rd.tparams
+            msubs[tp_q] = _localise_ty(src_mod, _qualify_ty(env.mod_name, prog, ur.subs[tp_q]))
+        end
+    end
+    mname = _mono_name("", rd.name, rd.tparams, msubs)
     if src_mod == ""
         mname = _resolve_mono_collision(prog, mname, rd.line)
         if not _prog_has_rule(prog, mname) and _count_insts(prog, rd.name) >= 32
@@ -10883,7 +11036,7 @@ rule _check_generic_call(prog ast.ProgramAst, env Env, call_id Int, callee Int, 
         // Defer cross-module instantiation to check_bundle so it runs inside `src_mod`'s own scope (private helpers, uses, types).
         xparams = [ast.ParamDecl]()
         each tp_x from rd.tparams
-            xparams.add(ast.ParamDecl(tp_x, ur.subs[tp_x]))
+            xparams.add(ast.ParamDecl(tp_x, msubs[tp_x]))
         end
         prog.rules.add(ast.RuleDecl("__XMONO__", xparams, mname, src_mod, [Int](), ln, 0, [rd.name, env.mod_name]))
         when prog.exprs[callee].kind
@@ -11297,6 +11450,15 @@ rule _not_plain(prog ast.ProgramAst, env Env, modn Text, t Text, seen {Text}) Te
     ""
 end
 
+// A generic record's field type with its type parameters taken out: what a use says for them is checked there, as its arguments.
+rule _plain_params(ty Text, tparams [Text]) Text
+    subs = {Text: Text}()
+    each tp from tparams
+        subs[tp] = "Int"
+    end
+    _subst_ty(ty, subs)
+end
+
 // `_not_plain` for one record, choice or handle name.
 rule _named_not_plain(prog ast.ProgramAst, env Env, modn Text, w Text, seen {Text}) Text
     homes = [modn]
@@ -11323,7 +11485,7 @@ rule _named_not_plain(prog ast.ProgramAst, env Env, modn Text, w Text, seen {Tex
             if env.datas.contains(name)
                 found = true
                 each f from env.datas[name].fields
-                    fields.add(f.ty)
+                    fields.add(_plain_params(f.ty, env.datas[name].tparams))
                 end
             else if env.choices.contains(name)
                 found = true
@@ -11341,7 +11503,7 @@ rule _named_not_plain(prog ast.ProgramAst, env Env, modn Text, w Text, seen {Tex
                 if d.name == name
                     found = true
                     each f from d.fields
-                        fields.add(f.ty)
+                        fields.add(_plain_params(f.ty, d.tparams))
                     end
                 end
             end
@@ -11377,6 +11539,10 @@ end
 // Why `Cell(v)` cannot be made from the expression `id`; "" when it can.
 rule _cell_refused(prog ast.ProgramAst, env Env, id Int) Text
     t = prog.exprs[id].ty
+    // the first check of a generic rule does not know its type parameters; each use checks the real type
+    if env.cur_rule.starts_with("__genpre__") and (t == "" or t == "?" or _open_ty(t))
+        return ""
+    end
     if t == "Nothing"
         return "`Cell(..)` needs a value to start with, and this gives nothing"
     end
@@ -12543,7 +12709,6 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
             tmod = xreq.err_ty
             mname = xreq.ret_ty
             orig_rn = xreq.tparams[0]
-            caller_mod = xreq.tparams[1]
             if not mods.contains(tmod)
                 continue
             end
@@ -12565,11 +12730,7 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
             end
             subs = {Text: Text}()
             each xp from xreq.params
-                cty = xp.ty
-                if cty.contains(f"{tmod}.")
-                    cty = cty.replace(f"{tmod}.", "")
-                end
-                subs[xp.name] = cty
+                subs[xp.name] = xp.ty
             end
             start_r = tprog.rules.len
             err_before = tprog.errors.len
@@ -12584,19 +12745,9 @@ rule check_bundle(bundle ast.ModuleBundle) ast.ModuleBundle
                     end
                 end
             end
-            // Allow caller-defined types passed as concrete type arguments (e.g. `Point` in `entry`) inside `[T]()`.
-            if mods.contains(caller_mod)
-                cp = mods[caller_mod]
-                each cd from cp.datas
-                    if not tenv.datas.contains(cd.name)
-                        tenv.datas[cd.name] = cd
-                    end
-                end
-                each cc from cp.choices
-                    if not tenv.choices.contains(cc.name)
-                        tenv.choices[cc.name] = cc
-                    end
-                end
+            // the module's own constants, as its first check typed them
+            each k from tprog.consts
+                tenv.names[k.name] = tprog.exprs[k.expr_id].ty
             end
             tprog = _check_instantiated_rules(tmod, tprog, tenv, start_r)
             mods[tmod] = tprog

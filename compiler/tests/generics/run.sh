@@ -137,5 +137,19 @@ out=$(sh "$HUA" fm --topic generics 2>&1); rc=$?
 [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -Fq "rule first<T>(xs [T]) T?"
 ok $? "fm --topic generics"
 
+# verify mode reads the shapes and types by name: a module's `Item` and the caller's `Item` are two
+for f in generic_mods/clash generics/inline generic_data/type_positions; do
+  out=$(HUA_VERIFY=1 sh "$HUA" test "$ROOT/compiler/tests/$f.hua" 2>&1); rc=$?
+  [ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -Eq "unverified|R816"
+  ok $? "HUA_VERIFY=1 test $f.hua"
+done
+
+# 100,000 nested types are an error, not a crash
+{ printf 'data Box<T>\n    v T\nend\n\nrule f(x '; awk 'BEGIN { for (i = 0; i < 100000; i++) printf "Box<"; printf "Int"; for (i = 0; i < 100000; i++) printf ">" }'
+  printf ') Int\n    1\nend\n'; } > "$T/deep.hua"
+out=$(sh "$HUA" check "$T/deep.hua" 2>&1); rc=$?
+[ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -Fq "types nested more than 200 deep"
+ok $? "100000 nested Box< is a depth error"
+
 [ "$fail" -eq 0 ] && echo "PASS generics ($n checks)"
 exit "$fail"

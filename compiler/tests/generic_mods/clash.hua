@@ -1,0 +1,41 @@
+// A module's generic rule keeps the caller's types apart from its own types of the same name (verify mode too).
+use glib
+use gthird
+
+data Item
+    n Int
+end
+
+choice Kind
+    Round
+    Flat(w Int)
+end
+
+data User
+    name Text
+    age Int
+end
+
+>> glib.parse(User("a", 1), "{\"zzz\": 1}") == "bad"
+>> glib.parse(User("a", 1), "{\"name\": \"b\", \"age\": 2}") == "ok User(name: \"b\", age: 2)"
+>> glib.parse(Item(1), "{\"sku\": \"x\"}") == "bad"
+>> glib.parse(Item(1), "{\"n\": 5}") == "ok Item(n: 5)"
+>> glib.parse_list(User("a", 1), "[{\"zzz\": 1}]") == -1
+>> glib.parse_list(Item(1), "[{\"n\": 5}]") == 1
+>> glib.rows(User("a", 1), "zzz\n1\n") == -1
+>> glib.rows(Item(1), "n\n1\n2\n") == 2
+>> glib.own_item(Item(1)) == "s1 Big(2)"
+>> glib.own_item(Round) == "s1 Big(2)"
+>> glib.holds(Item(2))[0].n == 2
+>> glib.holds(Flat(4))[0] == Flat(4)
+>> glib.holds([Item(3)])[0][0].n == 3
+>> glib.holds(gthird.Item(1.5))[0].weight == 1.5
+>> glib.boxed(Item(7)).v.n == 7
+>> glib.through([Item(1)]) == 5
+>> glib.capped([Item(1), Item(2)]) == 5
+>> glib.named(1) == "a,b"
+>> glib.mine(1) == 2
+
+rule main(sys)
+    sys.print(glib.own_item(Item(1)))
+end

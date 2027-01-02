@@ -1,0 +1,11 @@
+data Item
+    weight Float
+end
+
+rule count<T>(xs [T]) Int
+    ys = [T]()
+    each x from xs
+        ys.add(x)
+    end
+    ys.len
+end

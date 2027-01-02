@@ -1,0 +1,157 @@
+// Inline rules in and around generic rules and generic records.
+use inline_lib
+
+data Box<T>
+    v T
+end
+
+data F<A>
+    f rule(A) A
+    x A
+end
+
+rule ap<T>(x T, f rule(T) T) T
+    f(x)
+end
+
+rule conv<T, U>(x T, f rule(T) U, g rule(U) Int) Int
+    g(f(x))
+end
+
+rule first_fn<T>(f rule(T) T, x T) T
+    f(x)
+end
+
+rule kept<T>(xs [T]) Int
+    a = xs.keep(x => true)
+    b = xs.map(x => 1)
+    c = xs.map(x => x)
+    if xs.any(x => false)
+        return 0
+    end
+    n = 0
+    if xs.all(x => true)
+        n = 1
+    end
+    d = xs.map(x => [x].map(y => y))
+    a.len + b.len + c.len + d.len + n
+end
+
+rule mk<T>(x T) rule() T
+    y = x
+    () => y
+end
+
+rule mk_list<T>(x T) rule() [T]
+    ys = [x, x]
+    () => ys
+end
+
+rule mk_add<T>(xs [T]) rule(T) Int
+    held = xs
+    z => held.concat([z]).len
+end
+
+rule run<T>(h F<T>) T
+    h.f(h.x)
+end
+
+rule run_twice<T>(h F<T>, y T) T
+    h.f(h.f(y))
+end
+
+rule folds<T>(xs [T]) Int
+    a = xs.fold(0, (n, x) => n + 1)
+    b = xs.fold(xs[0], (acc, x) => acc)
+    _ = b
+    a + xs.sorted(x => 0).len
+end
+
+rule same_back<T>(x T) T
+    a = F<T>(z => z, x)
+    b = F(z => z, x)
+    c = F(f: z => x, x: x)
+    a.f(b.f(c.f(x)))
+end
+
+rule kept_in<T>(x T) T
+    ap(x, z => z)
+end
+
+rule held<T>(x T) Int
+    c = Cell(x)
+    _ = c
+    1
+end
+
+rule module_boxes() Float
+    ys = [inline_lib.Box<Float>]()
+    ys.add(inline_lib.Box(3))
+    ys.add(inline_lib.Box(v: 4))
+    ys[0].v + ys.index_of(inline_lib.Box(4)).or(-1)
+end
+
+rule inc(n Int) Int
+    n + 1
+end
+
+rule texts(xs [Box<[Int]>]) Int
+    ys = xs
+    ys.add(Box([]))
+    ys.count(Box([]))
+end
+
+rule at() Int
+    xs = [Box<[Int]>]()
+    xs.add(Box([]))
+    xs.index_of(Box([])).or(-1)
+end
+
+rule has() Bool
+    xs = [Box<[Int]>([])]
+    xs.contains(Box([]))
+end
+
+rule floats() Float
+    ys = [Box<Float>]()
+    ys.add(Box(3))
+    ys[0].v + ys.count(Box(3))
+end
+
+rule nested() Int
+    ys = [[Box<[Int]>]]()
+    ys.add([Box([])])
+    ys.len
+end
+
+>> ap(4, n => n + 1) == 5
+>> ap("a", s => s + "b") == "ab"
+>> ap(1.5, n => n * 2) == 3.0
+>> first_fn(n => n + 1, 4) == 5
+>> conv(4, n => Text(n), s => s.len) == 1
+>> inline_lib.apply(4, n => Text(n)) == "4"
+>> inline_lib.twice(n => n * 3, 2) == 18
+>> inline_lib.sizes(["a"]) == 2
+>> F(n => n + 1, 4).f(1) == 2
+>> F(x: "a", f: s => s + s).f("b") == "bb"
+>> kept([1, 2]) == 9
+>> kept(["a"]) == 5
+>> mk(5)() == 5
+>> mk("s")() == "s"
+>> mk_list(2)() == [2, 2]
+>> mk_add([1])(2) == 2
+>> run(F(n => n + 1, 4)) == 5
+>> run(F<Int>(inc, 7)) == 8
+>> run_twice(F(s => s + "!", "a"), "z") == "z!!"
+>> texts([Box<[Int]>([])]) == 2
+>> at() == 0
+>> has()
+>> floats() == 4.0
+>> nested() == 1
+>> folds([2, 1]) == 4
+>> folds(["a"]) == 2
+>> same_back(1) == 1
+>> same_back("s") == "s"
+>> kept_in(3) == 3
+>> held([1]) == 1
+>> module_boxes() == 4.0

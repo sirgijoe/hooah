@@ -1,0 +1,48 @@
+// A generic record of plain data is plain data: a `Cell` holds it.
+data Box<T>
+    v T
+end
+
+data Pair<A, B>
+    a A
+    b B
+end
+
+data Tree<T>
+    v T
+    kids [Tree<T>]
+end
+
+data Holder
+    c Cell<Box<Int>>
+end
+
+rule bump(c Cell<Box<Int>>) Int
+    c.set(Box(c.get.v + 1))
+    c.get.v
+end
+
+rule one() Int
+    bump(Cell(Box<Int>(1)))
+end
+
+rule nested() Int
+    c = Cell(Box(Box(5)))
+    c.get.v.v
+end
+
+rule two() Text
+    c = Cell(Pair(1, [Box("x")]))
+    c.get.b[0].v
+end
+
+rule tree() Int
+    c = Cell(Tree(1, [Tree<Int>(2, [])]))
+    c.get.kids[0].v
+end
+
+>> one() == 2
+>> nested() == 5
+>> two() == "x"
+>> tree() == 2
+>> Holder(Cell(Box(3))).c.get.v == 3

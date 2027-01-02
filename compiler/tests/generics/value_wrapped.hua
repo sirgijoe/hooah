@@ -1,0 +1,11 @@
+// A generic rule is no rule value; an inline rule that calls it is.
+rule ident<T>(x T) T
+    x
+end
+
+rule mapped<T>(xs [T]) [T]
+    xs.map(x => ident(x))
+end
+
+>> [2, 1].map(x => ident(x)) == [2, 1]
+>> mapped(["a"]) == ["a"]

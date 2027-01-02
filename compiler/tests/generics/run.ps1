@@ -63,5 +63,18 @@ Ok ($rc -ne 0 -and $all.Contains("maximum type nesting depth")) "polymorphic rec
 Hua "fm --topic generics"
 Ok ($rc -eq 0 -and $all.Contains("rule first<T>(xs [T]) T?")) "fm --topic generics"
 
+# verify mode reads the shapes and types by name: a module's `Item` and the caller's `Item` are two
+$env:HUA_VERIFY = "1"
+foreach ($f in "generic_mods\clash", "generics\inline", "generic_data\type_positions") {
+    Hua "test `"$Root\compiler\tests\$f.hua`""
+    Ok ($rc -eq 0 -and -not ($all -match "unverified|R816")) "HUA_VERIFY=1 test $f.hua"
+}
+Remove-Item Env:\HUA_VERIFY
+
+# 100,000 nested types are an error, not a crash
+Put "$T\deep.hua" ("data Box<T>`n    v T`nend`n`nrule f(x " + ("Box<" * 100000) + "Int" + (">" * 100000) + ") Int`n    1`nend`n")
+Hua "check `"$T\deep.hua`""
+Ok ($rc -eq 1 -and $all.Contains("types nested more than 200 deep")) "100000 nested Box< is a depth error"
+
 if ($fail -eq 0) { Write-Host "PASS generics ($n checks)" }
 exit $fail

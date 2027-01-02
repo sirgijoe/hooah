@@ -285,7 +285,7 @@ end
 <!-- chunk: generics -->
 <!-- brief: - Generic rules and records: `rule first<T>(xs [T]) T?`, `data Pair<A, B>`. The arguments say the types (`first([1, 2])`, `Pair(1, "a")`) or you do (`first([Int]())`, `Box<[Int]>([])`); a written type names them all (`p Pair<Int, Text>`, `[Box<Int>]()`). Works across `use` modules. -->
 - A rule or a `data` record can take type parameters (`<T>`, `<K, V>`), used in its parameter, return, `fails` and field types and in `[T]()`, `{K: V}()`.
-- The arguments of a call give the types: `first([1, 2])`, `Pair(1, "a")`. When they do not, write them: `first([Int]())`, `Box<[Int]>([])`. Conflicts (`same(1, "a")`) and the name of an existing type as a parameter are errors.
+- The arguments of a call give the types: `first([1, 2])`, `Pair(1, "a")`. When they do not, write them: `first([Int]())`, `Box<[Int]>([])`. Conflicts (`same(1, "a")`) and the name of an existing type as a parameter are errors. A generic rule is no rule value: pass `x => first(x)`, not `first`.
 - A record type is written with its arguments (`b Box<Int>`, `m.Pair<Int, [Text]>?`); `Box<Int>` does not fit `Box<Float>`. In a pattern it is `Box(v)`. Each field uses its parameter; a record may hold its own type (`kids [Tree<T>]`).
 ```
 data Pair<A, B>
