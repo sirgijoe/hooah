@@ -1,0 +1,146 @@
+// net_options_fake.hua: on net.fake(), finishing a connection's sending side (close_write), socket options, shared UDP ports
+// and multicast groups. The real sockets are checked by net_real/run.sh.
+use net
+
+rule _kind(e net.Error) Text
+    when e
+        net.BadAddress(_) => "BadAddress"
+        net.Unreachable(_, _) => "Unreachable"
+        net.TimedOut(_) => "TimedOut"
+        net.Closed(_) => "Closed"
+        net.Failed(_, _) => "Failed"
+    end
+end
+
+rule _half(n net.Net) Text fails net.Error
+    ls = n.listen("127.0.0.1:80")?
+    defer n.close(ls)
+    c = n.connect("127.0.0.1:80", 100)?
+    defer n.close(c)
+    s = n.accept(ls, 100)?
+    defer n.close(s)
+    n.write(c, "question")?
+    n.close_write(c)?
+    n.close_write(c)?
+    got = n.read(s, 100, 0)?
+    ready = n.wait([s], 0)
+    end_of = n.read(s, 100, 0)?
+    n.write(s, "answer")?
+    back = n.read(c, 100, 0)?
+    after = "wrote"
+    when n.write(c, "more")
+        Pass(_) => after = "wrote"
+        Fail(e) => after = _kind(e)
+    end
+    some = "wrote"
+    when n.write_some(c, "more", 0)
+        Pass(_) => some = "wrote"
+        Fail(e) => some = _kind(e)
+    end
+    n.close(c)
+    n.close(s)
+    n.close(ls)
+    gone = "finished"
+    when n.close_write(c)
+        Pass(_) => gone = "finished"
+        Fail(e) => gone = _kind(e)
+    end
+    Pass(f"{got.as_text.or("?")} {ready.len} {end_of.len} {back.as_text.or("?")} {after} {some} {gone}")
+end
+
+>> _half(net.fake()) == Pass("question 1 0 answer Closed Closed Closed")
+
+// options: the names and the socket kind are checked on a fake too
+rule _option(n net.Net, udp Bool, name Text, value Int) Text fails net.Error
+    id = 0
+    if udp
+        id = n.udp_bind("127.0.0.1:0")?
+    else
+        ls = n.listen("127.0.0.1:81")?
+        defer n.close(ls)
+        id = n.connect("127.0.0.1:81", 100)?
+    end
+    defer n.close(id)
+    said = "set"
+    when n.set_option(id, name, value)
+        Pass(_) => said = "set"
+        Fail(e) => said = _kind(e)
+    end
+    Pass(said)
+end
+
+>> _option(net.fake(), false, "nodelay", 0) == Pass("set")
+>> _option(net.fake(), false, "keepalive", 1) == Pass("set")
+>> _option(net.fake(), true, "broadcast", 1) == Pass("set")
+>> _option(net.fake(), true, "multicast_ttl", 255) == Pass("set")
+>> _option(net.fake(), true, "multicast_ttl", 256) == Pass("Failed")
+>> _option(net.fake(), true, "nodelay", 1) == Pass("Failed")
+>> _option(net.fake(), false, "broadcast", 1) == Pass("Failed")
+>> _option(net.fake(), false, "linger", 1) == Pass("Failed")
+
+rule _got(n net.Net, sock Int) Text
+    got = "-"
+    when n.udp_recv(sock, 100, 0)
+        Pass(d) => got = d.data.as_text.or("?")
+        Fail(_) => got = "-"
+    end
+    got
+end
+
+rule _mc(n net.Net) Text fails net.Error
+    a = n.udp_bind_shared("0.0.0.0:5000")?
+    defer n.close(a)
+    b = n.udp_bind_shared("0.0.0.0:5000")?
+    defer n.close(b)
+    other = n.udp_bind("0.0.0.0:5001")?
+    defer n.close(other)
+    tx = n.udp_bind("127.0.0.1:0")?
+    defer n.close(tx)
+    n.udp_send(tx, "239.1.2.3:5000", "early")?
+    n.join_group(a, "239.1.2.3", "127.0.0.1")?
+    n.join_group(b, "239.1.2.3", "")?
+    n.join_group(other, "239.1.2.3", "")?
+    n.multicast_via(tx, "127.0.0.1")?
+    n.udp_send(tx, "239.1.2.3:5000", "one")?
+    first = f"{_got(n, a)} {_got(n, b)} {_got(n, other)}"
+    n.leave_group(b, "239.1.2.3", "")?
+    n.udp_send(tx, "239.1.2.3:5000", "two")?
+    second = f"{_got(n, a)} {_got(n, b)}"
+    n.set_option(tx, "multicast_loop", 0)?
+    n.udp_send(tx, "239.1.2.3:5000", "three")?
+    third = _got(n, a)
+    twice = "joined"
+    when n.join_group(a, "239.1.2.3", "127.0.0.1")
+        Pass(_) => twice = "joined"
+        Fail(e) => twice = _kind(e)
+    end
+    never = "left"
+    when n.leave_group(b, "239.1.2.3", "")
+        Pass(_) => never = "left"
+        Fail(e) => never = _kind(e)
+    end
+    plain = "joined"
+    when n.join_group(a, "10.0.0.1", "")
+        Pass(_) => plain = "joined"
+        Fail(e) => plain = _kind(e)
+    end
+    v6 = "joined"
+    when n.join_group(a, "ff02::123", "")
+        Pass(_) => v6 = "joined"
+        Fail(e) => v6 = _kind(e)
+    end
+    taken = "bound"
+    when n.udp_bind("0.0.0.0:5000")
+        Pass(id) =>
+            n.close(id)
+            taken = "bound"
+        Fail(e) => taken = _kind(e)
+    end
+    Pass(f"{first} / {second} / {third} {twice} {never} {plain} {v6} {taken}")
+end
+
+>> _mc(net.fake()) == Pass("one one - / two - / - Failed Failed BadAddress Failed Failed")
+
+rule main(sys)
+    sys.print("net options fake ok")
+end

@@ -1,0 +1,62 @@
+// signal_user.hua: SIGHUP, SIGUSR1 and SIGUSR2 on fakes: asked for with w.catch(name), delivered by the event loop as
+// event.Signal(name). They are not a stop request. The real signals are checked by net_real/run.sh.
+use signal
+use event
+use time
+
+rule _say(e event.Event) Text
+    when e
+        event.Signal(name) => name
+        event.Stop => "stop"
+        _ => "-"
+    end
+end
+
+rule _loop(ev event.Loop, w signal.Watch) Text
+    ok = w.catch("SIGHUP")
+    _ = w.catch("SIGUSR1")
+    ev.watch_signal(w)
+    quiet = _say(ev.next(0))
+    w.trigger("SIGHUP")
+    w.trigger("SIGHUP")
+    one = _say(ev.next(0))
+    none = _say(ev.next(0))
+    w.trigger("SIGUSR1")
+    w.trigger("SIGHUP")
+    two = _say(ev.next(0))
+    three = _say(ev.next(0))
+    w.trigger("SIGUSR2")
+    not_asked = _say(ev.next(0))
+    req = w.requested()
+    w.trigger("SIGTERM")
+    stop = _say(ev.next(0))
+    w.trigger("SIGUSR1")
+    later = _say(ev.next(0))
+    f"{ok} {quiet} {one} {none} {two} {three} {not_asked} {req} {stop} {later} {w.reason()}"
+end
+
+>> _loop(event.fake(time.fake_clock(0)), signal.fake()) == "true - SIGHUP - SIGHUP SIGUSR1 - false stop SIGUSR1 SIGTERM"
+
+// asked for before the signal, watched after it: nothing is lost
+rule _late(ev event.Loop, w signal.Watch) Text
+    _ = w.catch("SIGUSR2")
+    w.trigger("SIGUSR2")
+    ev.watch_signal(w)
+    _say(ev.next(-1))
+end
+
+>> _late(event.fake(time.fake_clock(0)), signal.fake()) == "SIGUSR2"
+
+// two watches are independent
+rule _two(ev event.Loop, a signal.Watch, b signal.Watch) Text
+    _ = a.catch("SIGHUP")
+    ev.watch_signal(a)
+    b.trigger("SIGHUP")
+    _say(ev.next(0))
+end
+
+>> _two(event.fake(time.fake_clock(0)), signal.fake(), signal.fake()) == "-"
+
+rule main(sys)
+    sys.print("signal user ok")
+end

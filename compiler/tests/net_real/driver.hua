@@ -1,6 +1,7 @@
 // driver.hua: real sockets, real files, real signals and a real child program, driven by compiler/tests/net_real/run.sh.
 //   driver self                 TCP + UDP on 127.0.0.1 inside one process (listen, connect, accept, read, write, timeouts, wait, refused, EOF)
 //   driver serve <portfile>     echo server on a free port until it is asked to stop (SIGINT / SIGTERM); writes its port to <portfile>
+//   driver signals <statefile>  takes SIGHUP, SIGUSR1 and SIGUSR2 from the event loop until a stop request; writes what it saw
 //   driver stuck <readyfile>   asks for stop signals but never looks at them (a hung program): the second signal must still end it
 //   driver client <port>        connects, sends "hello", prints what the echo gives back
 //   driver lines <file>         streams a file line by line: prints the line count and the sum of the line lengths
@@ -12,6 +13,7 @@ use hash
 use proc
 use fs
 use signal
+use event
 
 rule _why(e net.Error) Text
     when e
@@ -192,6 +194,90 @@ rule _udp(out io.Out, n net.Net) Text fails net.Error
     Pass("udp done")
 end
 
+rule _half(out io.Out, n net.Net) Text fails net.Error
+    ls = n.listen("127.0.0.1:0")?
+    defer n.close(ls)
+    c = n.connect(f"127.0.0.1:{n.local_port(ls)}", 5000)?
+    defer n.close(c)
+    s = n.accept(ls, 5000)?
+    defer n.close(s)
+    n.write(c, "question")?
+    n.close_write(c)?
+    n.close_write(c)?
+    got = _read_all(n, s, 8)?
+    _check(out, "data before close_write arrives", got.as_text.or("?") == "question", f"{got.len} bytes")
+    end_of = n.read(s, 10, 5000)?
+    _check(out, "close_write reads as the end", end_of.len == 0, f"{end_of.len}")
+    n.write(s, "answer")?
+    back = _read_all(n, c, 6)?
+    _check(out, "reading goes on after close_write", back.as_text.or("?") == "answer", f"{back.len} bytes")
+    after = "wrote"
+    when n.write(c, "more")
+        Pass(_) => after = "wrote"
+        Fail(e) => after = _kind(e)
+    end
+    _check(out, "write after close_write is Closed", after == "Closed", after)
+    n.set_option(c, "nodelay", 0)?
+    n.set_option(c, "keepalive", 1)?
+    u = n.udp_bind("127.0.0.1:0")?
+    defer n.close(u)
+    n.set_option(u, "broadcast", 1)?
+    n.set_option(u, "multicast_ttl", 1)?
+    n.set_option(u, "multicast_loop", 1)?
+    _check(out, "socket options", true, "")
+    Pass("half done")
+end
+
+rule _got(n net.Net, sock Int, ms Int) Text
+    got = "-"
+    when n.udp_recv(sock, 100, ms)
+        Pass(d) => got = d.data.as_text.or("?")
+        Fail(_) => got = "-"
+    end
+    got
+end
+
+rule _multicast(out io.Out, n net.Net) Text fails net.Error
+    a = n.udp_bind_shared("0.0.0.0:0")?
+    defer n.close(a)
+    port = n.local_port(a)
+    b = n.udp_bind_shared(f"0.0.0.0:{port}")?
+    defer n.close(b)
+    tx = n.udp_bind("127.0.0.1:0")?
+    defer n.close(tx)
+    group = "239.255.77.77"
+    n.join_group(a, group, "127.0.0.1")?
+    n.join_group(b, group, "127.0.0.1")?
+    n.multicast_via(tx, "127.0.0.1")?
+    n.udp_send(tx, f"{group}:{port}", "one")?
+    first = _got(n, a, 5000) + " " + _got(n, b, 5000)
+    _check(out, "multicast reaches every member", first == "one one", first)
+    n.leave_group(b, group, "127.0.0.1")?
+    n.udp_send(tx, f"{group}:{port}", "two")?
+    second = _got(n, a, 5000) + " " + _got(n, b, 300)
+    _check(out, "a left member gets no more", second == "two -", second)
+    Pass("multicast done")
+end
+
+rule _signals(ev event.Loop, w signal.Watch, files fs.Files, ready Text) Text
+    _ = w.catch("SIGHUP")
+    _ = w.catch("SIGUSR1")
+    _ = w.catch("SIGUSR2")
+    ev.watch_signal(w)
+    seen = ""
+    _ = files.write(ready, "up")
+    while true
+        when ev.next(60000)
+            event.Signal(name) =>
+                seen += name + " "
+                _ = files.write(ready, seen)
+            event.Stop => return f"seen={seen}stop={w.reason()}"
+            _ => return f"seen={seen}idle"
+        end
+    end
+    ""
+end
+
 rule _self(out io.Out, n net.Net)
     when _tcp(out, n)
         Pass(_) => _ = 0
@@ -200,6 +286,14 @@ rule _self(out io.Out, n net.Net)
     when _udp(out, n)
         Pass(_) => _ = 0
         Fail(e) => out.print(f"FAIL udp: {_why(e)}")
+    end
+    when _half(out, n)
+        Pass(_) => _ = 0
+        Fail(e) => out.print(f"FAIL half close: {_why(e)}")
+    end
+    when _multicast(out, n)
+        Pass(_) => _ = 0
+        Fail(e) => out.print(f"FAIL multicast: {_why(e)}")
     end
 end
 
@@ -342,6 +436,8 @@ rule main(sys)
             Pass(t) => out.print(t)
             Fail(e) => out.print(f"serve failed: {_why(e)}")
         end
+    else if mode == "signals"
+        out.print(_signals(sys.events, sys.signals, sys.files, a1))
     else if mode == "stuck"
         w = sys.signals
         _ = sys.files.write(a1, "up")

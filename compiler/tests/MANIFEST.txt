@@ -1124,6 +1124,9 @@ probe	compiler/tests/http_real/driver.hua
 pass	compiler/tests/net_fake.hua	12 examples: 12 passed
 pass	compiler/tests/fs_stream_fake.hua	12 examples: 12 passed
 pass	compiler/tests/signal_fake.hua	6 examples: 6 passed
+pass	compiler/tests/signal_user.hua	3 examples: 3 passed
+reject	compiler/tests/signal_user_bad.hua	line 5
+pass	compiler/tests/net_options_fake.hua	10 examples: 10 passed
 pass	compiler/tests/proc_rw_fake.hua	3 examples: 3 passed
 reject	compiler/tests/net_error_wrong_case.hua	`Refused` is not a case of net.Error
 reject	compiler/tests/net_fails_text_rejected.hua	this `?` can fail with net.Error, but rule `go` fails with Text
@@ -2816,7 +2819,7 @@ reject	compiler/tests/each_in/one_error.hua	1 error(s)
 # One event loop (Dec 2026): clock.mono_us, sys.events; also compiler/tests/events/run.sh
 pass	compiler/tests/events/clock_us.hua	3 examples: 3 passed
 reject	compiler/tests/events/bad_clock_us_text.hua	`.mono_us` reads a clock, found `Text`
-pass	compiler/tests/events/loop_fake.hua	15 examples: 15 passed
+pass	compiler/tests/events/loop_fake.hua	16 examples: 16 passed
 pass	compiler/tests/events/fake_post.hua	7 examples: 7 passed
 pass	compiler/tests/events/cancel.hua	9 examples: 9 passed
 probe	compiler/tests/events/live.hua
@@ -2886,7 +2889,7 @@ reject	compiler/tests/sound_caps/reject_cell.hua	a Cell holds plain data only
 reject	compiler/tests/sound_caps/reject_key.hua	a map key must be Text or Int, found a capability (`sound.Midi`)
 reject	compiler/tests/sound_caps/reject_const.hua	constant `OUT` is set by fake_out(..)
 reject	compiler/tests/events/bad_arg.hua	argument 1 of `event.Loop.watch_net` must be net.Net, found proc.Runner
-reject	compiler/tests/events/bad_case.hua	`Click` is not a case of event.Event (its cases: Ui, Net, Proc, Timer, Plugin, Stop, Idle)
+reject	compiler/tests/events/bad_case.hua	`Click` is not a case of event.Event (its cases: Ui, Net, Proc, Timer, Plugin, Stop, Idle, Signal)
 reject	compiler/tests/events/bad_missing_case.hua	this `when` has no arm for `Ui`, `Proc`, `Timer`, `Plugin`, `Idle`
 reject	compiler/tests/events/bad_unit_call.hua	`event.Idle` holds no value; write it without parentheses
 reject	compiler/tests/events/bad_compare_loop.hua	`==` cannot compare a capability (`event.Loop`)

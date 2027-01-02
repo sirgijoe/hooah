@@ -23,7 +23,7 @@ if ($bad.Count -gt 0) {
     exit 1
 }
 $okCount = @($out | Where-Object { $_ -match '^ok ' }).Count
-if ($okCount -lt 21) {
+if ($okCount -lt 28) {
     Write-Output "FAIL net_win: only $okCount checks passed"
     exit 1
 }

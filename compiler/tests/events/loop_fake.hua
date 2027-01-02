@@ -14,6 +14,7 @@ rule name(e event.Event) Text
         event.Timer(id) => f"timer {id}"
         event.Plugin(id, n) => f"plugin {id} {n}"
         event.Stop => "stop"
+        event.Signal(s) => f"signal {s}"
         event.Idle => "idle"
     end
 end
@@ -21,6 +22,7 @@ end
 >> name(event.Ui("quit")) == "ui quit"
 >> name(event.Plugin(3, 7)) == "plugin 3 7"
 >> name(event.Stop) == "stop"
+>> name(event.Signal("SIGHUP")) == "signal SIGHUP"
 >> event.Timer(2) == event.Timer(2)
 >> event.Timer(2) != event.Proc(2)
 >> Text(event.Net(4)) == "event.Net(4)"

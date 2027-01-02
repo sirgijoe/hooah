@@ -289,6 +289,18 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "local:name"
         return "\"x\""
     end
+    if key == "net:name"
+        return "\"nodelay\""
+    end
+    if key == "net:value"
+        return "1"
+    end
+    if key == "net:group"
+        return "\"239.1.2.3\""
+    end
+    if key == "net:iface"
+        return "\"\""
+    end
     if key == "net:data" or key == "local:data"
         return "\"hi\""
     end

@@ -3,6 +3,7 @@
 # two-way pipes. No internet needed. If the system forbids sockets the socket parts print SKIP and the rest still runs.
 #   part 1: driver self        TCP and UDP loopback in one process (timeouts, wait, EOF, refused, 600000 bytes)
 #   part 2: serve / client     an echo server in its own process, a client in another, then SIGTERM and SIGINT: the server stops cleanly
+#   signals: SIGHUP, SIGUSR1, SIGUSR2 taken from the event loop
 #   part 3: lines / chunks     a 5 MB file streamed line by line and in chunks, compared with the shell's own count and hash
 #   part 4: rw                 `cat` started with start_rw: 2000 lines written while its output is read, all come back
 # Run from the repo root after ./bootstrap.sh:  sh compiler/tests/net_real/run.sh
@@ -24,7 +25,7 @@ else
   SOCKETS=yes
   if [ $rc -ne 0 ]; then no "loopback self test" "exit code $rc: $(tail -n 3 "$T/self.out")"; fi
   if grep -q '^FAIL' "$T/self.out"; then no "loopback self test" "$(grep '^FAIL' "$T/self.out" | head -n 3)"; fi
-  n=$(grep -c '^ok' "$T/self.out"); [ "$n" -ge 21 ] && ok "loopback tcp and udp ($n checks)" || no "loopback self test" "only $n checks passed"
+  n=$(grep -c '^ok' "$T/self.out"); [ "$n" -ge 28 ] && ok "loopback tcp and udp ($n checks)" || no "loopback self test" "only $n checks passed"
 fi
 
 # ---- part 2: a server process, a client process, then stop signals
@@ -55,6 +56,20 @@ if [ "$SOCKETS" = yes ]; then
   if kill -0 $SRV 2>/dev/null; then no "second SIGTERM" "the program is still running"; kill -9 $SRV 2>/dev/null; else ok "the second SIGTERM ends it"; fi
   wait $SRV 2>/dev/null; SRV=""
 fi
+
+# ---- SIGHUP and the user signals reach the event loop and do not end the program
+sh_wait() { i=0; while ! grep -q "$1" "$T/sigs" 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done; }
+rm -f "$T/sigs"; "$T/driver" signals "$T/sigs" >"$T/sigs.out" 2>&1 & SRV=$!
+sh_wait up
+kill -HUP $SRV; sh_wait SIGHUP
+kill -USR1 $SRV; sh_wait SIGUSR1
+kill -USR2 $SRV; sh_wait SIGUSR2
+kill -HUP $SRV; sh_wait "SIGUSR2 SIGHUP"
+kill -TERM $SRV 2>/dev/null
+i=0; while kill -0 $SRV 2>/dev/null && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done
+kill -9 $SRV 2>/dev/null; wait $SRV 2>/dev/null; SRV=""
+want="seen=SIGHUP SIGUSR1 SIGUSR2 SIGHUP stop=SIGTERM"
+[ "$(cat "$T/sigs.out")" = "$want" ] && ok "SIGHUP, SIGUSR1, SIGUSR2 in the event loop" || no "user signals" "[$(cat "$T/sigs.out")], want [$want]"
 
 # ---- part 3: a 5 MB file, line by line and in chunks
 awk 'BEGIN { for (i = 1; i <= 200000; i++) printf "line number %d of the big file\n", i }' > "$T/big.txt"

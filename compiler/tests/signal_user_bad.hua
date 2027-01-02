@@ -1,0 +1,8 @@
+// must be rejected: event.Signal holds one value, the signal's name (a Text)
+use event
+rule main(sys)
+    when sys.events.next(0)
+        event.Signal(name, count) => sys.print(name)
+        _ => sys.print("y")
+    end
+end

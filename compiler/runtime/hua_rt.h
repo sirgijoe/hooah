@@ -273,6 +273,7 @@ struct HuaCap {
     bool is_fake;      /* net.fake() / signal.fake(): in-memory, never touches the system */
     int64_t world;     /* a fake network's private id */
     int sig_which;     /* a fake signal watcher's pending stop (0 none) */
+    int sig_caught, sig_got;   /* a fake's: the SIGHUP/SIGUSR bits asked for with catch, and those that came */
     int64_t fake_seq;  /* a fake network's counter for the ports it hands out; a proc.fake runner's id */
     void* ptr;                 /* CAP_PLUGIN: the plugin's own pointer; CAP_EVENTS: a fake's EvLoop */
     void (*close_fn)(void*);   /* CAP_PLUGIN: hp_<plugin>_<Handle>_close */
@@ -1289,6 +1290,7 @@ HuaVal hua_signal_requested(HuaVal cap);
 HuaVal hua_signal_reason(HuaVal cap);
 HuaVal hua_signal_wait(HuaVal cap, HuaVal ms);
 HuaVal hua_signal_trigger(HuaVal cap, HuaVal name);
+HuaVal hua_signal_catch(HuaVal cap, HuaVal name);
 HuaVal hua_cap_open(HuaVal cap, HuaVal path);
 HuaVal hua_cap_read_chunk(HuaVal cap, HuaVal id, HuaVal max);
 HuaVal hua_cap_read_line(HuaVal cap, HuaVal id);
@@ -1329,6 +1331,12 @@ HuaVal hua_net_wait(HuaVal cap, HuaVal ids, HuaVal timeout);
 HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr);
 HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data);
 HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout);
+HuaVal hua_net_udp_bind_shared(HuaVal cap, HuaVal addr);
+HuaVal hua_net_close_write(HuaVal cap, HuaVal id);
+HuaVal hua_net_set_option(HuaVal cap, HuaVal id, HuaVal name, HuaVal value);
+HuaVal hua_net_join_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface);
+HuaVal hua_net_leave_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface);
+HuaVal hua_net_multicast_via(HuaVal cap, HuaVal id, HuaVal iface);
 HuaVal hua_cap_append_text(HuaVal cap, HuaVal path, HuaVal content);
 int hua_px_enter_event(int shift, int ctrl, char* out, size_t cap);
 int hua_px_key_event(const char* name, int mods, int typed, char* out, size_t cap);

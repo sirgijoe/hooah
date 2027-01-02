@@ -5586,6 +5586,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                                 ev_tag = ["Net", "Proc", "Timer"].index_of(mname).or(0) + 1
                                 return f"hua_choice_named(\"event.{mname}\", {ev_tag}LL, \"id\", 1LL, {_emit_expr(ctx, args[0])})"
                             end
+                            if bname == "event" and mname == "Signal" and args.len == 1
+                                return f"hua_choice_named(\"event.Signal\", 7LL, \"name\", 1LL, {_emit_expr(ctx, args[0])})"
+                            end
                             if bname == "event" and mname == "Plugin" and args.len == 2
                                 return f"hua_choice_named(\"event.Plugin\", 4LL, \"id|count\", 2LL, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
@@ -5753,13 +5756,13 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         end
                     end
                     if ctx.prog.exprs[base_id].ty == "net.Net"
-                        if mname in ["listen", "local_port", "share", "peer", "close", "udp_bind", "connect_start"] and args.len == 1
+                        if mname in ["listen", "local_port", "share", "peer", "close", "udp_bind", "udp_bind_shared", "close_write", "connect_start"] and args.len == 1
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])})"
                         end
-                        if mname in ["accept", "connect", "write", "wait", "connect_poll"] and args.len == 2
+                        if mname in ["accept", "connect", "write", "wait", "connect_poll", "multicast_via"] and args.len == 2
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                         end
-                        if mname in ["read", "udp_send", "udp_recv", "write_some"] and args.len == 3
+                        if mname in ["read", "udp_send", "udp_recv", "write_some", "set_option", "join_group", "leave_group"] and args.len == 3
                             return f"hua_net_{mname}({be}, {_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])}, {_emit_expr(ctx, args[2])})"
                         end
                     end
@@ -5787,7 +5790,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         if mname in ["requested", "reason"] and args.len == 0
                             return f"hua_signal_{mname}({be})"
                         end
-                        if mname in ["wait", "trigger"] and args.len == 1
+                        if mname in ["wait", "trigger", "catch"] and args.len == 1
                             return f"(hua_signal_{mname}({be}, {_emit_expr(ctx, args[0])}))"
                         end
                     end

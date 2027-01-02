@@ -1145,7 +1145,7 @@ rule _std_mod_fns(m Text) [Text]
     else if m == "signal"
         fns = ["fake"]
     else if m == "event"
-        fns = ["fake", "Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle"]
+        fns = ["fake", "Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle", "Signal"]
     else if m == "env" or m == "keyring" or m == "local"
         fns = ["fake"]
     else if m == "sound"
@@ -3248,6 +3248,12 @@ rule _builtin_sig(kind Text, name Text) Text
         "net.udp_bind" => return "T"
         "net.udp_send" => return "I,T,TY"
         "net.udp_recv" => return "I,I,I"
+        "net.udp_bind_shared" => return "T"
+        "net.close_write" => return "I"
+        "net.set_option" => return "I,T,I"
+        "net.join_group" => return "I,T,T"
+        "net.leave_group" => return "I,T,T"
+        "net.multicast_via" => return "I,T"
         "ui.open" => return "T,I,I"
         "ui.step" => return "I"
         "ui.clear" => return "I"
@@ -3301,6 +3307,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "signal.reason" => return "-"
         "signal.wait" => return "I"
         "signal.trigger" => return "T"
+        "signal.catch" => return "T"
         "event.next" => return "I"
         "event.timer" => return "I"
         "event.timer_once" => return "I"
@@ -3324,6 +3331,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:event.Proc" => return "I"
         "mod:event.Timer" => return "I"
         "mod:event.Plugin" => return "I,I"
+        "mod:event.Signal" => return "T"
         "env.get" => return "T"
         "mod:env.fake" => return "TM"
         "mod:keyring.fake" => return "-"
@@ -7813,7 +7821,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "signal.Watch"
                     else if bt == "StdMod:event" and mname == "fake"
                         ty = "event.Loop"
-                    else if bt == "StdMod:event" and mname in ["Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle"]
+                    else if bt == "StdMod:event" and mname in ["Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle", "Signal"]
                         if mname in ["Stop", "Idle"]
                             prog.errors.add(f"line {ln}: `event.{mname}` holds no value; write it without parentheses")
                         end
@@ -7848,7 +7856,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[Int]"
                     else if bt == "local.Local" and mname == "close"
                         ty = "Nothing"
-                    else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind", "connect_start", "write_some"]
+                    else if bt == "net.Net" and mname in ["listen", "accept", "connect", "udp_bind", "udp_bind_shared", "connect_start", "write_some"]
                         ty = "Int!net.Error"
                     else if bt == "net.Net" and mname == "connect_poll"
                         ty = "Bool!net.Error"
@@ -7858,7 +7866,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "net.Net" and mname == "read"
                         ty = "Bytes!net.Error"
-                    else if bt == "net.Net" and mname in ["write", "udp_send"]
+                    else if bt == "net.Net" and mname in ["write", "udp_send", "close_write", "set_option", "join_group", "leave_group", "multicast_via"]
                         ty = "Nothing!net.Error"
                     else if bt == "net.Net" and mname == "udp_recv"
                         ty = "net.Datagram!net.Error"
@@ -7866,7 +7874,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "[Int]"
                     else if bt == "net.Net" and mname == "close"
                         ty = "Nothing"
-                    else if bt == "signal.Watch" and mname in ["requested", "wait"]
+                    else if bt == "signal.Watch" and mname in ["requested", "wait", "catch"]
                         ty = "Bool"
                     else if bt == "signal.Watch" and mname == "reason"
                         ty = "Text"
@@ -8988,7 +8996,7 @@ rule _stdlib_variants(ty Text) [Text]
         return ["BadData", "TooBig"]
     end
     if ty == "event.Event"
-        return ["Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle"]
+        return ["Ui", "Net", "Proc", "Timer", "Plugin", "Stop", "Idle", "Signal"]
     end
     if ty == "json.Value"
         return ["Null", "Bool", "Int", "Float", "Text", "List", "Map"]
@@ -9014,7 +9022,7 @@ rule _stdlib_variant_field_ty(pmod Text, name Text) Text
         return "Text"
     end
     if pmod == "event"
-        if name == "Ui"
+        if name == "Ui" or name == "Signal"
             return "Text"
         end
         return "Int"
@@ -15053,6 +15061,12 @@ rule builtin_signatures() [Text]
         "`n.write(conn, data)` -> `Nothing fails net.Error`",
         "`n.udp_send(sock, addr, data)` -> `Nothing fails net.Error`",
         "`n.udp_recv(sock, max, ms)` -> `net.Datagram fails net.Error`",
+        "`n.udp_bind_shared(addr)` -> `Int fails net.Error`",
+        "`n.close_write(conn)` -> `Nothing fails net.Error`",
+        "`n.set_option(id, name, value)` -> `Nothing fails net.Error`",
+        "`n.join_group(sock, group, iface)` -> `Nothing fails net.Error`",
+        "`n.leave_group(sock, group, iface)` -> `Nothing fails net.Error`",
+        "`n.multicast_via(sock, iface)` -> `Nothing fails net.Error`",
         "`n.wait([ids], ms)` -> `[Int]`",
         "`n.local_port(id)` -> `Int`",
         "`n.share(listener)` -> `Text`",
@@ -15068,6 +15082,7 @@ rule builtin_signatures() [Text]
         "`l.wait([ids], ms)` -> `[Int]`",
         "`l.close(id)` -> `Nothing`",
         "`signal.fake()` -> `signal.Watch`",
+        "`w.catch(name)` -> `Bool`",
         "`event.fake(clock)` -> `event.Loop`",
         "`ev.next(ms)` -> `event.Event`",
         "`ev.timer(ms)` -> `Int`",

@@ -16678,6 +16678,11 @@ HuaVal hua_proc_close_input(HuaVal cap, HuaVal id) {
    A fake has its own flag; trigger(name) sets it (on the real one it is the program asking itself). */
 static volatile sig_atomic_t g_sig_which = 0;   /* 0 none, 1 SIGINT, 2 SIGTERM, 3 CTRL_C, 4 CTRL_BREAK, 5 CLOSE, 6 STOP (from trigger) */
 static bool g_sig_installed = false;
+/* SIGHUP, SIGUSR1, SIGUSR2: not a stop. Taken only after w.catch(name), given to the event loop as event.Signal(name), once for
+   all arrivals since the last one. Windows has no such signals: there only trigger() makes one. */
+static const char* const g_usr_names[3] = { "SIGHUP", "SIGUSR1", "SIGUSR2" };
+static volatile sig_atomic_t g_usr_got[3];
+static int g_usr_caught = 0;
 static const char* const g_sig_names[] = { "", "SIGINT", "SIGTERM", "CTRL_C", "CTRL_BREAK", "CLOSE", "STOP" };
 
 /* What wakes the event loop from outside the program's own thread: a stop request. Made when a loop first watches one. */
@@ -16703,6 +16708,10 @@ static void ev_wake(void) {   /* also called in a signal handler: write only */
     char c = 1;
     if (g_ev_wake[1] >= 0 && write(g_ev_wake[1], &c, 1) < 0) {}   /* full: it will wake anyway */
     errno = keep;
+}
+static void usr_handler(int sig) {
+    g_usr_got[sig == SIGHUP ? 0 : sig == SIGUSR1 ? 1 : 2] = 1;
+    ev_wake();
 }
 static void sig_handler(int sig) {
     if (g_sig_which) { signal(sig, SIG_DFL); raise(sig); return; }
@@ -16788,9 +16797,46 @@ HuaVal hua_signal_wait(HuaVal cap, HuaVal ms) {
     }
 }
 
+static int usr_index(const char* nm) {
+    for (int i = 0; i < 3; i++) if (strcmp(nm, g_usr_names[i]) == 0) return i;
+    return -1;
+}
+
+/* true: the system can send it to this program (a fake says true everywhere, so tests run the same) */
+HuaVal hua_signal_catch(HuaVal cap, HuaVal name) {
+    int i = usr_index((name.tag == HUA_TEXT && name.as.t) ? name.as.t : "");
+    if (i < 0) hua_fault("R814", "signal catch: the name is SIGHUP, SIGUSR1 or SIGUSR2");
+    if (cap.tag == HUA_CAP && cap.as.cap->is_fake) { cap.as.cap->sig_caught |= 1 << i; return hua_bool(true); }
+    g_usr_caught |= 1 << i;
+#ifdef _WIN32
+    return hua_bool(false);
+#else
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = usr_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(i == 0 ? SIGHUP : i == 1 ? SIGUSR1 : SIGUSR2, &sa, NULL);
+    return hua_bool(true);
+#endif
+}
+
+/* the first of them that came and was not given yet; -1 for none */
+static int usr_pending(const HuaVal* watch) {
+    for (int i = 0; i < 3; i++)
+        if (watch ? (watch->as.cap->sig_got >> i) & 1 : g_usr_got[i] != 0) return i;
+    return -1;
+}
+
 HuaVal hua_signal_trigger(HuaVal cap, HuaVal name) {
     const char* nm = (name.tag == HUA_TEXT && name.as.t) ? name.as.t : "";
     int w = 6;
+    int u = usr_index(nm);
+    if (u >= 0) {   /* one that was not asked for is dropped: these never ask the program to stop */
+        if (cap.tag == HUA_CAP && cap.as.cap->is_fake) cap.as.cap->sig_got |= cap.as.cap->sig_caught & (1 << u);
+        else if (g_usr_caught & (1 << u)) { g_usr_got[u] = 1; ev_wake(); }
+        return hua_nothing();
+    }
     for (int i = 1; i <= 5; i++) if (strcmp(nm, g_sig_names[i]) == 0) w = i;
     if (cap.tag == HUA_CAP && cap.as.cap->is_fake) { if (!cap.as.cap->sig_which) cap.as.cap->sig_which = w; }
     else if (!g_sig_which) g_sig_which = w;
@@ -17480,6 +17526,11 @@ typedef struct {
     char name[108];                 /* local address; a fake's registered name; what a local socket is called */
     char peer[108];
     bool local;                     /* made by sys.local or local.fake() */
+    bool wr_done;                   /* close_write: nothing more is sent */
+    bool eof;                       /* fake connection: the other end called close_write */
+    bool shared;                    /* UDP: bound with udp_bind_shared */
+    bool no_loop;                   /* fake UDP: multicast_loop 0 */
+    char (*mc)[48]; int nmc;        /* fake UDP: the groups it is a member of */
     struct NsLocal* lc;             /* a real one of sys.local: what it needs besides `sock` */
     unsigned char* in; size_t inlen, incap;   /* fake connection: bytes waiting to be read */
     int link; int64_t link_gen;               /* fake connection: the other end */
@@ -17571,6 +17622,7 @@ static void ns_release(int slot) {
     }
     free(s->in);
     free(s->pend);
+    free(s->mc);
     ns_dq_clear(s);
     if (s->ai0) freeaddrinfo(s->ai0);
     memset(s, 0, sizeof(*s));
@@ -18134,7 +18186,7 @@ HuaVal hua_net_read(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
             s->inlen -= take;
             return hua_pass(b);
         }
-        if (s->peer_closed) return hua_pass(hua_bytes_n("", 0));
+        if (s->peer_closed || s->eof) return hua_pass(hua_bytes_n("", 0));
         return NS_TIMED_OUT(s->peer);
     }
     unsigned char* buf = (unsigned char*)malloc((size_t)mx);
@@ -18218,6 +18270,7 @@ HuaVal hua_net_write(HuaVal cap, HuaVal id, HuaVal data) {
     NsSlot* s = ns_get(cap, id, &sl);
     if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
     if (s->pending) return NS_STILL_CONNECTING(s);
+    if (s->wr_done) return NS_CLOSED(s->peer);
     const char* p; size_t n;
     ns_data_of(data, &p, &n);
     if (s->fake) {
@@ -18259,6 +18312,7 @@ HuaVal hua_net_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) {
     int64_t tmo = (timeout.tag == HUA_INT) ? timeout.as.i : 0;
     if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
     if (s->pending) return NS_STILL_CONNECTING(s);
+    if (s->wr_done) return NS_CLOSED(s->peer);
     const char* p; size_t n;
     ns_data_of(data, &p, &n);
     if (s->fake) {
@@ -18295,7 +18349,7 @@ HuaVal hua_net_write_some(HuaVal cap, HuaVal id, HuaVal data, HuaVal timeout) {
     }
 }
 
-HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
+static HuaVal ns_udp_bind(HuaVal cap, HuaVal addr, bool shared) {
     const char* a = ns_addr_text(addr);
     char host[100]; int port = 0;
     if (!ns_parse_addr(a, host, sizeof host, &port)) return NS_BAD_ADDR(a);
@@ -18304,10 +18358,12 @@ HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
         if (port == 0) port = (int)(40000 + cap.as.cap->fake_seq++);
         char nm[100];
         ns_fake_name(nm, host, port);
-        if (ns_fake_find(w, 3, nm, -1) >= 0) return NS_FAILED(a, "address already in use");
+        int at = ns_fake_find(w, 3, nm, -1);
+        if (at >= 0 && !(shared && g_ns[at]->shared)) return NS_FAILED(a, "address already in use");
         int sl = ns_alloc(true, w, 3);
         if (sl < 0) return NS_FAILED(a, NS_FULL);
         strcpy(g_ns[sl]->name, nm);
+        g_ns[sl]->shared = shared;
         return hua_pass(hua_int(ns_id_of(sl)));
     }
     ns_init();
@@ -18321,6 +18377,13 @@ HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
     for (struct addrinfo* ai = res; ai; ai = ai->ai_next) {
         sock = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
         if (sock == NS_INVALID) { last = ns_err(); continue; }
+        if (shared) {
+            int one = 1;
+            setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof one);
+#ifdef __APPLE__
+            setsockopt(sock, SOL_SOCKET, SO_REUSEPORT, (const char*)&one, sizeof one);
+#endif
+        }
         if (bind(sock, ai->ai_addr, (int)ai->ai_addrlen) == 0) { g_ns[sl]->family = ai->ai_family; break; }
         last = ns_err();
         ns_closesock(sock);
@@ -18333,6 +18396,38 @@ HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) {
     ns_sockname(g_ns[sl], false);
     if (!g_ns[sl]->name[0]) snprintf(g_ns[sl]->name, sizeof g_ns[sl]->name, "%s", a);
     return hua_pass(hua_int(ns_id_of(sl)));
+}
+
+HuaVal hua_net_udp_bind(HuaVal cap, HuaVal addr) { return ns_udp_bind(cap, addr, false); }
+HuaVal hua_net_udp_bind_shared(HuaVal cap, HuaVal addr) { return ns_udp_bind(cap, addr, true); }
+
+/* A multicast group address, without a port, brackets allowed: 4 or 6, or 0 when it is none. */
+static int ns_group_of(const char* g, unsigned char out[16], char text[48]) {
+    size_t n = strlen(g);
+    if (n >= 2 && g[0] == '[' && g[n - 1] == ']') { g++; n -= 2; }
+    if (n >= 48) return 0;
+    memcpy(text, g, n);
+    text[n] = 0;
+    if (inet_pton(AF_INET, text, out) == 1) return (out[0] & 0xF0) == 0xE0 ? 4 : 0;
+    if (inet_pton(AF_INET6, text, out) == 1) return out[0] == 0xFF ? 6 : 0;
+    return 0;
+}
+
+static int ns_fake_member(const NsSlot* s, const char* group) {
+    for (int i = 0; i < s->nmc; i++) if (strcmp(s->mc[i], group) == 0) return i;
+    return -1;
+}
+
+static void ns_fake_deliver(NsSlot* to, const char* from, const char* p, size_t n) {
+    NsDgram* g = (NsDgram*)malloc(sizeof(NsDgram));
+    if (!g) hua_fault("R809", "out of memory");
+    g->next = NULL; g->n = n;
+    g->data = (unsigned char*)malloc(n ? n : 1);
+    if (!g->data) hua_fault("R809", "out of memory");
+    if (n) memcpy(g->data, p, n);
+    snprintf(g->from, sizeof g->from, "%s", from);
+    if (to->dq_tail) to->dq_tail->next = g; else to->dq = g;
+    to->dq_tail = g;
 }
 
 HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
@@ -18348,17 +18443,18 @@ HuaVal hua_net_udp_send(HuaVal cap, HuaVal id, HuaVal addr, HuaVal data) {
     if (s->fake) {
         char nm[100];
         ns_fake_name(nm, host, port);
+        unsigned char raw[16]; char grp[48];
+        if (ns_group_of(host, raw, grp)) {
+            for (int i = 0; !s->no_loop && i < g_ns_cap; i++) {
+                NsSlot* m = g_ns[i];
+                char mh[100]; int mp = 0;
+                if (m->used && m->fake && m->world == s->world && m->kind == 3 && ns_fake_member(m, grp) >= 0 && ns_parse_addr(m->name, mh, sizeof mh, &mp) && mp == port)
+                    ns_fake_deliver(m, s->name, p, n);
+            }
+            return hua_pass(hua_nothing());
+        }
         int d = ns_fake_find(s->world, 3, nm, -1);
-        if (d < 0) return hua_pass(hua_nothing());   /* nobody there: UDP drops it without a word */
-        NsDgram* g = (NsDgram*)malloc(sizeof(NsDgram));
-        if (!g) hua_fault("R809", "out of memory");
-        g->next = NULL; g->n = n;
-        g->data = (unsigned char*)malloc(n ? n : 1);
-        if (!g->data) hua_fault("R809", "out of memory");
-        if (n) memcpy(g->data, p, n);
-        snprintf(g->from, sizeof g->from, "%s", s->name);
-        if (g_ns[d]->dq_tail) g_ns[d]->dq_tail->next = g; else g_ns[d]->dq = g;
-        g_ns[d]->dq_tail = g;
+        if (d >= 0) ns_fake_deliver(g_ns[d], s->name, p, n);   /* nobody there: UDP drops it without a word */
         return hua_pass(hua_nothing());
     }
     struct addrinfo* res = NULL;
@@ -18457,11 +18553,142 @@ HuaVal hua_net_udp_recv(HuaVal cap, HuaVal id, HuaVal max, HuaVal timeout) {
     }
 }
 
+/* Finish sending: the peer reads the end after what was sent; this side goes on reading. Again does no harm. */
+HuaVal hua_net_close_write(HuaVal cap, HuaVal id) {
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s || s->kind != 2) return ns_none(cap, id, "no such connection");
+    if (s->pending) return NS_STILL_CONNECTING(s);
+    if (s->wr_done) return hua_pass(hua_nothing());
+    if (s->fake) {
+        if (s->link >= 0 && s->link < g_ns_cap && g_ns[s->link]->used && g_ns[s->link]->gen == s->link_gen) g_ns[s->link]->eof = true;
+    } else {
+#ifdef _WIN32
+        if (shutdown(s->sock, SD_SEND) != 0 && ns_err() != WSAENOTCONN) return ns_fail_errno(s->peer, ns_err());
+#else
+        if (shutdown(s->sock, SHUT_WR) != 0 && errno != ENOTCONN) return ns_fail_errno(s->peer, errno);   /* ENOTCONN: the peer is gone already */
+#endif
+    }
+    s->wr_done = true;
+    return hua_pass(hua_nothing());
+}
+
+/* set_option(id, name, value): nodelay and keepalive of a connection; broadcast, multicast_ttl and multicast_loop of a UDP socket */
+HuaVal hua_net_set_option(HuaVal cap, HuaVal id, HuaVal name, HuaVal value) {
+    static const char* const names[5] = { "nodelay", "keepalive", "broadcast", "multicast_ttl", "multicast_loop" };
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s) return ns_none(cap, id, "no such socket");
+    const char* nm = ns_addr_text(name);
+    const char* at = s->kind == 3 ? s->name : s->peer;
+    int64_t v = (value.tag == HUA_INT) ? value.as.i : -1;
+    int o = 0;
+    while (o < 5 && strcmp(nm, names[o]) != 0) o++;
+    if (o == 5) return NS_FAILED(at, "no such option: nodelay, keepalive, broadcast, multicast_ttl, multicast_loop");
+    if (s->kind != (o < 2 ? 2 : 3)) return NS_FAILED(at, o < 2 ? "this option is for a connection" : "this option is for a UDP socket");
+    if (v < 0 || v > (o == 3 ? 255 : 1)) return NS_FAILED(at, "the option value is out of range");
+    if (s->pending) return NS_STILL_CONNECTING(s);
+    if (s->fake) { if (o == 4) s->no_loop = !v; return hua_pass(hua_nothing()); }
+    int level = SOL_SOCKET, opt = o == 1 ? SO_KEEPALIVE : SO_BROADCAST, iv = (int)v;
+    const void* val = &iv;
+    int len = (int)sizeof iv;
+    if (o == 0) { level = IPPROTO_TCP; opt = TCP_NODELAY; }
+    else if (o >= 3 && s->family == AF_INET6) { level = IPPROTO_IPV6; opt = o == 3 ? IPV6_MULTICAST_HOPS : IPV6_MULTICAST_LOOP; }
+    else if (o >= 3) { level = IPPROTO_IP; opt = o == 3 ? IP_MULTICAST_TTL : IP_MULTICAST_LOOP; }
+#ifndef _WIN32
+    unsigned char cv = (unsigned char)v;
+    if (level == IPPROTO_IP) { val = &cv; len = 1; }   /* the BSDs want one byte here */
+#endif
+    if (setsockopt(s->sock, level, opt, (const char*)val, len) != 0) return ns_fail_errno(at, ns_err());
+    return hua_pass(hua_nothing());
+}
+
+/* The interface of a multicast call: "" is the system's choice; IPv4 takes an address of this machine, IPv6 an interface number. */
+static bool ns_iface_of(const char* t, int family, struct in_addr* a4, unsigned* i6) {
+    a4->s_addr = htonl(INADDR_ANY);
+    *i6 = 0;
+    if (!t[0]) return true;
+    if (family == AF_INET) return inet_pton(AF_INET, t, a4) == 1;
+    for (; *t; t++) {
+        if (*t < '0' || *t > '9' || *i6 > 100000) return false;
+        *i6 = *i6 * 10 + (unsigned)(*t - '0');
+    }
+    return true;
+}
+
+/* a fake socket has no family of the system: the address it was bound to says */
+static int ns_family(const NsSlot* s) { return s->fake ? (s->name[0] == '[' ? AF_INET6 : AF_INET) : s->family; }
+
+static HuaVal ns_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface, bool join) {
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s || s->kind != 3) return ns_none(cap, id, "no such socket");
+    const char* g = ns_addr_text(group);
+    unsigned char raw[16];
+    char grp[48];
+    int v = ns_group_of(g, raw, grp);
+    if (!v) return NS_BAD_ADDR(g);
+    int family = ns_family(s);
+    if ((v == 6) != (family == AF_INET6)) return NS_FAILED(g, "the group is of another family than the socket");
+    struct in_addr a4;
+    unsigned i6;
+    if (!ns_iface_of(ns_addr_text(iface), family, &a4, &i6)) return NS_BAD_ADDR(ns_addr_text(iface));
+    if (s->fake) {
+        int at = ns_fake_member(s, grp);
+        if (join) {
+            if (at >= 0) return NS_FAILED(g, "already a member of the group");
+            char (*more)[48] = (char (*)[48])realloc(s->mc, (size_t)(s->nmc + 1) * sizeof *more);
+            if (!more) hua_fault("R809", "out of memory");
+            s->mc = more;
+            strcpy(s->mc[s->nmc++], grp);
+        } else {
+            if (at < 0) return NS_FAILED(g, "not a member of the group");
+            memmove(s->mc + at, s->mc + at + 1, (size_t)(s->nmc - at - 1) * sizeof *s->mc);
+            s->nmc--;
+        }
+        return hua_pass(hua_nothing());
+    }
+    int r;
+    if (v == 4) {
+        struct ip_mreq m;
+        memcpy(&m.imr_multiaddr, raw, 4);
+        m.imr_interface = a4;
+#ifdef IP_MULTICAST_ALL
+        /* Linux otherwise hands a socket the groups that any other socket of the machine joined */
+        if (join) { int off = 0; setsockopt(s->sock, IPPROTO_IP, IP_MULTICAST_ALL, &off, sizeof off); }
+#endif
+        r = setsockopt(s->sock, IPPROTO_IP, join ? IP_ADD_MEMBERSHIP : IP_DROP_MEMBERSHIP, (const char*)&m, sizeof m);
+    } else {
+        struct ipv6_mreq m;
+        memcpy(&m.ipv6mr_multiaddr, raw, 16);
+        m.ipv6mr_interface = i6;
+        r = setsockopt(s->sock, IPPROTO_IPV6, join ? IPV6_JOIN_GROUP : IPV6_LEAVE_GROUP, (const char*)&m, sizeof m);
+    }
+    if (r != 0) return ns_fail_errno(g, ns_err());
+    return hua_pass(hua_nothing());
+}
+
+HuaVal hua_net_join_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface) { return ns_group(cap, id, group, iface, true); }
+HuaVal hua_net_leave_group(HuaVal cap, HuaVal id, HuaVal group, HuaVal iface) { return ns_group(cap, id, group, iface, false); }
+
+/* Which interface this socket's multicast datagrams leave by. */
+HuaVal hua_net_multicast_via(HuaVal cap, HuaVal id, HuaVal iface) {
+    NsSlot* s = ns_get(cap, id, NULL);
+    if (!s || s->kind != 3) return ns_none(cap, id, "no such socket");
+    const char* t = ns_addr_text(iface);
+    int family = ns_family(s);
+    struct in_addr a4;
+    unsigned i6;
+    if (!ns_iface_of(t, family, &a4, &i6)) return NS_BAD_ADDR(t);
+    if (s->fake) return hua_pass(hua_nothing());
+    int r = family == AF_INET6 ? setsockopt(s->sock, IPPROTO_IPV6, IPV6_MULTICAST_IF, (const char*)&i6, sizeof i6)
+                               : setsockopt(s->sock, IPPROTO_IP, IP_MULTICAST_IF, (const char*)&a4, sizeof a4);
+    if (r != 0) return ns_fail_errno(s->name, ns_err());
+    return hua_pass(hua_nothing());
+}
+
 /* net.wait(ids, timeout_ms) -> the ids ready now: a listener with a connection to accept, a connection with data or an end to
    read, a UDP socket with a datagram. Unknown ids are left out. Blocks until one is ready or the time is up. */
 static bool ns_fake_ready(NsSlot* s) {
     if (s->kind == 1) return s->npend > 0;
-    if (s->kind == 2) return s->inlen > 0 || s->peer_closed;
+    if (s->kind == 2) return s->inlen > 0 || s->peer_closed || s->eof;
     return s->dq != NULL;
 }
 
@@ -18825,7 +19052,7 @@ static bool ev_ready(EvLoop* lp, EvSrc* s, int64_t now) {
     if (s->kind == EV_TIMER) return now >= s->due;
     if (s->kind == EV_PLUGIN && lp->clock) return ev_posted(lp, s->id, now, false, NULL) > 0;
     if (s->kind == EV_PLUGIN) return hp_source_count(hp_source_of(s->id), false) > 0;
-    if (s->kind == EV_SIGNAL) return !s->told && (s->from ? sig_get(*s->from) : (int)g_sig_which) != 0;
+    if (s->kind == EV_SIGNAL) return (!s->told && (s->from ? sig_get(*s->from) : (int)g_sig_which) != 0) || usr_pending(s->from) >= 0;
     if (s->kind == EV_UI) return hua_px_event_count() > 0 || (!lp->clock && ui_due_us() == 0);
     PsSlot* p = ps_get(hua_int(s->id));
     return ev_proc_output(p) || (!s->told && ev_proc_ended(p));
@@ -18856,7 +19083,12 @@ static HuaVal ev_give(EvLoop* lp, int i, int64_t now) {
         return hua_choice_named("event.Timer", 3, "id", 1, id);
     }
     if (s->kind == EV_PLUGIN) return hua_choice_named("event.Plugin", 4, "id|count", 2, id, hua_int(lp->clock ? ev_posted(lp, s->id, now, true, NULL) : hp_source_count(hp_source_of(s->id), true)));
-    if (s->kind == EV_SIGNAL) { s->told = true; return hua_choice_of("event.Stop", 5, 0); }
+    if (s->kind == EV_SIGNAL) {
+        if (!s->told && (s->from ? sig_get(*s->from) : (int)g_sig_which) != 0) { s->told = true; return hua_choice_of("event.Stop", 5, 0); }
+        int u = usr_pending(s->from);
+        if (s->from) s->from->as.cap->sig_got &= ~(1 << u); else g_usr_got[u] = 0;
+        return hua_choice_named("event.Signal", 7, "name", 1, hua_text(g_usr_names[u]));
+    }
     int kind = s->kind;
     char text[PX_EV_LEN] = "quit";      /* what u.step says of a window that is not open */
     if (kind == EV_UI && !s->unknown && !(lp->clock ? hua_px_event_pop(text, sizeof text) != 0 : ui_take(text))) text[0] = 0;
