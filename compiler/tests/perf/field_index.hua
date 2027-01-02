@@ -1,5 +1,5 @@
 // An indexed record field (`im.px[i]`) must cost about what a local (`b[i]`) costs: typed code borrows the field and takes no reference.
-// Each line times the field loop against the local loop, best of 3, and fails above 5 times (a ratio, never a time; a nested read costs 3, writes without the borrow cost 8 to 12). run: run.sh
+// Each line times the field loop against the local loop, best of 12 (3 was too few on a loaded Mac), and fails above 5 times (a ratio, never a time; a nested read costs 3, writes without the borrow cost 8 to 12). run: run.sh
 data Img
     w Int
     px Buffer
@@ -46,7 +46,7 @@ rule main(sys)
     // field read, local read, field write, local write, nested read, nested write, field `+=`, local `+=`, list, local list, bytes, local bytes
     best = [999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999, 999999999]
     sums = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    each round from 0..3
+    each round from 0..12
         each i from 0..1000
             im.px[i] = i % 251
             o.b.px[i] = i % 251

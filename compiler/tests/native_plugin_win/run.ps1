@@ -10,9 +10,9 @@ if ($LASTEXITCODE -ne 0 -or (($nd -join "`n") -notmatch '36 passed')) {
     exit 1
 }
 
-# 2. SQLite native plugin (273 examples)
+# 2. SQLite native plugin (283 examples)
 $sq = @(& .\hua.cmd test plugins\sqlite\tests\all.hua 2>&1 | ForEach-Object { "$_" })
-if ($LASTEXITCODE -ne 0 -or (($sq -join "`n") -notmatch '273 passed')) {
+if ($LASTEXITCODE -ne 0 -or (($sq -join "`n") -notmatch '283 passed')) {
     Write-Output "FAIL native_plugin_win: sqlite failed (exit $LASTEXITCODE)"
     $sq | ForEach-Object { Write-Output $_ }
     exit 1
