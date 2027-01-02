@@ -8,7 +8,7 @@ bad() { echo "FAIL pack: $1"; fail=1; }
 is() { n=$((n+1)); [ "$1" = "$2" ] || bad "$3: got [$1], want [$2]"; }
 has() { n=$((n+1)); grep -Fq -- "$2" "$1" || bad "$3: lacks [$2]: $(tr '\n' '|' <"$1" | head -c 600)"; }
 file_at() { n=$((n+1)); [ -f "$1" ] || bad "$2: no file $1"; }
-HOST=linux; PROG=hello-linux/hello; [ "$(uname -s)" = Darwin ] && { HOST=macos; PROG=hello.app/Contents/MacOS/hello; }
+HOST=linux; PROG=hello-linux/hello; LIC=hello-linux/licenses; [ "$(uname -s)" = Darwin ] && { HOST=macos; PROG=hello.app/Contents/MacOS/hello; LIC=hello.app/Contents/Resources/licenses; }
 bytes() { od -An -tx1 -j "$2" -N "$3" "$1" | tr -d ' \n'; }
 
 P="$T/proj"; mkdir -p "$P"; : >"$P/hua.toml"; printf 'packed' >"$P/v.txt"; printf 'my terms\n' >"$P/LICENSE"
@@ -51,7 +51,7 @@ fi
 # a licence file that is a link: packed when it stays in the project, left out and named when it leads out of it
 has "$T/o" "COPYING leads out of the project" "a link out of the project"; has "$T/o" "LICENSE-MORE leads out of the project" "an absolute link out of the project"
 n=$((n+1)); [ -z "$(grep -rl "not yours" "$T/dist")" ] || bad "packed a file from outside the project: $(grep -rl "not yours" "$T/dist" | head -3)"
-is "$(cat "$T/dist/hello-linux/licenses/program/NOTICE" 2>/dev/null)" "my notice" "a link inside the project"
+is "$(cat "$T/dist/$LIC/program/NOTICE" 2>/dev/null)" "my notice" "a link inside the project"
 
 [ $fail -eq 0 ] && echo "PASS pack ($n checks)"
 exit $fail
