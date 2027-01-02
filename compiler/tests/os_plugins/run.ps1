@@ -82,7 +82,12 @@ if (-not ($o -match "^version=.*\(build $($cv.CurrentBuildNumber)\)$")) { Write-
 # notify: built only; a run would put a message on the screen (notify_real.hua says how to do that by hand)
 Build-One "notify_real"
 
-foreach ($p in @("dns", "watch", "tar", "sysinfo", "notify")) {
+# serial: built only (no port to talk to; run.sh has the tests on a pseudo-terminal), and the list of the ports of this computer
+Build-One "serial_real"
+$o = @(& "$T\serial_real.exe" list - 2>&1 | ForEach-Object { "$_" })
+if ($LASTEXITCODE -ne 0) { Write-Bad "serial_real list: $($o -join ' | ')" }
+
+foreach ($p in @("dns", "watch", "tar", "sysinfo", "notify", "serial")) {
     $u = @(& .\hua.cmd test plugins\$p\tests\all.hua 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { Write-Bad "$p unit tests: $($u -join ' | ')" }
     if (-not (Test-Path -LiteralPath "plugins\$p\native")) { continue }

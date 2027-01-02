@@ -24,3 +24,5 @@ plugins/tls/tls_stream.hua	native/data plugin source: cannot be checked directly
 plugins/unicode/unicode.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/websocket/websocket.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
 plugins/zones/zones.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/serial/serial.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua
+plugins/serial/serial_raw.hua	native/data plugin source: cannot be checked directly as an entrypoint; tested via tests/all.hua

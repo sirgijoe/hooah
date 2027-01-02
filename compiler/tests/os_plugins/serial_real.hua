@@ -1,0 +1,287 @@
+// plugins/serial against a real serial line of the system: one end of a pseudo-terminal pair, serial_peer.c at the other.
+// The arguments: the part (see `_part`) and the port's path. `lines` needs serial_ioctl.c linked in, `list` prints what `ports` says.
+use serial
+use event
+use fs
+
+rule say(out io.Out, good Bool, what Text)
+    if good
+        out.print("ok " + what)
+    else
+        out.print("FAIL " + what)
+    end
+end
+
+rule wrote(p serial.Port) Text
+    when serial.write(p, Bytes("x"))
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule dtr(p serial.Port) Text
+    when serial.set_dtr(p, true)
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule rts(p serial.Port) Text
+    when serial.set_rts(p, true)
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule set_up(p serial.Port, c serial.Config) Text
+    when serial.configure(p, c)
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule within(p serial.Port, chunk Bytes) Text
+    when serial.write_within(p, chunk, 300)
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule open_kind(files fs.Files, path Text, c serial.Config) Text
+    when serial.open(files, path, c)
+        Pass(p) =>
+            serial.close(p)
+            "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule send(p serial.Port, line Text) fails serial.Error
+    serial.write(p, Bytes(line + "\n"))?
+end
+
+// reads until `n` bytes are there (the line may give them in pieces)
+rule take(p serial.Port, n Int) Bytes fails serial.Error
+    got = [Bytes]()
+    have = 0
+    while have < n
+        b = serial.read(p, n - have, 20000)?
+        if b.is_empty
+            return Pass(got.join(Bytes("")))
+        end
+        have += b.len
+        got.add(b)
+    end
+    Pass(got.join(Bytes("")))
+end
+
+rule line(p serial.Port) Text fails serial.Error
+    t = ""
+    while not t.ends_with("\n")
+        b = take(p, 1)?
+        if b.is_empty
+            return Pass(t)
+        end
+        t += b.as_text.or("?")
+    end
+    Pass(t.trim)
+end
+
+rule talk(out io.Out, clock time.Clock, files fs.Files, path Text) fails serial.Error
+    p = serial.open(files, path, serial.config(9600))?
+    defer serial.close(p)
+    send(p, "ping")?
+    say(out, line(p)? == "pong", "write and read")
+
+    t0 = clock.mono_ms()
+    nothing = serial.read(p, 100, 400)?
+    waited = clock.mono_ms() - t0
+    say(out, nothing.is_empty and waited >= 350 and waited < 30000, f"a read ends after its time: {waited} ms")
+    say(out, serial.read(p, 100, 0)?.is_empty, "a read of 0 ms does not wait")
+    send(p, "later 300")?
+    say(out, serial.read(p, 100, -1)? == Bytes("x"), "a read without limit gets what comes later")
+
+    all = [Int]()
+    each i from 0..256
+        all.add(i)
+    end
+    raw = Bytes(all).or(Bytes(""))
+    send(p, "bin 256")?
+    serial.write(p, raw)?
+    say(out, take(p, 256)? == raw, "every byte value goes through unchanged")
+
+    send(p, "settings")?
+    say(out, line(p)? == "9600 stop1 - - raw", "9600 8N1")
+    c = serial.config(115200)
+    c.stop_bits = 2
+    c.flow = serial.RtsCts
+    serial.configure(p, c)?
+    send(p, "settings")?
+    say(out, line(p)? == "115200 stop2 rtscts - raw", "configure: speed, stop bits, RTS/CTS")
+    say(out, rts(p) == "SerialBadConfig", "RTS belongs to the driver with RTS/CTS")
+    serial.configure(p, serial.config(12345))?
+    send(p, "settings")?
+    say(out, line(p)? == "12345 stop1 - - raw", "a speed of its own")
+
+    // a pseudo-terminal always has 8 data bits and no parity: a port that does not take a setting is an error, not a silent 8N1
+    c = serial.config(9600)
+    c.data_bits = 7
+    c.parity = serial.Even
+    say(out, set_up(p, c) == "SerialBadConfig", "a setting the port does not take")
+
+    // it has no control lines either
+    say(out, dtr(p) == "SerialUnsupported", "no DTR here")
+    when serial.lines(p)
+        Pass(_) => say(out, false, "no control lines here")
+        Fail(e) => say(out, serial.kind(e) == "SerialUnsupported", "no control lines here")
+    end
+    say(out, serial.drain(p, 1000)?, "drain")
+end
+
+rule flow(out io.Out, files fs.Files, path Text) fails serial.Error
+    c = serial.config(9600)
+    c.flow = serial.XonXoff
+    p = serial.open(files, path, c)?
+    defer serial.close(p)
+    send(p, "settings")?
+    say(out, line(p)? == "9600 stop1 - ixon raw", "XON/XOFF is set")
+    send(p, "xoff 4000")?
+    say(out, take(p, 1)? == Bytes("s"), "XOFF itself is not read")
+    say(out, serial.write_some(p, Bytes("ping\n"), 200)? == 0, "nothing is sent after XOFF")
+    say(out, serial.write_some(p, Bytes("ping\n"), 30000)? == 5, "it is sent after XON")
+    say(out, line(p)? == "pong", "and it arrives")
+end
+
+rule events(out io.Out, ev event.Loop, files fs.Files, path Text) fails serial.Error
+    p = serial.open(files, path, serial.config(9600))?
+    defer serial.close(p)
+    id = serial.watch(ev, p)?
+    say(out, ev.next(300) == event.Idle, "no event while nothing arrives")
+    send(p, "later 300")?
+    say(out, ev.next(20000) == event.Plugin(id, 1), "an event when a byte arrives")
+    say(out, ev.next(300) == event.Idle, "one event until the program reads")
+    say(out, serial.read(p, 100, 0)? == Bytes("x"), "the byte")
+    say(out, ev.next(300) == event.Idle, "then none")
+    send(p, "two")?
+    say(out, ev.next(20000) == event.Plugin(id, 1), "an event for two bytes")
+    one = serial.read(p, 1, 0)?
+    say(out, ev.next(20000) == event.Plugin(id, 1), "and one for what is left")
+    two = serial.read(p, 100, 20000)?
+    say(out, one.concat(two) == Bytes("ab"), "both bytes")
+end
+
+// the other end goes away: what it sent is read, then every call says so
+rule unplug(out io.Out, ev event.Loop, files fs.Files, path Text) fails serial.Error
+    p = serial.open(files, path, serial.config(9600))?
+    defer serial.close(p)
+    id = serial.watch(ev, p)?
+    send(p, "bye")?
+    say(out, take(p, 3)? == Bytes("bye"), "what was sent before")
+    send(p, "now")?
+    when serial.read(p, 100, 20000)
+        Pass(b) => say(out, false, f"read after the end gave {b}")
+        Fail(e) => say(out, serial.kind(e) == "SerialGone", "read says that it is gone")
+    end
+    say(out, wrote(p) == "SerialGone", "write says it too")
+    turns = 0
+    while turns < 5 and ev.next(500) != event.Idle
+        turns += 1
+    end
+    say(out, turns < 5 and id > 0, "the loop does not spin")
+end
+
+rule stall(out io.Out, files fs.Files, path Text) fails serial.Error
+    p = serial.open(files, path, serial.config(9600))?
+    defer serial.close(p)
+    send(p, "stall")?
+    big = Buffer(4000000).to_bytes
+    when serial.write_some(p, big, 300)
+        Pass(n) => say(out, n > 0 and n < big.len, "write_some sends what the other end takes")
+        Fail(e) => say(out, false, serial.error_text(e))
+    end
+    say(out, within(p, big) == "SerialTimeout", "write ends when nothing is taken")
+end
+
+rule opening(out io.Out, files fs.Files, path Text) fails serial.Error
+    c = serial.config(9600)
+    say(out, open_kind(files, "/dev/hua-no-such-port", c) == "SerialNoPort", "a port that is not there")
+    say(out, open_kind(files, "/dev/null", c) == "SerialNoPort", "a device that is no serial port")
+    say(out, open_kind(files, "compiler/tests/os_plugins/serial_real.hua", c) == "SerialNoPort", "a file")
+    say(out, open_kind(files.within("compiler"), path, c) == "SerialDenied", "a limited folder opens no port")
+    p = serial.open(files, path, c)?
+    serial.close(p)
+    serial.close(p)
+    say(out, wrote(p) == "SerialClosed", "a closed port")
+    good = 0
+    each i from 0..200
+        if open_kind(files, path, c) == "ok"
+            good += 1
+        end
+    end
+    say(out, good == 200, "200 times opened and closed")
+    // left open and watched: the program must still end at once
+    q = serial.open(files, path, c)?
+    send(q, "ping")?
+    say(out, line(q)? == "pong", "open at the end")
+    found = serial.ports(files)?
+    say(out, found.all(f => f.path.starts_with("/dev/")), "the list of the ports of this computer")
+end
+
+rule shows(p serial.Port, want serial.Lines) Bool fails serial.Error
+    Pass(serial.lines(p)? == want)
+end
+
+rule shape(bits Int, parity serial.Parity, stop Int) serial.Config
+    c = serial.config(9600)
+    c.data_bits = bits
+    c.parity = parity
+    c.stop_bits = stop
+    c
+end
+
+// with serial_ioctl.c: the control lines as a loopback plug shows them, and every shape of a byte (the settings go to stderr)
+rule lines(out io.Out, files fs.Files, path Text) fails serial.Error
+    p = serial.open(files, path, serial.config(9600))?
+    defer serial.close(p)
+    say(out, shows(p, serial.Lines(true, true, true, true, false, true))?, "the lines after open")
+    serial.set_dtr(p, false)?
+    say(out, shows(p, serial.Lines(false, true, true, false, false, false))?, "DTR off")
+    serial.set_rts(p, false)?
+    say(out, shows(p, serial.Lines(false, false, false, false, false, false))?, "RTS off")
+    serial.set_dtr(p, true)?
+    serial.set_rts(p, true)?
+    say(out, shows(p, serial.Lines(true, true, true, true, false, true))?, "both on again")
+    serial.configure(p, shape(7, serial.Even, 2))?
+    serial.configure(p, shape(8, serial.Odd, 1))?
+    serial.configure(p, shape(5, serial.Mark, 1))?
+    serial.configure(p, shape(6, serial.Space, 2))?
+end
+
+rule list(out io.Out, files fs.Files) fails serial.Error
+    each f from serial.ports(files)?
+        out.print(f"{f.path}|{f.description}|{f.manufacturer}|{f.serial_number}|{f.vendor_id.or(-1)}|{f.product_id.or(-1)}")
+    end
+end
+
+rule main(sys) fails Text
+    part = sys.args[0]
+    path = sys.args[1]
+    r = _part(sys.out, sys.clock, sys.events, sys.files, part, path)
+    when r
+        Pass(_) => Pass(Nothing)
+        Fail(e) => Fail(serial.error_text(e))
+    end
+end
+
+rule _part(out io.Out, clock time.Clock, ev event.Loop, files fs.Files, part Text, path Text) fails serial.Error
+    when part
+        "talk" => talk(out, clock, files, path)?
+        "flow" => flow(out, files, path)?
+        "events" => events(out, ev, files, path)?
+        "unplug" => unplug(out, ev, files, path)?
+        "stall" => stall(out, files, path)?
+        "lines" => lines(out, files, path)?
+        "list" => list(out, files)?
+        _ => opening(out, files, path)?
+    end
+end

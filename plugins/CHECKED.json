@@ -105,6 +105,10 @@
       "version": "0.1.0",
       "manifest": "sha256:cc9aa73f8e246b08536b8b71972482cb5d1d7a3873829853e53980676315b82e"
     },
+    "serial": {
+      "version": "0.1.0",
+      "manifest": "sha256:811dd258260cc8c23580c7b49ce6b7fa2a5c924e459cd615be8b613784a5634f"
+    },
     "sigv4": {
       "version": "0.1.0",
       "manifest": "sha256:7a2138f22a4be2f73233a05c98672b0614913371900d855b34dc41ae373f7e8b"

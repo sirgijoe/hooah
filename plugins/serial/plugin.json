@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "name": "serial",
+  "version": "0.1.0",
+  "kind": "native",
+  "hua": "3.0",
+  "needs": [
+    "fs",
+    "event"
+  ],
+  "requires": [],
+  "modules": [
+    "serial",
+    "serial_raw"
+  ],
+  "fm": "FM-serial.md",
+  "fake": "serial.fake",
+  "native": {"abi":2,"threads":true,"sources":["native/shim.c"],"include":[],"defines":["_GNU_SOURCE=1"],"system_libs":{"linux":["pthread"],"macos":["CoreFoundation"],"windows":["advapi32"]},"upstream":{},"audit":"native/AUDIT.txt"},
+  "files": {
+    "serial.hua": "sha256:831364d1d3434b75dc7591dccd742e72df7555ca4647221104b6063dce45ec5e",
+    "serial_raw.hua": "sha256:6cd1353d0842971ac5223c470527f1e5da81ce399b20f9b27dc088a4c4f51837",
+    "FM-serial.md": "sha256:408755569430a157532af5003545d0dfc3cbafe98ed38128665901ebf488e1c9",
+    "native/shim.c": "sha256:a841942757cb42789fd25d81da433e58cff5334bb7ead4a556d2024a7e085046",
+    "native/AUDIT.txt": "sha256:77b60f5515fd8e458345651e97c413c5fc171498401181c994afb7c201250a6b",
+    "native/AUDIT-EXTRA.txt": "sha256:c07f30c75a59677b9db5454f3bbcf9711a1eca9be08e424e8021fbf1535f807b"
+  }
+}

@@ -85,6 +85,7 @@ topic.postgres	9553	9553	9553
 topic.redis	11159	11327	11327
 topic.secrets	-	2546	2546
 topic.semver	3383	3383	3383
+topic.serial	-	3928	3928
 topic.sigv4	4549	4549	4549
 topic.smtp	4920	4920	4920
 topic.sqlite	3714	3755	3755

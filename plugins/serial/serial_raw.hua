@@ -1,0 +1,13 @@
+// The native half of serial: signatures only. The C side is native/shim.c (hp_serial_<name>). Use the `serial` module, not this one.
+native handle Device
+
+native rule ports(files fs.Read, place Text) [Text] fails NativeError
+native rule open(files fs.Files, place Text, name Text, baud Int, bits Int, parity Int, stop Int, flow Int) Device fails NativeError
+native rule configure(d Device, baud Int, bits Int, parity Int, stop Int, flow Int) Nothing fails NativeError
+native rule read(d Device, max Int, ms Int) Bytes fails NativeError
+native rule write(d Device, chunk Bytes, ms Int) Int fails NativeError
+native rule drain(d Device, ms Int) Bool fails NativeError
+native rule set_line(d Device, rts Bool, on Bool) Nothing fails NativeError
+native rule lines(d Device) [Int] fails NativeError
+native rule watch(d Device) Int fails NativeError
+native rule close(d Device) Nothing fails NativeError

@@ -83,6 +83,20 @@ fi >"$T/want"
 printf '%s\n' "host=$(hostname)" odd= file=read "missing=there is no \`no such folder/x\`" inside=read "outside=no access to \`..\`" >>"$T/want"
 while IFS= read -r l; do grep -qxF -e "$l" "$T/o" || bad "sysinfo_real: expected $l in: $(cat "$T/o")"; done <"$T/want"
 
+# serial: the real code against a pseudo-terminal, serial_peer.c at the other end. macOS: only that the shim builds (the program above it
+# was never run there). Without hardware nothing here shows that a real port takes a setting or moves a line.
+build serial_real
+CCS=$(command -v cc || command -v gcc || command -v clang)
+# serial <program> <part>: every line it prints must start with ok
+serial() {
+  "$T/serial_peer" "$1" "$2" >"$T/o" 2>"$T/e" && grep -q '^ok ' "$T/o" && ! grep -qv '^ok ' "$T/o" || bad "serial $2 ($(basename "$1")): $(cat "$T/o"; head -8 "$T/e")"
+}
+if [ "$(uname)" = Linux ]; then
+  if [ -n "$CCS" ] && "$CCS" -std=gnu11 -Wall -Wextra -Werror "$D/serial_peer.c" -o "$T/serial_peer" 2>"$T/e"; then
+    for part in talk flow events unplug stall open; do serial "$T/serial_real" $part; done
+  else bad "serial_peer.c does not build: $(head -3 "$T/e")"; fi
+fi
+
 # notify: a stand-in for notify-send writes down what it was given; without one the plugin says so. macOS: only that the script compiles
 build notify_real
 if [ "$(uname)" = Linux ]; then
@@ -137,20 +151,45 @@ if [ "$(uname)" = Linux ]; then
       printf 'Model: \300\257\355\240\200\364\220\200\200\n' >"$N"; gpus "gpus=1;gpu=?????????: unknown;"
     fi
     san sysinfo sysinfo_real && { "$T/sysinfo_real.san" hua.sh >"$T/o" 2>"$T/e" && [ ! -s "$T/e" ] || bad "sysinfo_real under the sanitizers: $(head -8 "$T/e")"; }
+    if san serial serial_real "-DHP_ABI=2 -pthread"; then
+      for part in talk flow events unplug stall open; do serial "$T/serial_real.san" $part; done
+    fi
+    if san serial serial_real "-DHP_ABI=2 -pthread -Wl,--wrap=ioctl $D/serial_ioctl.c"; then
+      serial "$T/serial_real.san" lines
+      [ "$(grep '^set ' "$T/e" | tr '\n' ';')" = "set 9600 8N1 - -;set 9600 7E2 - check;set 9600 8O1 - check;set 9600 5M1 - check;set 9600 6S2 - check;" ] || bad "serial, the settings asked of the port: $(cat "$T/e")"
+    fi
+    # the list of ports of a made-up computer: SERIAL_ROOT puts a folder before /sys
+    S="$T/tty"; C="$S/sys/class/tty"; U="$S/sys/devices/usb1/1-2"
+    mkdir -p "$U/1-2:1.0/ttyUSB0/tty" "$S/sys/devices/pnp0/00:01" "$S/sys/devices/plat" "$C/ttyUSB0" "$C/ttyS0" "$C/ttyS1" "$C/tty0"
+    echo 0403 >"$U/idVendor"; echo 6001 >"$U/idProduct"; echo "FT232R USB UART" >"$U/product"; echo FTDI >"$U/manufacturer"; printf 'A50285BI\n' >"$U/serial"
+    ln -s "$U/1-2:1.0/ttyUSB0" "$C/ttyUSB0/device"
+    ln -s "$S/sys/devices/pnp0/00:01" "$C/ttyS0/device"; echo 4 >"$C/ttyS0/type"
+    ln -s "$S/sys/devices/plat" "$C/ttyS1/device"; echo 0 >"$C/ttyS1/type"
+    if san serial serial_real "-DHP_ABI=2 -pthread -DSERIAL_ROOT=\"$S\""; then
+      "$T/serial_real.san" list - >"$T/o" 2>"$T/e"
+      [ "$(cat "$T/o")" = "/dev/ttyS0||||-1|-1
+/dev/ttyUSB0|FT232R USB UART|FTDI|A50285BI|1027|24577" ] && [ ! -s "$T/e" ] || bad "serial, the list of ports: $(cat "$T/o"; head -8 "$T/e")"
+    fi
+    # the port's own thread, under the thread sanitizer
+    if printf 'int main(void){return 0;}' >"$T/s.c" && "$CCB" -fsanitize=thread "$T/s.c" -o "$T/s.out" 2>/dev/null && "$T/s.out" 2>/dev/null; then
+      if bin/hua build "$D/serial_real.hua" "$T/tsan.c" >/dev/null 2>&1 && "$CCB" -std=gnu11 -O1 -g -w -fsanitize=thread -DHP_ABI=2 -pthread $(defines serial) -Icompiler/runtime -include "$T/tsan.c.serial.gen.h" "$T/tsan.c" compiler/runtime/hua_rt.c plugins/serial/native/shim.c -lm -ldl -o "$T/serial_real.tsan" 2>"$T/e"; then
+        for part in talk events unplug open; do serial "$T/serial_real.tsan" $part; done
+      else bad "thread sanitizer build of serial_real: $(head -3 "$T/e")"; fi
+    else echo "note os_plugins: the thread sanitizer is not available here; skipped"; fi
   else echo "note os_plugins: sanitizers not available here; skipped"; fi
   HUA_TOOLS="$ROOT/tools"; . "$HUA_TOOLS/toolchain.lib.sh"
   if RZ=$(hua_tc_zig 2>/dev/null); then
-    for p in dns watch sysinfo; do for tg in x86_64-windows-gnu aarch64-windows-gnu x86_64-linux-musl aarch64-linux-gnu; do
-      "$RZ" cc -target $tg -std=gnu11 -O1 -Wall -Werror -c -Icompiler/runtime $(defines $p) -include compiler/runtime/hua_plugin.h plugins/$p/native/shim.c -o "$T/shim.o" >"$T/x.out" 2>&1 || bad "the shim of $p does not compile for $tg: $(head -3 "$T/x.out")"
+    for p in dns watch sysinfo serial; do for tg in x86_64-windows-gnu aarch64-windows-gnu x86_64-linux-musl aarch64-linux-gnu; do
+      "$RZ" cc -target $tg -std=gnu11 -O1 -Wall -Werror -c -Icompiler/runtime $(defines $p) $(grep -q '"abi":2' plugins/$p/plugin.json && echo -DHP_ABI=2) -include compiler/runtime/hua_plugin.h plugins/$p/native/shim.c -o "$T/shim.o" >"$T/x.out" 2>&1 || bad "the shim of $p does not compile for $tg: $(head -3 "$T/x.out")"
     done; done
   else echo "note os_plugins: the bundled compiler is not installed (hua toolchain); cross-target compile checks skipped"; fi
 fi
 
-for p in dns watch tar sysinfo notify; do
+for p in dns watch tar sysinfo notify serial; do
   ./hua.sh test plugins/$p/tests/all.hua >"$T/unit" 2>&1 || bad "$p unit tests: $(cat "$T/unit")"
 done
 # macOS has no Linux symbol names: --check there only holds every symbol to the allow list
-for p in dns watch sysinfo; do
+for p in dns watch sysinfo serial; do
   sh tools/plugin_audit.sh plugins/$p --check >"$T/audit" 2>&1 || bad "audit $p: $(cat "$T/audit")"
 done
 [ $fail = 0 ] && echo "os_plugins: ok"

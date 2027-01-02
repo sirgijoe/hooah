@@ -1,0 +1,172 @@
+// serial's own tests, on the fake. A real port (a pseudo-terminal): compiler/tests/os_plugins. Run: hua test plugins/serial/tests/all.hua
+use fs
+use serial
+use event
+use time
+
+rule _echo() [Bytes] fails serial.Error
+    p = serial.fake()
+    serial.fake_feed(p, Bytes("hello"))
+    serial.write(p, Bytes("AT\r\n"))?
+    a = serial.read(p, 3, 1000)?
+    b = serial.read(p, 100, -1)?
+    c = serial.read(p, 100, 1000)?
+    Pass([a, b, c, serial.fake_sent(p), serial.fake_sent(p)])
+end
+
+>> _echo() == Pass([Bytes("hel"), Bytes("lo"), Bytes(""), Bytes("AT\r\n"), Bytes("")])
+
+rule _lines() [serial.Lines] fails serial.Error
+    p = serial.fake()
+    first = serial.lines(p)?
+    serial.set_dtr(p, false)?
+    serial.set_rts(p, false)?
+    serial.fake_lines(p, true, false, true, false)
+    Pass([first, serial.lines(p)?])
+end
+
+>> _lines() == Pass([serial.Lines(true, true, false, false, false, false), serial.Lines(false, false, true, false, true, false)])
+
+rule _wrote(p serial.Port) Text
+    when serial.write(p, Bytes("x"))
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule _dtr(p serial.Port) Text
+    when serial.set_dtr(p, true)
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule _rts_on(p serial.Port) Text
+    when serial.set_rts(p, true)
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule _closed() [Text]
+    p = serial.fake()
+    serial.close(p)
+    serial.close(p)
+    [_wrote(p), _dtr(p)]
+end
+
+>> _closed() == ["SerialClosed", "SerialClosed"]
+
+// what arrived before the device went is still read; then SerialGone
+rule _unplugged() [Text]
+    p = serial.fake()
+    serial.fake_feed(p, Bytes("last"))
+    serial.fake_unplug(p)
+    out = [Text]()
+    each i from 0..2
+        when serial.read(p, 100, 100)
+            Pass(b) => out.add(b.as_text.or("?"))
+            Fail(e) => out.add(serial.kind(e))
+        end
+    end
+    out.add(_wrote(p))
+    out
+end
+
+>> _unplugged() == ["last", "SerialGone", "SerialGone"]
+
+rule _try(c serial.Config) Text
+    when serial.configure(serial.fake(), c)
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+rule _with(bits Int, stop Int, baud Int) serial.Config
+    c = serial.config(baud)
+    c.data_bits = bits
+    c.stop_bits = stop
+    c
+end
+
+>> serial.config(9600) == serial.Config(9600, 8, serial.NoParity, 1, serial.NoFlow)
+>> _try(_with(7, 2, 115200)) == "ok"
+>> _try(_with(4, 1, 9600)) == "SerialBadConfig"
+>> _try(_with(9, 1, 9600)) == "SerialBadConfig"
+>> _try(_with(8, 3, 9600)) == "SerialBadConfig"
+>> _try(_with(8, 1, 0)) == "SerialBadConfig"
+>> _try(_with(8, 1, 100000000)) == "SerialBadConfig"
+
+// with hardware flow control the driver owns RTS
+rule _rts() Text fails serial.Error
+    p = serial.fake()
+    c = serial.config(9600)
+    c.flow = serial.RtsCts
+    serial.configure(p, c)?
+    Pass(_rts_on(p))
+end
+
+>> _rts() == Pass("SerialBadConfig")
+
+rule _bad_read() [Text]
+    p = serial.fake()
+    out = [Text]()
+    each max from [0, -1, 1048577]
+        when serial.read(p, max, 0)
+            Pass(_) => out.add("ok")
+            Fail(e) => out.add(serial.kind(e))
+        end
+    end
+    out
+end
+
+>> _bad_read() == ["SerialBadConfig", "SerialBadConfig", "SerialBadConfig"]
+
+// the same program code for a real port and a fake one: watch, wait, read
+rule _turn(ev event.Loop, p serial.Port) Text fails serial.Error
+    when ev.next(1000)
+        event.Plugin(_, _) => Pass(serial.read(p, 2, 0)?.as_text.or("?"))
+        _ => Pass("idle")
+    end
+end
+
+rule _loop() [Text] fails serial.Error
+    ev = event.fake(time.fake_clock(0))
+    p = serial.fake_on(ev)
+    serial.fake_feed(p, Bytes("ab"))
+    id = serial.watch(ev, p)?
+    again = serial.watch(ev, p)?
+    out = [Text(id == again)]
+    out.add(_turn(ev, p)?)
+    out.add(_turn(ev, p)?)
+    serial.fake_feed(p, Bytes("cde"))
+    serial.fake_feed(p, Bytes("f"))
+    out.add(_turn(ev, p)?)
+    out.add(_turn(ev, p)?)
+    out.add(_turn(ev, p)?)
+    Pass(out)
+end
+
+>> _loop() == Pass(["true", "ab", "idle", "cd", "ef", "idle"])
+
+rule _no_loop() Text
+    ev = event.fake(time.fake_clock(0))
+    when serial.watch(ev, serial.fake())
+        Pass(_) => "ok"
+        Fail(e) => serial.kind(e)
+    end
+end
+
+>> _no_loop() == "SerialUnsupported"
+
+// a fake disk gives the fake computer: one made-up port, and fake ports to open
+rule _fake_disk() [Text] fails serial.Error
+    disk = fs.fake({"a": "b"})
+    ports = serial.ports(disk)?
+    p = serial.open(disk, ports[0].path, serial.config(9600))?
+    serial.write(p, Bytes("x"))?
+    Pass([ports[0].path, ports[0].description, serial.fake_sent(p).as_text.or("?")])
+end
+
+>> _fake_disk() == Pass(["/dev/ttyFAKE0", "Fake serial port", "x"])
+>> serial.error_text(serial.SerialGone("the device is gone")) == "the device is gone"

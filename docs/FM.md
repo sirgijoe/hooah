@@ -14,7 +14,7 @@
 <!-- desc: rulevalues rules as values, callbacks -->
 <!-- desc: inline x => e, captured copies, action(..) -->
 <!-- desc: generics generic rules, records: Box<T> -->
-<!-- desc: cell Cell<T>: one shared value that changes -->
+<!-- desc: cell Cell<T>: one shared value -->
 <!-- desc: sorting sort keys, desc, stable -->
 <!-- desc: maps maps {K: V}: get, remove, order -->
 <!-- desc: sets sets {T}: add, in, union, order -->
@@ -37,7 +37,7 @@
 <!-- desc: local sockets, named pipes -->
 <!-- desc: signal Ctrl-C, SIGTERM -->
 <!-- desc: event one wait: window, sockets, programs, timers -->
-<!-- desc: dialogs open, save and folder dialogs -->
+<!-- desc: dialogs open, save, folder -->
 <!-- desc: hash SHA, HMAC -->
 <!-- desc: math math: pow, sqrt, trig, clamp -->
 <!-- desc: bits bitwise ops -->

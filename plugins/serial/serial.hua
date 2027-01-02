@@ -1,0 +1,440 @@
+// serial: USB and other serial ports of Windows, Linux and macOS: list, open, read with a time limit, write, control lines, events
+// for an event loop. The native half (native/shim.c) uses only the system's own calls. `serial.fake()` is a port of its own for tests.
+use serial_raw
+use event
+
+choice Parity
+    NoParity
+    Even
+    Odd
+    Mark
+    Space
+end
+
+choice Flow
+    NoFlow
+    RtsCts      // the RTS and CTS lines
+    XonXoff     // the bytes 0x11 and 0x13
+end
+
+data Config
+    baud Int            // 50 to 4000000
+    data_bits Int       // 5 to 8
+    parity Parity
+    stop_bits Int       // 1 or 2
+    flow Flow
+end
+
+choice Error
+    SerialNoPort(why Text)
+    SerialBusy(why Text)
+    SerialDenied(why Text)
+    SerialBadConfig(why Text)
+    SerialGone(why Text)
+    SerialTimeout(why Text)
+    SerialClosed(why Text)
+    SerialUnsupported(why Text)
+    SerialFailed(code Int, why Text)
+end
+
+data PortInfo
+    path Text               // what `open` takes: "COM3", "/dev/ttyUSB0", "/dev/cu.usbserial-110"
+    description Text        // "" when the system does not tell; the same for the next two
+    manufacturer Text
+    serial_number Text
+    vendor_id Int?          // of a USB device
+    product_id Int?
+end
+
+// the control lines: `dtr` and `rts` are ours, the other four the device's
+data Lines
+    dtr Bool
+    rts Bool
+    cts Bool
+    dsr Bool
+    ring Bool
+    carrier Bool
+end
+
+data Fake
+    inbox Bytes
+    sent Bytes
+    lines Lines
+    flow Flow
+    gone Bool
+    closed Bool
+    watched Bool
+    armed Bool
+end
+
+data Port
+    real serial_raw.Device?
+    state Cell<Fake>        // of a fake
+    loop event.Loop?        // of a fake made by `fake_on`
+    source Int
+end
+
+MAX_READ = 1048576
+WRITE_MS = 30000
+
+// 8 data bits, no parity, 1 stop bit, no flow control
+rule config(baud Int) Config
+    Config(baud, 8, NoParity, 1, NoFlow)
+end
+
+rule _err(e NativeError) Error
+    when e.code
+        -301 => SerialNoPort(e.msg)
+        -302 => SerialBusy(e.msg)
+        -303, -4 => SerialDenied(e.msg)
+        -304 => SerialBadConfig(e.msg)
+        -305 => SerialGone(e.msg)
+        -306 => SerialClosed(e.msg)
+        -307 => SerialUnsupported(e.msg)
+        _ => SerialFailed(e.code, e.msg)
+    end
+end
+
+rule kind(e Error) Text
+    when e
+        SerialNoPort(_) => "SerialNoPort"
+        SerialBusy(_) => "SerialBusy"
+        SerialDenied(_) => "SerialDenied"
+        SerialBadConfig(_) => "SerialBadConfig"
+        SerialGone(_) => "SerialGone"
+        SerialTimeout(_) => "SerialTimeout"
+        SerialClosed(_) => "SerialClosed"
+        SerialUnsupported(_) => "SerialUnsupported"
+        SerialFailed(_, _) => "SerialFailed"
+    end
+end
+
+rule error_text(e Error) Text
+    when e
+        SerialNoPort(why) => why
+        SerialBusy(why) => why
+        SerialDenied(why) => why
+        SerialBadConfig(why) => why
+        SerialGone(why) => why
+        SerialTimeout(why) => why
+        SerialClosed(why) => why
+        SerialUnsupported(why) => why
+        SerialFailed(_, why) => why
+    end
+end
+
+rule _check(c Config) Nothing fails Error
+    if c.baud < 50 or c.baud > 4000000
+        return Fail(SerialBadConfig("the speed is 50 to 4000000 baud"))
+    end
+    if c.data_bits < 5 or c.data_bits > 8
+        return Fail(SerialBadConfig("data bits are 5 to 8"))
+    end
+    if c.stop_bits != 1 and c.stop_bits != 2
+        return Fail(SerialBadConfig("stop bits are 1 or 2"))
+    end
+end
+
+rule _parity(p Parity) Int
+    when p
+        NoParity => 0
+        Even => 1
+        Odd => 2
+        Mark => 3
+        Space => 4
+    end
+end
+
+rule _flow(f Flow) Int
+    when f
+        NoFlow => 0
+        RtsCts => 1
+        XonXoff => 2
+    end
+end
+
+// The serial ports of this computer. On fs.fake(..): one made-up port.
+rule ports(files fs.Read) [PortInfo] fails Error
+    when serial_raw.ports(files, ".")
+        Pass(t) =>
+            out = [PortInfo]()
+            each i from 0..t.len div 6
+                at = i * 6
+                out.add(PortInfo(t[at], t[at + 1], t[at + 2], t[at + 3], Int(t[at + 4]), Int(t[at + 5])))
+            end
+            Pass(out.sorted(.path))
+        Fail(e) =>
+            if e.code == -3
+                return Pass([PortInfo("/dev/ttyFAKE0", "Fake serial port", "Hooah", "0001", Hold(4660), Hold(1))])
+            end
+            Fail(_err(e))
+    end
+end
+
+// Opens a port: `path` as `ports` gives it. `files` must be `sys.files` itself, a limited folder opens none. On fs.fake(..): `fake()`.
+rule open(files fs.Files, path Text, c Config) Port fails Error
+    _check(c)?
+    when serial_raw.open(files, ".", path, c.baud, c.data_bits, _parity(c.parity), c.stop_bits, _flow(c.flow))
+        Pass(h) => Pass(Port(Hold(h), Cell(_new_fake()), Absent, 0))
+        Fail(e) =>
+            if e.code == -3
+                p = fake()
+                configure(p, c)?
+                return Pass(p)
+            end
+            Fail(_err(e))
+    end
+end
+
+// new settings for an open port
+rule configure(p Port, c Config) Nothing fails Error
+    _check(c)?
+    when p.real
+        Hold(h) =>
+            when serial_raw.configure(h, c.baud, c.data_bits, _parity(c.parity), c.stop_bits, _flow(c.flow))
+                Pass(_) => Pass(Nothing)
+                Fail(e) => Fail(_err(e))
+            end
+        Absent =>
+            s = _live(p)?
+            s.flow = c.flow
+            p.state.set(s)
+            Pass(Nothing)
+    end
+end
+
+// The bytes that are there, at most `max`; when there are none it waits for the first, up to `ms` (0: do not wait, -1: no limit).
+// Empty: nothing came in that time.
+rule read(p Port, max Int, ms Int) Bytes fails Error
+    if max < 1 or max > MAX_READ
+        return Fail(SerialBadConfig("a read takes 1 to 1048576 bytes"))
+    end
+    when p.real
+        Hold(h) =>
+            when serial_raw.read(h, max, ms)
+                Pass(b) => Pass(b)
+                Fail(e) => Fail(_err(e))
+            end
+        Absent =>
+            s = p.state.get
+            if s.closed
+                return Fail(SerialClosed("the port is closed"))
+            end
+            if s.inbox.is_empty and s.gone
+                return Fail(SerialGone("the device is gone"))
+            end
+            n = max.min(s.inbox.len)
+            b = s.inbox[0..n]
+            s.inbox = s.inbox[n..s.inbox.len]
+            s.armed = true
+            p.state.set(s)
+            if not s.inbox.is_empty
+                _post(p)
+            end
+            Pass(b)
+    end
+end
+
+// How many bytes of `data` the port took within `ms` (0: what it takes at once, -1: no limit).
+rule write_some(p Port, chunk Bytes, ms Int) Int fails Error
+    when p.real
+        Hold(h) =>
+            when serial_raw.write(h, chunk, ms)
+                Pass(n) => Pass(n)
+                Fail(e) => Fail(_err(e))
+            end
+        Absent =>
+            s = _live(p)?
+            s.sent = s.sent.concat(chunk)
+            p.state.set(s)
+            Pass(chunk.len)
+    end
+end
+
+// all of `data`, or SerialTimeout after `ms` (a part may have been sent)
+rule write_within(p Port, chunk Bytes, ms Int) Nothing fails Error
+    n = write_some(p, chunk, ms)?
+    if n < chunk.len
+        return Fail(SerialTimeout(f"the port took {n} of {chunk.len} bytes in time"))
+    end
+end
+
+rule write(p Port, chunk Bytes) Nothing fails Error
+    write_within(p, chunk, WRITE_MS)?
+end
+
+// waits up to `ms` until the system has sent what was written; false: some is still waiting
+rule drain(p Port, ms Int) Bool fails Error
+    when p.real
+        Hold(h) =>
+            when serial_raw.drain(h, ms)
+                Pass(done) => Pass(done)
+                Fail(e) => Fail(_err(e))
+            end
+        Absent =>
+            _ = _live(p)?
+            Pass(true)
+    end
+end
+
+rule set_dtr(p Port, on Bool) Nothing fails Error
+    _set(p, false, on)?
+end
+
+rule set_rts(p Port, on Bool) Nothing fails Error
+    _set(p, true, on)?
+end
+
+rule _set(p Port, rts Bool, on Bool) Nothing fails Error
+    when p.real
+        Hold(h) =>
+            when serial_raw.set_line(h, rts, on)
+                Pass(_) => Pass(Nothing)
+                Fail(e) => Fail(_err(e))
+            end
+        Absent =>
+            s = _live(p)?
+            if rts and s.flow == RtsCts
+                return Fail(SerialBadConfig("with RTS/CTS flow control the driver sets RTS"))
+            end
+            l = s.lines
+            if rts
+                l.rts = on
+            else
+                l.dtr = on
+            end
+            s.lines = l
+            p.state.set(s)
+            Pass(Nothing)
+    end
+end
+
+rule lines(p Port) Lines fails Error
+    when p.real
+        Hold(h) =>
+            when serial_raw.lines(h)
+                Pass(v) => Pass(Lines(v[0] == 1, v[1] == 1, v[2] == 1, v[3] == 1, v[4] == 1, v[5] == 1))
+                Fail(e) => Fail(_err(e))
+            end
+        Absent =>
+            s = _live(p)?
+            Pass(s.lines)
+    end
+end
+
+// From now on `ev.next` gives `event.Plugin(id, n)` when there is something to read (also when the device went away); the next one
+// only after a `read`. Gives the id. Keep the port as long as you wait. `ev.unwatch(id)` stops the events for a while.
+rule watch(ev event.Loop, p Port) Int fails Error
+    when p.real
+        Hold(h) =>
+            when serial_raw.watch(h)
+                Pass(id) =>
+                    ev.watch(id)
+                    Pass(id)
+                Fail(e) => Fail(_err(e))
+            end
+        Absent =>
+            s = _live(p)?
+            if p.loop.is_absent
+                return Fail(SerialUnsupported("this fake has no event loop; make it with serial.fake_on(ev)"))
+            end
+            ev.watch(p.source)
+            if not s.watched
+                s.watched = true
+                p.state.set(s)
+                if not s.inbox.is_empty or s.gone
+                    _post(p)
+                end
+            end
+            Pass(p.source)
+    end
+end
+
+// ends the events and gives the port back; also when the last copy of `p` is gone. Twice does no harm.
+rule close(p Port)
+    when p.real
+        Hold(h) => _ = serial_raw.close(h)
+        Absent =>
+            s = p.state.get
+            s.closed = true
+            p.state.set(s)
+    end
+end
+
+// ---- the fake ----
+
+rule _new_fake() Fake
+    Fake(Bytes(""), Bytes(""), Lines(true, true, false, false, false, false), NoFlow, false, false, false, true)
+end
+
+rule fake() Port
+    Port(Absent, Cell(_new_fake()), Absent, 0)
+end
+
+// a fake whose `watch` works, on `event.fake(..)`
+rule fake_on(ev event.Loop) Port
+    id = ev.fake_source()
+    Port(Absent, Cell(_new_fake()), Hold(ev), id)
+end
+
+// the device sends `data` (these do nothing on a real port)
+rule fake_feed(p Port, chunk Bytes)
+    if p.real.is_absent and not chunk.is_empty
+        s = p.state.get
+        s.inbox = s.inbox.concat(chunk)
+        p.state.set(s)
+        _post(p)
+    end
+end
+
+// what the program wrote since the last call
+rule fake_sent(p Port) Bytes
+    s = p.state.get
+    out = s.sent
+    s.sent = Bytes("")
+    p.state.set(s)
+    out
+end
+
+rule fake_lines(p Port, cts Bool, dsr Bool, ring Bool, carrier Bool)
+    if p.real.is_absent
+        s = p.state.get
+        s.lines = Lines(s.lines.dtr, s.lines.rts, cts, dsr, ring, carrier)
+        p.state.set(s)
+    end
+end
+
+// the device is pulled out
+rule fake_unplug(p Port)
+    if p.real.is_absent
+        s = p.state.get
+        s.gone = true
+        p.state.set(s)
+        _post(p)
+    end
+end
+
+rule _live(p Port) Fake fails Error
+    s = p.state.get
+    if s.closed
+        return Fail(SerialClosed("the port is closed"))
+    end
+    if s.gone
+        return Fail(SerialGone("the device is gone"))
+    end
+    Pass(s)
+end
+
+// one event, then none until a read
+rule _post(p Port)
+    s = p.state.get
+    when p.loop
+        Hold(ev) =>
+            if s.watched and s.armed and not s.closed
+                s.armed = false
+                p.state.set(s)
+                ev.fake_post(p.source, 1)
+            end
+        Absent => Nothing
+    end
+end

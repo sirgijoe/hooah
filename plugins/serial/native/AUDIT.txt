@@ -1,0 +1,100 @@
+serial symbol audit: written by tools/plugin_audit.sh, do not edit by hand.
+needs: fs event 
+sources: native/shim.c
+defines: _GNU_SOURCE=1
+allowed beyond needs (native/AUDIT-EXTRA.txt):
+  ioctl: Linux: the settings, control lines and queues of the port (termios2, TIOC*); macOS: IOSSIOSPEED, TIOCM*
+  poll: Linux: waits on the port and on the thread's wake pipe
+  select: macOS: the same (its poll does not serve devices)
+  select$1050: the same, as macOS names it
+  select$DARWIN_EXTSN: the same
+  __darwin_check_fd_set_overflow: macOS: part of FD_SET
+  pipe: wakes the port's own thread
+  pthread_sigmask: the port's thread takes no signals
+  sigfillset: the same
+  clock_gettime: the time limits of read, write and drain (monotonic clock)
+  nanosleep: short naps while bytes are still being sent
+  tcgetattr: macOS: the settings of the port
+  tcsetattr: the same
+  tcflush: macOS: drops unread input at open and unsent bytes at close
+  cfsetispeed: macOS: the speed
+  cfsetospeed: the same
+  dlopen: macOS: loads IOKit to list the ports (IOKit is not on Hooah's list of system libraries)
+  dlsym: the same
+  dlclose: the same
+  CFDictionarySetValue: macOS: asks IOKit for the serial ports
+  CFStringGetCString: macOS: the texts of a port
+  CFStringGetTypeID: the same
+  CFNumberGetValue: macOS: the USB ids of a port
+  CFNumberGetTypeID: the same
+  CFGetTypeID: the same
+  CFRelease: the same
+  __CFStringMakeConstantString: macOS: constant names
+  __CFConstantStringClassReference: the same
+  GetCommState: Windows: the settings of the port
+  SetCommState: the same
+  SetCommTimeouts: Windows: the time limit of read
+  EscapeCommFunction: Windows: DTR and RTS
+  GetCommModemStatus: Windows: CTS, DSR, RI, DCD
+  ClearCommError: Windows: what waits to be read and sent
+  PurgeComm: Windows: drops unread input at open and unsent bytes at close
+  CancelIo: Windows: ends a write that ran out of time
+  CreateFileW: Windows: opens the port
+  GetTickCount64: the time limits, on Windows
+  ResetEvent: Windows: the events of the port's thread
+  RegOpenKeyExW: Windows: the list of ports and what each is (reads only)
+  RegQueryValueExW: the same
+  RegEnumKeyExW: the same
+  RegEnumValueW: the same
+  RegCloseKey: the same
+  wcsrchr: Windows: texts of the registry
+  wcschr: the same
+  wcsstr: the same
+  wcsncmp: the same
+  wcsicmp: the same
+  wcslen: the same
+  wcstol: the same
+  snwprintf: the same
+  _vsnwprintf: the same
+  Sleep: Windows: short naps in close and drain
+  SetEvent: Windows: wakes the port's own thread
+undefined symbols, one per line:
+__errno_location
+__isoc23_strtol
+calloc
+clock_gettime
+close
+closedir
+fclose
+fcntl
+fopen
+fread
+free
+hp_bytes
+hp_fail
+hp_pin_free
+hp_pin_take
+hp_push_int
+hp_push_text
+hp_source_id
+hp_source_new
+hp_source_post
+ioctl
+malloc
+nanosleep
+open
+opendir
+pipe
+poll
+pthread_create
+pthread_join
+pthread_sigmask
+read
+readdir
+realpath
+sigfillset
+snprintf
+strcmp
+strlen
+strrchr
+write

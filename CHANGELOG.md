@@ -25,6 +25,7 @@ All notable changes to Hooah are documented in this file.
 
 ### CLI, plugins and tests
 - `editors/agents/` has an MCP config and agent instructions to copy into a project that uses Hooah.
+- New plugin `serial`: USB and other serial ports on Windows, Linux and macOS (`hua fm --topic serial`).
 - `hua run` hands the program's output on byte for byte when started from `hua.cmd` or `hua.exe`.
 - On Windows, `hua test <folder>` says when there are no tests.
 - Corrected stale lines in the `httpd`, `smtp`, `unicode` and `websocket` plugin manuals.
