@@ -686,6 +686,7 @@ pass	plugins/dates/tests/all.hua	167 examples: 167 passed
 pass	plugins/dates/tests/use_dates.hua	103 examples: 103 passed
 pass	plugins/markdown/tests/all.hua	200 examples: 200 passed
 pass	plugins/markdown/tests/use_markdown.hua	71 examples: 71 passed
+pass	plugins/menus/tests/all.hua	136 examples: 136 passed, 0 failed
 # plugin checker rules (M2b)
 reject	compiler/tests/plugins/plugin_has_main/entry.hua	has a rule named `main`
 reject	compiler/tests/plugins/keyring_needs_missing/entry.hua	needs only []; add "keyring" to needs

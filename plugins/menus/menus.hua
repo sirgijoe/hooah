@@ -1,0 +1,1391 @@
+// menus: a drop-down choice list and an in-window menu bar drawn over `ui`. Pure Hooah: state goes in, new state comes out.
+// The caller owns the window, hands every event of u.step to the *_event rules and draws with the *_draw rules.
+
+ROW_PAD = 8
+PAD = 10
+MAX_ROWS = 8
+SCROLL_STEP = 3
+BAR_W = 10
+TIP_MS = 500
+
+data Theme
+    px Int
+    bg Int
+    fg Int
+    dim Int
+    border Int
+    hover Int
+    press Int
+    focus Int
+    tip_bg Int
+end
+
+data Box
+    x Int
+    y Int
+    w Int
+    h Int
+end
+
+// what came in: "click" with x and y, "key" with its name and modifiers, "text" with the characters
+data Ev
+    kind Text
+    x Int
+    y Int
+    text Text
+    mods Int
+end
+
+data Dropdown
+    items [Text]
+    low [Text]
+    box Box
+    theme Theme
+    win_w Int
+    win_h Int
+    selected Int?
+    open Bool
+    filter Text
+    hits [Int]
+    at Int
+    top Int
+    focus Bool
+    hover Bool
+    pressed Bool
+    press_row Int
+    armed Bool
+    grab Bool
+    keys Bool
+    used Bool
+    changed Bool
+end
+
+data Item
+    label Text
+    id Text
+    shortcut Text
+    tip Text
+    enabled Bool
+    separator Bool
+    sub [Item]
+end
+
+data Bar
+    items [Item]
+    theme Theme
+    win_w Int
+    win_h Int
+    opened [Int]
+    at [Int]
+    tops [Int]
+    widths [Int]
+    focus Int
+    hover_level Int
+    hover_item Int
+    hover_since Int
+    down Bool
+    keys Bool
+    px Int
+    py Int
+    chosen Text
+    space Bool
+    used Bool
+end
+
+// ---- shared ----
+
+rule theme(px Int) Theme
+    Theme(px, 0xffffff, 0x1b1b1b, 0x808080, 0xa0a0a0, 0xdceafc, 0xa9c9f5, 0x1a5fd0, 0xfff8d6)
+end
+
+rule row_height(t Theme) Int
+    m = ui.font_metrics(t.px, false)
+    m[2] + ROW_PAD
+end
+
+rule _min(a Int, b Int) Int
+    if a < b
+        return a
+    end
+    b
+end
+
+rule _max(a Int, b Int) Int
+    if a > b
+        return a
+    end
+    b
+end
+
+rule _clamp(v Int, lo Int, hi Int) Int
+    _max(lo, _min(v, hi))
+end
+
+rule _inside(b Box, x Int, y Int) Bool
+    x >= b.x and y >= b.y and x < b.x + b.w and y < b.y + b.h
+end
+
+>> _parse("click:3,-4", 0).y == -4
+>> _parse("w2:click:1,1", 0).kind == ""
+>> _parse("key:CTRL_S", 1).text == "S"
+>> _parse("key:CTRL_S", 1).mods == 3
+>> _parse("key:SHIFT", 0).text == "SHIFT"
+rule _parse(ev Text, mods Int) Ev
+    e = Ev("", 0, 0, "", mods)
+    if ev == "leave" or ev == "quit"
+        e.kind = ev
+        return e
+    end
+    cut = ev.index_of(":").or(0)
+    if cut == 0
+        return e
+    end
+    kind = ev[0..cut]
+    rest = ev[cut + 1..]
+    if kind == "text" or kind == "paste"
+        e.kind = "text"
+        e.text = rest.replace("\r", "").replace("\n", " ").replace("\t", " ")
+    else if kind == "key"
+        e.kind = kind
+        while true
+            if rest.starts_with("CTRL_")
+                e.mods = _with_bit(e.mods, 2)
+            else if rest.starts_with("ALT_")
+                e.mods = _with_bit(e.mods, 4)
+            else if rest.starts_with("SHIFT_")
+                e.mods = _with_bit(e.mods, 1)
+            else
+                break
+            end
+            rest = rest.after("_")
+        end
+        e.text = rest
+    else if kind == "scroll"
+        e.kind = kind
+        e.y = Int(rest).or(0)
+    else if kind == "click" or kind == "dclick" or kind == "rclick" or kind == "move" or kind == "drag" or kind == "up" or kind == "resize"
+        parts = rest.split(",")
+        if parts.len == 2
+            e.kind = kind
+            e.x = Int(parts[0]).or(0)
+            e.y = Int(parts[1]).or(0)
+        end
+    end
+    e
+end
+
+rule _with_bit(mods Int, bit Int) Int
+    if (mods div bit) % 2 == 1
+        return mods
+    end
+    mods + bit
+end
+
+rule _frame(u ui.Ui, b Box, color Int, thick Int) Nothing
+    u.rect(b.x, b.y, b.w, thick, color)
+    u.rect(b.x, b.y + b.h - thick, b.w, thick, color)
+    u.rect(b.x, b.y, thick, b.h, color)
+    u.rect(b.x + b.w - thick, b.y, thick, b.h, color)
+end
+
+// one line of text inside `b`, cut at its edges
+rule _label(u ui.Ui, b Box, x Int, txt Text, fg Int, bg Int, t Theme) Nothing
+    u.clip(b.x, b.y, b.w, b.h)
+    u.draw_text(x, b.y + ROW_PAD div 2, t.px, fg, bg, false, txt)
+    u.unclip()
+end
+
+// the fill of anything that can be hovered or pressed
+rule _fill(t Theme, hover Bool, pressed Bool) Int
+    if pressed
+        return t.press
+    end
+    if hover
+        return t.hover
+    end
+    t.bg
+end
+
+// ---- drop-down list ----
+
+// `x, y, w` place the closed box; its height follows the font. Call dropdown_window before the first event.
+rule dropdown(items [Text], x Int, y Int, w Int, t Theme) Dropdown
+    d = Dropdown(items, items.map(s => s.lower), Box(x, y, w, row_height(t)), t, 0, 0, Absent, false, "", [Int](), 0, 0, false, false, false, -1, false, false, false, false, false)
+    _refilter(d)
+end
+
+// the window's client size: where the list may go
+rule dropdown_window(d Dropdown, w Int, h Int) Dropdown
+    d.win_w = w
+    d.win_h = h
+    _keep_in_view(d)
+end
+
+rule dropdown_focus(d Dropdown, on Bool) Dropdown
+    d.focus = on
+    if not on
+        d = dropdown_close(d)
+    end
+    d
+end
+
+// a new set of items: the selection is dropped and the list closed
+rule dropdown_items(d Dropdown, items [Text]) Dropdown
+    d.items = items
+    d.low = items.map(s => s.lower)
+    d.selected = Absent
+    d = dropdown_close(d)
+    _refilter(d)
+end
+
+rule dropdown_select(d Dropdown, i Int) Dropdown
+    if i >= 0 and i < d.items.len
+        d.selected = Hold(i)
+    else
+        d.selected = Absent
+    end
+    d
+end
+
+rule dropdown_text(d Dropdown) Text
+    when d.selected
+        Hold(i) => d.items[i]
+        Absent => ""
+    end
+end
+
+rule dropdown_close(d Dropdown) Dropdown
+    d.open = false
+    d.pressed = false
+    d.press_row = -1
+    d.armed = false
+    d.grab = false
+    d.at = 0
+    d.top = 0
+    if d.filter != ""
+        d.filter = ""
+        d = _refilter(d)
+    end
+    d
+end
+
+rule _refilter(d Dropdown) Dropdown
+    want = d.filter.lower
+    hits = [Int]()
+    each i from 0..d.low.len
+        if want == "" or d.low[i].contains(want)
+            hits.add(i)
+        end
+    end
+    d.hits = hits
+    d.at = 0
+    d.top = 0
+    d
+end
+
+rule _open(d Dropdown) Dropdown
+    d.open = true
+    d.at = _clamp(d.selected.or(0), 0, _max(0, d.hits.len - 1))
+    d.top = 0
+    _keep_in_view(d)
+end
+
+// how many rows the open list shows: at most MAX_ROWS, fewer when the window is small on both sides of the box
+rule dropdown_rows(d Dropdown) Int
+    row = row_height(d.theme)
+    want = _clamp(d.hits.len, 1, MAX_ROWS)
+    if d.win_h <= 0
+        return want
+    end
+    below = d.win_h - d.box.y - d.box.h
+    space = _max(below, d.box.y)
+    _clamp(space div row, 1, want)
+end
+
+// where the open list is: under the box, or above it when it does not fit under and there is more room above
+rule dropdown_list(d Dropdown) Box
+    row = row_height(d.theme)
+    h = dropdown_rows(d) * row
+    w = d.box.w
+    x = d.box.x
+    y = d.box.y + d.box.h
+    if d.win_w > 0
+        w = _min(w, d.win_w)
+        x = _clamp(x, 0, d.win_w - w)
+    end
+    if d.win_h > 0
+        h = _min(h, d.win_h)
+        below = d.win_h - y
+        want = _clamp(d.hits.len, 1, MAX_ROWS) * row
+        if want > below and d.box.y > below
+            y = d.box.y - h
+        end
+        y = _clamp(y, 0, d.win_h - h)
+    end
+    Box(x, y, w, h)
+end
+
+rule _max_top(d Dropdown) Int
+    _max(0, d.hits.len - dropdown_rows(d))
+end
+
+rule _keep_in_view(d Dropdown) Dropdown
+    rows = dropdown_rows(d)
+    if d.at < d.top
+        d.top = d.at
+    end
+    if d.at >= d.top + rows
+        d.top = d.at - rows + 1
+    end
+    d.top = _clamp(d.top, 0, _max_top(d))
+    d
+end
+
+rule _thumb(d Dropdown) Box
+    l = dropdown_list(d)
+    rows = dropdown_rows(d)
+    th = _min(l.h, _max(8, l.h * rows div _max(1, d.hits.len)))
+    ty = l.y
+    if _max_top(d) > 0
+        ty = l.y + (l.h - th) * d.top div _max_top(d)
+    end
+    Box(l.x + l.w - BAR_W, ty, BAR_W, th)
+end
+
+rule _drag_thumb(d Dropdown, y Int) Dropdown
+    l = dropdown_list(d)
+    th = _thumb(d)
+    if l.h > th.h
+        d.top = _clamp((y - l.y - th.h div 2) * _max_top(d) div (l.h - th.h), 0, _max_top(d))
+    end
+    d
+end
+
+// the position in `hits` under the pointer, -1 for none (the scroll bar is not a row)
+rule _row_at(d Dropdown, x Int, y Int) Int
+    l = dropdown_list(d)
+    if not _inside(l, x, y) or (_max_top(d) > 0 and x >= l.x + l.w - BAR_W)
+        return -1
+    end
+    i = d.top + (y - l.y) div row_height(d.theme)
+    if i >= d.hits.len
+        return -1
+    end
+    i
+end
+
+rule _pick(d Dropdown, pos Int) Dropdown
+    if pos >= 0 and pos < d.hits.len
+        i = d.hits[pos]
+        d.changed = d.selected != Hold(i)
+        d.selected = Hold(i)
+    end
+    dropdown_close(d)
+end
+
+// Feed one event of u.step. Afterwards `used` says the event was the list's (do not give it to anything else) and
+// `changed` that `selected` is new.
+rule dropdown_event(d Dropdown, ev Text, mods Int) Dropdown
+    d.used = false
+    d.changed = false
+    e = _parse(ev, mods)
+    when e.kind
+        "resize" => dropdown_window(d, e.x, e.y)
+        "leave" =>
+            d.hover = false
+            d
+        "move", "drag" =>
+            d.keys = false
+            d.hover = _inside(d.box, e.x, e.y)
+            if d.open
+                d.used = true
+                if d.grab
+                    return _drag_thumb(d, e.y)
+                end
+                row = _row_at(d, e.x, e.y)
+                if row >= 0
+                    d.at = row
+                    d.hover = false
+                end
+            end
+            d
+        "click", "dclick", "rclick" =>
+            d.keys = false
+            _down(d, e)
+        "up" => _up(d, e)
+        "scroll" =>
+            if d.open
+                d.used = true
+                d.top = _clamp(d.top + e.y * SCROLL_STEP, 0, _max_top(d))
+            end
+            d
+        "key" => _key(d, e)
+        "text" =>
+            if not d.focus
+                return d
+            end
+            d.used = true
+            if d.filter == "" and e.text.trim == ""
+                return d
+            end
+            d.keys = true
+            if not d.open
+                d = _open(d)
+            end
+            d.filter = d.filter + e.text
+            _refilter(d)
+        _ => d
+    end
+end
+
+rule _down(d Dropdown, e Ev) Dropdown
+    // the second "click" of a double click comes as "click" and then "dclick": act on "click" only
+    if e.kind == "dclick"
+        d.used = d.open or _inside(d.box, e.x, e.y)
+        return d
+    end
+    if d.open
+        d.used = true
+        l = dropdown_list(d)
+        if e.kind == "click" and _inside(l, e.x, e.y)
+            if _max_top(d) > 0 and e.x >= l.x + l.w - BAR_W
+                d.grab = true
+                return _drag_thumb(d, e.y)
+            end
+            d.press_row = _row_at(d, e.x, e.y)
+            d.armed = d.press_row >= 0
+            return d
+        end
+        return dropdown_close(d)
+    end
+    if e.kind != "click"
+        return d
+    end
+    d.focus = _inside(d.box, e.x, e.y)
+    if d.focus
+        d.used = true
+        d = _open(d)
+        d.pressed = true
+        d.armed = true
+    end
+    d
+end
+
+rule _up(d Dropdown, e Ev) Dropdown
+    armed = d.armed
+    press_row = d.press_row
+    d.used = armed or d.grab or d.pressed
+    d.pressed = false
+    d.press_row = -1
+    d.armed = false
+    d.grab = false
+    if not d.open or not armed
+        return d
+    end
+    row = _row_at(d, e.x, e.y)
+    // a list laid over its own box (tiny window) must not pick on the release of the click that opened it
+    if row >= 0 and (press_row >= 0 or not _inside(d.box, e.x, e.y))
+        return _pick(d, row)
+    end
+    d
+end
+
+rule _key(d Dropdown, e Ev) Dropdown
+    if not d.focus or e.mods >= 2
+        return d
+    end
+    key = e.text
+    d.keys = true
+    if not d.open
+        if key == "ENTER" or key == "SPACE" or key == "DOWN" or key == "UP"
+            d.used = true
+            d = _open(d)
+        end
+        return d
+    end
+    if key == "TAB"
+        return dropdown_close(d)
+    end
+    d.used = true
+    rows = dropdown_rows(d)
+    when key
+        "ESC" => return dropdown_close(d)
+        "ENTER" => return _pick(d, d.at)
+        "UP" => d.at -= 1
+        "DOWN" => d.at += 1
+        "PGUP" => d.at -= rows
+        "PGDN" => d.at += rows
+        "HOME" => d.at = 0
+        "END" => d.at = d.hits.len - 1
+        "BACKSPACE" =>
+            if d.filter != ""
+                d.filter = d.filter[0..d.filter.len - 1]
+                return _refilter(d)
+            end
+        "DELETE" =>
+            d.filter = ""
+            return _refilter(d)
+        _ => return d
+    end
+    d.at = _clamp(d.at, 0, _max(0, d.hits.len - 1))
+    _keep_in_view(d)
+end
+
+// the closed box; while open it shows what has been typed
+rule dropdown_draw(d Dropdown, u ui.Ui) Nothing
+    t = d.theme
+    b = d.box
+    bg = _fill(t, d.hover, d.pressed)
+    u.rect(b.x, b.y, b.w, b.h, bg)
+    inner = Box(b.x, b.y, _max(0, b.w - b.h), b.h)
+    if d.open and d.filter != ""
+        _label(u, inner, b.x + PAD, d.filter + "|", t.fg, bg, t)
+    else if d.open
+        _label(u, inner, b.x + PAD, dropdown_text(d), t.dim, bg, t)
+    else
+        _label(u, inner, b.x + PAD, dropdown_text(d), t.fg, bg, t)
+    end
+    mid = b.x + b.w - b.h div 2
+    top = b.y + b.h div 2 - 2
+    u.line(mid - 4, top, mid, top + 4, 2, t.fg)
+    u.line(mid, top + 4, mid + 4, top, 2, t.fg)
+    if d.focus
+        _frame(u, b, t.focus, 2)
+    else
+        _frame(u, b, t.border, 1)
+    end
+end
+
+// the open list; draw it after everything else so that it lies on top
+rule dropdown_draw_list(d Dropdown, u ui.Ui) Nothing
+    if not d.open
+        return
+    end
+    t = d.theme
+    l = dropdown_list(d)
+    row = row_height(t)
+    u.rect(l.x, l.y, l.w, l.h, t.bg)
+    u.clip(l.x, l.y, l.w, l.h)
+    if d.hits.is_empty
+        _label(u, Box(l.x, l.y, l.w, row), l.x + PAD, "no matches", t.dim, t.bg, t)
+    end
+    each n from 0..dropdown_rows(d)
+        pos = d.top + n
+        if pos >= d.hits.len
+            break
+        end
+        r = Box(l.x, l.y + n * row, l.w, row)
+        bg = _fill(t, pos == d.at, pos == d.press_row)
+        u.rect(r.x, r.y, r.w, r.h, bg)
+        _label(u, r, r.x + PAD, d.items[d.hits[pos]], t.fg, bg, t)
+        if pos == d.at and d.keys
+            _frame(u, Box(r.x + 1, r.y, _max(0, r.w - 2), r.h), t.focus, 1)
+        end
+    end
+    if _max_top(d) > 0
+        th = _thumb(d)
+        u.rect(th.x, l.y, th.w, l.h, t.hover)
+        u.rect(th.x + 2, th.y, th.w - 4, th.h, t.border)
+    end
+    u.unclip()
+    _frame(u, l, t.border, 1)
+end
+
+// ---- menu items ----
+
+rule item(label Text, id Text) Item
+    Item(label, id, "", "", true, false, [Item]())
+end
+
+rule submenu(label Text, items [Item]) Item
+    Item(label, "", "", "", true, false, items)
+end
+
+rule separator() Item
+    Item("", "", "", "", false, true, [Item]())
+end
+
+// "Ctrl+S", "Ctrl+Shift+S", "Alt+F4", "F5", "Delete": shown beside the label and handled by bar_event
+rule with_shortcut(it Item, keys Text) Item
+    it.shortcut = keys
+    it
+end
+
+rule with_tip(it Item, tip Text) Item
+    it.tip = tip
+    it
+end
+
+rule disabled(it Item) Item
+    it.enabled = false
+    it
+end
+
+>> _shortcut_hit("Ctrl+S", _parse("key:CTRL_S", 0))
+>> _shortcut_hit("Ctrl+S", _parse("key:CTRL_S", 1)) == false
+>> _shortcut_hit("Ctrl+Shift+S", _parse("key:CTRL_S", 1))
+>> _shortcut_hit("Ctrl++", _parse("key:CTRL_+", 0))
+>> _shortcut_hit("Del", _parse("key:DELETE", 0))
+>> _shortcut_hit("Ctrl+Enter", _parse("key:CTRL_ENTER", 0))
+>> _shortcut_hit("s", _parse("key:s", 0)) == false
+rule _shortcut_hit(keys Text, e Ev) Bool
+    if keys == "" or e.kind != "key"
+        return false
+    end
+    parts = keys.split("+")
+    name = parts[parts.len - 1]
+    if name == ""
+        name = "+"
+    end
+    want = 0
+    each p from parts[0..parts.len - 1]
+        when p.lower
+            "shift" => want = _with_bit(want, 1)
+            "ctrl" => want = _with_bit(want, 2)
+            "alt" => want = _with_bit(want, 4)
+            _ => _ = 0
+        end
+    end
+    name = name.upper
+    when name
+        "DEL" => name = "DELETE"
+        "INS" => name = "INSERT"
+        "RETURN" => name = "ENTER"
+        "ESCAPE" => name = "ESC"
+        "PAGEUP" => name = "PGUP"
+        "PAGEDOWN" => name = "PGDN"
+        _ => _ = 0
+    end
+    // a bare character is typing, never a shortcut
+    if name.len == 1 and want < 2
+        return false
+    end
+    name == e.text.upper and want == e.mods
+end
+
+rule _find_shortcut(items [Item], e Ev) Text
+    each it from items
+        if not it.enabled
+            continue
+        end
+        if not it.sub.is_empty
+            found = _find_shortcut(it.sub, e)
+            if found != ""
+                return found
+            end
+        else if _shortcut_hit(it.shortcut, e)
+            return it.id
+        end
+    end
+    ""
+end
+
+// ---- menu bar ----
+
+// `items` are the titles of the bar, each usually a submenu. The bar lies along the top of the window.
+rule bar(items [Item], win_w Int, win_h Int, t Theme) Bar
+    Bar(items, t, win_w, win_h, [Int](), [Int](), [Int](), [Int](), -1, -2, -1, 0, false, false, -1, -1, "", false, false)
+end
+
+rule bar_height(m Bar) Int
+    row_height(m.theme)
+end
+
+// true while a menu is open or a title has the keyboard: give bar_event the events first
+rule bar_active(m Bar) Bool
+    not m.opened.is_empty or m.focus >= 0
+end
+
+rule bar_close(m Bar) Bar
+    m.opened = [Int]()
+    m.at = [Int]()
+    m.tops = [Int]()
+    m.widths = [Int]()
+    m.focus = -1
+    m.hover_level = -2
+    m.hover_item = -1
+    m.down = false
+    m
+end
+
+rule _title_box(m Bar, i Int) Box
+    x = 0
+    each k from 0..i
+        x += ui.text_width(m.items[k].label, m.theme.px, false) + 2 * PAD
+    end
+    Box(x, 0, ui.text_width(m.items[i].label, m.theme.px, false) + 2 * PAD, bar_height(m))
+end
+
+rule _title_at(m Bar, x Int, y Int) Int
+    if y < 0 or y >= bar_height(m) or x < 0
+        return -1
+    end
+    left = 0
+    each i from 0..m.items.len
+        left += ui.text_width(m.items[i].label, m.theme.px, false) + 2 * PAD
+        if x < left
+            return i
+        end
+    end
+    -1
+end
+
+// the entries popup `level` (0 = under the bar) shows
+rule _entries(m Bar, level Int) [Item]
+    list = m.items
+    each k from 0..level + 1
+        list = list[m.opened[k]].sub
+    end
+    list
+end
+
+rule _item_h(m Bar, it Item) Int
+    if it.separator
+        return ROW_PAD
+    end
+    row_height(m.theme)
+end
+
+// room for the mark, the label, the shortcut and the submenu arrow
+rule _popup_width(m Bar, list [Item]) Int
+    label = 40
+    keys = 0
+    each it from list
+        label = _max(label, ui.text_width(it.label, m.theme.px, false))
+        if it.shortcut != ""
+            keys = _max(keys, ui.text_width(it.shortcut, m.theme.px, false) + 2 * PAD)
+        end
+    end
+    _min(label + keys + 4 * PAD, _max(1, m.win_w))
+end
+
+// height of all entries, not counted past `limit`
+rule _content_h(m Bar, list [Item], limit Int) Int
+    h = 0
+    each it from list
+        h += _item_h(m, it)
+        if h >= limit
+            return limit
+        end
+    end
+    h
+end
+
+// where popup `level` is. The first hangs under its title; a submenu opens to the right of its row, or to the left when
+// there is no room, and grows upwards when it would leave the window at the bottom.
+rule bar_popup(m Bar, level Int) Box
+    list = _entries(m, level)
+    w = m.widths[level]
+    row = row_height(m.theme)
+    if level == 0
+        y = bar_height(m)
+        room = m.win_h - y
+        if room < row
+            y = _max(0, m.win_h - row)
+            room = _min(row, m.win_h)
+        end
+        h = _content_h(m, list, _max(0, room))
+        x = _clamp(_title_box(m, m.opened[0]).x, 0, _max(0, m.win_w - w))
+        return Box(x, y, w, h)
+    end
+    up = bar_popup(m, level - 1)
+    top = _row_y(m, level - 1, m.opened[level])
+    x = up.x + up.w
+    if x + w > m.win_w
+        x = up.x - w
+    end
+    if x < 0
+        x = _max(0, m.win_w - w)
+    end
+    h = _content_h(m, list, _max(0, m.win_h))
+    y = top
+    if y + h > m.win_h
+        y = top + row - h
+    end
+    Box(x, _clamp(y, 0, _max(0, m.win_h - h)), w, h)
+end
+
+rule _row_y(m Bar, level Int, i Int) Int
+    list = _entries(m, level)
+    y = bar_popup(m, level).y
+    each k from m.tops[level]..i
+        y += _item_h(m, list[k])
+    end
+    y
+end
+
+// the first entry shown when entry `last` is the lowest one in view
+rule _top_for(m Bar, list [Item], last Int, h Int) Int
+    i = last
+    used = _item_h(m, list[last])
+    while i > 0 and used + _item_h(m, list[i - 1]) <= h
+        i -= 1
+        used += _item_h(m, list[i])
+    end
+    i
+end
+
+rule _reveal(m Bar, level Int, i Int) Bar
+    if i < m.tops[level]
+        m.tops[level] = i
+    else
+        h = bar_popup(m, level).h
+        m.tops[level] = _max(m.tops[level], _top_for(m, _entries(m, level), i, h))
+    end
+    m
+end
+
+// the entry of popup `level` under the pointer, -1 for none
+rule _entry_at(m Bar, level Int, x Int, y Int) Int
+    b = bar_popup(m, level)
+    if not _inside(b, x, y)
+        return -1
+    end
+    list = _entries(m, level)
+    top = b.y
+    each i from m.tops[level]..list.len
+        top += _item_h(m, list[i])
+        if y < top
+            return i
+        end
+    end
+    -1
+end
+
+// the deepest popup under the pointer, -1 for none
+rule _level_at(m Bar, x Int, y Int) Int
+    level = m.opened.len - 1
+    while level >= 0
+        if _inside(bar_popup(m, level), x, y)
+            return level
+        end
+        level -= 1
+    end
+    -1
+end
+
+// keeps popups 0..level and drops the ones after it
+rule _cut(m Bar, level Int) Bar
+    m.opened = m.opened[0..level + 1]
+    m.at = m.at[0..level + 1]
+    m.tops = m.tops[0..level + 1]
+    m.widths = m.widths[0..level + 1]
+    m
+end
+
+rule _push(m Bar, i Int) Bar
+    m.opened.add(i)
+    m.at.add(-1)
+    m.tops.add(0)
+    list = _entries(m, m.opened.len - 1)
+    m.widths.add(_popup_width(m, list))
+    m
+end
+
+// a title with no submenu is a command of its own
+rule _command_title(m Bar, i Int) Bool
+    m.items[i].enabled and m.items[i].sub.is_empty and m.items[i].id != ""
+end
+
+rule _run_title(m Bar, i Int) Bar
+    id = m.items[i].id
+    m = bar_close(m)
+    m.chosen = id
+    m.used = true
+    m
+end
+
+rule _open_title(m Bar, i Int) Bar
+    if not m.items[i].enabled or m.items[i].sub.is_empty
+        return m
+    end
+    down = m.down
+    m = bar_close(m)
+    m.down = down
+    m = _push(m, i)
+    m.focus = i
+    m
+end
+
+rule _usable(it Item) Bool
+    it.enabled and not it.separator
+end
+
+// the next entry the keyboard can stand on, from `from` in direction `step`, going round; -1 when there is none
+rule _next(list [Item], start Int, step Int) Int
+    i = start
+    each n from 0..list.len
+        i = (i + step + list.len) % list.len
+        if _usable(list[i])
+            return i
+        end
+    end
+    -1
+end
+
+rule _stand(m Bar, level Int, i Int, now Int) Bar
+    m.at[level] = i
+    m.keys = true
+    m.hover_level = level
+    m.hover_item = i
+    m.hover_since = now
+    if i >= 0
+        m = _reveal(m, level, i)
+    end
+    m
+end
+
+// open the submenu at entry `i` of popup `level` and stand on its first entry
+rule _into(m Bar, level Int, i Int, now Int) Bar
+    m = _cut(m, level)
+    m.at[level] = i
+    m = _push(m, i)
+    list = _entries(m, level + 1)
+    _stand(m, level + 1, _next(list, -1, 1), now)
+end
+
+rule _choose(m Bar, level Int, i Int, now Int) Bar
+    it = _entries(m, level)[i]
+    if not _usable(it)
+        return m
+    end
+    if not it.sub.is_empty
+        return _into(m, level, i, now)
+    end
+    m = bar_close(m)
+    m.chosen = it.id
+    m
+end
+
+rule _side(m Bar, step Int, open Bool, now Int) Bar
+    n = m.items.len
+    at = m.focus
+    each tries from 0..n
+        at = (at + step + n) % n
+        if m.items[at].enabled
+            break
+        end
+    end
+    if not open
+        m.focus = at
+        m.hover_level = -1
+        m.hover_item = at
+        m.hover_since = now
+        return m
+    end
+    m = _open_title(m, at)
+    if m.opened.is_empty
+        m.focus = at
+        return m
+    end
+    _stand(m, 0, _next(_entries(m, 0), -1, 1), now)
+end
+
+// Feed one event of u.step. `mods` is u.mods(), `now` sys.clock.now_ms. Afterwards `chosen` is the id of the entry that
+// was picked by pointer, keys or shortcut ("" for none) and `used` says the event was the menu's.
+rule bar_event(m Bar, ev Text, mods Int, now Int) Bar
+    m.chosen = ""
+    m.used = false
+    e = _parse(ev, mods)
+    when e.kind
+        "resize" =>
+            m.win_w = e.x
+            m.win_h = e.y
+            _resized(m)
+        "leave" =>
+            m.hover_level = -2
+            m
+        "move", "drag" => _move(m, e, now)
+        "click", "rclick", "dclick" => _press(m, e, now)
+        "up" => _release(m, e, now)
+        "scroll" => _wheel(m, e)
+        "key" =>
+            m = _bar_key(m, e, now)
+            m.space = m.used and e.text == "SPACE"
+            m
+        "text" =>
+            m.used = bar_active(m) or m.space and e.text == " "
+            m.space = false
+            m
+        _ => m
+    end
+end
+
+rule _resized(m Bar) Bar
+    each level from 0..m.opened.len
+        m.widths[level] = _popup_width(m, _entries(m, level))
+    end
+    each level from 0..m.opened.len
+        m.tops[level] = 0
+        if m.at[level] >= 0
+            m = _reveal(m, level, m.at[level])
+        end
+    end
+    m
+end
+
+rule _hover(m Bar, level Int, i Int, now Int) Bar
+    if m.hover_level != level or m.hover_item != i
+        m.hover_level = level
+        m.hover_item = i
+        m.hover_since = now
+    end
+    m
+end
+
+rule _move(m Bar, e Ev, now Int) Bar
+    m.px = e.x
+    m.py = e.y
+    m.keys = false
+    title = _title_at(m, e.x, e.y)
+    level = _level_at(m, e.x, e.y)
+    m.used = bar_active(m)
+    if level >= 0
+        i = _entry_at(m, level, e.x, e.y)
+        m = _hover(m, level, i, now)
+        if i < 0
+            return m
+        end
+        it = _entries(m, level)[i]
+        // staying on the row of an open submenu leaves it as it is
+        if level + 1 < m.opened.len and m.opened[level + 1] == i
+            m.at[level] = i
+            return m
+        end
+        m = _cut(m, level)
+        if not _usable(it)
+            m.at[level] = -1
+            return m
+        end
+        m.at[level] = i
+        if not it.sub.is_empty
+            m = _push(m, i)
+        end
+        return m
+    end
+    if title >= 0
+        // with no menu open the move is not used: a widget under the pointer before must see it leave
+        m = _hover(m, -1, title, now)
+        if not m.opened.is_empty and m.opened[0] != title
+            m = _open_title(m, title)
+            m = _hover(m, -1, title, now)
+        end
+        return m
+    end
+    m.hover_level = -2
+    m
+end
+
+rule _press(m Bar, e Ev, now Int) Bar
+    title = _title_at(m, e.x, e.y)
+    level = _level_at(m, e.x, e.y)
+    inside = level >= 0 or e.y >= 0 and e.y < bar_height(m)
+    if e.kind != "click"
+        // a press of another button or the second half of a double click: outside closes, inside changes nothing
+        m.used = inside or bar_active(m)
+        if e.kind == "rclick" and not inside
+            m = bar_close(m)
+        end
+        return m
+    end
+    m.px = e.x
+    m.py = e.y
+    m.keys = false
+    // a popup laid over the bar (tiny window) is on top of it
+    if level >= 0
+        m.used = true
+        m.down = true
+        return _move_kept(m, e, now)
+    end
+    if title >= 0
+        m.used = true
+        if _command_title(m, title)
+            return _run_title(m, title)
+        end
+        if not m.opened.is_empty and m.opened[0] == title
+            return bar_close(m)
+        end
+        m.down = true
+        m = _open_title(m, title)
+        return _hover(m, -1, title, now)
+    end
+    m.used = bar_active(m) or inside
+    bar_close(m)
+end
+
+rule _move_kept(m Bar, e Ev, now Int) Bar
+    m = _move(m, e, now)
+    m.down = true
+    m.used = true
+    m
+end
+
+rule _release(m Bar, e Ev, now Int) Bar
+    down = m.down
+    m.down = false
+    m.used = down or bar_active(m)
+    level = _level_at(m, e.x, e.y)
+    if not down or level < 0
+        return m
+    end
+    i = _entry_at(m, level, e.x, e.y)
+    if i < 0
+        return m
+    end
+    it = _entries(m, level)[i]
+    if _usable(it) and it.sub.is_empty
+        m = bar_close(m)
+        m.chosen = it.id
+    end
+    m
+end
+
+rule _wheel(m Bar, e Ev) Bar
+    if m.opened.is_empty
+        return m
+    end
+    m.used = true
+    level = _level_at(m, m.px, m.py)
+    if level < 0
+        level = m.opened.len - 1
+    end
+    m = _cut(m, level)
+    list = _entries(m, level)
+    last = _top_for(m, list, list.len - 1, bar_popup(m, level).h)
+    m.tops[level] = _clamp(m.tops[level] + e.y * SCROLL_STEP, 0, last)
+    m
+end
+
+rule _bar_key(m Bar, e Ev, now Int) Bar
+    key = e.text
+    if bar_active(m) and e.mods < 2
+        return _navigate(m, key, now)
+    end
+    found = _find_shortcut(m.items, e)
+    if found != ""
+        m = bar_close(m)
+        m.chosen = found
+        m.used = true
+        return m
+    end
+    if key == "F10" and e.mods == 0 and not m.items.is_empty
+        m.used = true
+        m.keys = true
+        m.focus = -1
+        return _side(m, 1, false, now)
+    end
+    // Alt and the first letter of a title opens it
+    if e.mods == 4 and key.len == 1
+        each i from 0..m.items.len
+            it = m.items[i]
+            if it.enabled and not it.sub.is_empty and it.label.upper.starts_with(key.upper)
+                m.used = true
+                m = _open_title(m, i)
+                return _stand(m, 0, _next(_entries(m, 0), -1, 1), now)
+            end
+        end
+    end
+    m.used = bar_active(m)
+    m
+end
+
+rule _navigate(m Bar, key Text, now Int) Bar
+    m.used = true
+    m.keys = true
+    if key == "TAB" or key == "SHIFT_TAB" or key == "F10"
+        m = bar_close(m)
+        m.used = key == "F10"
+        return m
+    end
+    if m.opened.is_empty
+        when key
+            "LEFT" => return _side(m, -1, false, now)
+            "RIGHT" => return _side(m, 1, false, now)
+            "ESC" => return _closed(m)
+            "DOWN", "ENTER", "SPACE" =>
+                if _command_title(m, m.focus)
+                    return _run_title(m, m.focus)
+                end
+                m = _open_title(m, m.focus)
+                if m.opened.is_empty
+                    return m
+                end
+                return _stand(m, 0, _next(_entries(m, 0), -1, 1), now)
+            _ => return m
+        end
+    end
+    level = m.opened.len - 1
+    list = _entries(m, level)
+    i = m.at[level]
+    when key
+        "DOWN" => return _stand(m, level, _next(list, i, 1), now)
+        "UP" =>
+            if i < 0
+                return _stand(m, level, _next(list, 0, -1), now)
+            end
+            return _stand(m, level, _next(list, i, -1), now)
+        "HOME" => return _stand(m, level, _next(list, -1, 1), now)
+        "END" => return _stand(m, level, _next(list, 0, -1), now)
+        "RIGHT" =>
+            if i >= 0 and not list[i].sub.is_empty
+                return _into(m, level, i, now)
+            end
+            return _side(m, 1, true, now)
+        "LEFT" =>
+            if level > 0
+                m = _cut(m, level - 1)
+                return _stand(m, level - 1, m.at[level - 1], now)
+            end
+            return _side(m, -1, true, now)
+        "ENTER", "SPACE" =>
+            if i >= 0
+                return _choose(m, level, i, now)
+            end
+        "ESC" =>
+            if level > 0
+                m = _cut(m, level - 1)
+                return _stand(m, level - 1, m.at[level - 1], now)
+            end
+            title = m.focus
+            m = bar_close(m)
+            m.used = true
+            m.focus = title
+        _ => _ = 0
+    end
+    m
+end
+
+rule _closed(m Bar) Bar
+    m = bar_close(m)
+    m.used = true
+    m
+end
+
+// the tooltip to show at `now`, "" for none
+rule bar_tip(m Bar, now Int) Text
+    if m.hover_level < -1 or m.hover_item < 0 or m.down or now - m.hover_since < TIP_MS
+        return ""
+    end
+    if m.hover_level == -1
+        return m.items[m.hover_item].tip
+    end
+    if m.hover_level >= m.opened.len
+        return ""
+    end
+    _entries(m, m.hover_level)[m.hover_item].tip
+end
+
+// the bar itself; draw it with the rest of the window
+rule bar_draw(m Bar, u ui.Ui) Nothing
+    t = m.theme
+    h = bar_height(m)
+    u.rect(0, 0, m.win_w, h, t.bg)
+    u.rect(0, h - 1, m.win_w, 1, t.border)
+    each i from 0..m.items.len
+        b = _title_box(m, i)
+        if b.x >= m.win_w
+            break
+        end
+        it = m.items[i]
+        open = not m.opened.is_empty and m.opened[0] == i
+        hover = it.enabled and (m.hover_level == -1 and m.hover_item == i or m.focus == i)
+        bg = _fill(t, hover, open)
+        u.rect(b.x, b.y, b.w, b.h - 1, bg)
+        fg = t.fg
+        if not it.enabled
+            fg = t.dim
+        end
+        _label(u, b, b.x + PAD, it.label, fg, bg, t)
+        if m.focus == i and m.opened.is_empty
+            _frame(u, b, t.focus, 2)
+        end
+    end
+end
+
+// open menus and the tooltip; draw them after everything else so that they lie on top
+rule bar_draw_popups(m Bar, u ui.Ui, now Int) Nothing
+    each level from 0..m.opened.len
+        _draw_popup(m, u, level)
+    end
+    tip = bar_tip(m, now)
+    if tip != ""
+        _draw_tip(m, u, tip)
+    end
+end
+
+rule _draw_popup(m Bar, u ui.Ui, level Int) Nothing
+    t = m.theme
+    b = bar_popup(m, level)
+    list = _entries(m, level)
+    u.rect(b.x, b.y, b.w, b.h, t.bg)
+    y = b.y
+    i = m.tops[level]
+    while i < list.len and y < b.y + b.h
+        it = list[i]
+        h = _min(_item_h(m, it), b.y + b.h - y)
+        r = Box(b.x, y, b.w, h)
+        if it.separator
+            u.rect(r.x + PAD, r.y + h div 2, _max(0, r.w - 2 * PAD), 1, t.border)
+        else
+            on = m.at[level] == i
+            bg = _fill(t, on, on and m.down)
+            u.rect(r.x, r.y, r.w, r.h, bg)
+            fg = t.fg
+            if not it.enabled
+                fg = t.dim
+            end
+            _label(u, r, r.x + PAD, it.label, fg, bg, t)
+            if it.shortcut != ""
+                _label(u, r, r.x + r.w - 2 * PAD - ui.text_width(it.shortcut, t.px, false), it.shortcut, t.dim, bg, t)
+            end
+            if not it.sub.is_empty
+                ax = r.x + r.w - PAD
+                ay = r.y + h div 2
+                u.line(ax - 2, ay - 4, ax + 2, ay, 2, fg)
+                u.line(ax + 2, ay, ax - 2, ay + 4, 2, fg)
+            end
+            if on and m.keys
+                _frame(u, Box(r.x + 1, r.y, _max(0, r.w - 2), r.h), t.focus, 1)
+            end
+        end
+        y += h
+        i += 1
+    end
+    // a mark where there is more to scroll to
+    if m.tops[level] > 0
+        u.rect(b.x + b.w div 2 - 8, b.y, 16, 2, t.focus)
+    end
+    if i < list.len
+        u.rect(b.x + b.w div 2 - 8, b.y + b.h - 2, 16, 2, t.focus)
+    end
+    _frame(u, b, t.border, 1)
+end
+
+rule bar_tip_box(m Bar, tip Text) Box
+    w = _min(ui.text_width(tip, m.theme.px, false) + 2 * PAD, _max(1, m.win_w))
+    h = _min(row_height(m.theme), _max(1, m.win_h))
+    ax = m.px
+    ay = m.py + 20
+    if m.keys or m.px < 0
+        if m.hover_level < 0
+            ax = _title_box(m, m.hover_item).x
+            ay = bar_height(m)
+        else
+            p = bar_popup(m, m.hover_level)
+            ax = p.x + PAD
+            ay = _row_y(m, m.hover_level, m.hover_item) + row_height(m.theme)
+        end
+    end
+    if ay + h > m.win_h
+        ay -= h + row_height(m.theme)
+    end
+    Box(_clamp(ax, 0, _max(0, m.win_w - w)), _clamp(ay, 0, _max(0, m.win_h - h)), w, h)
+end
+
+rule _draw_tip(m Bar, u ui.Ui, tip Text) Nothing
+    t = m.theme
+    b = bar_tip_box(m, tip)
+    u.rect(b.x, b.y, b.w, b.h, t.tip_bg)
+    _label(u, b, b.x + PAD, tip, t.fg, t.tip_bg, t)
+    _frame(u, b, t.border, 1)
+end

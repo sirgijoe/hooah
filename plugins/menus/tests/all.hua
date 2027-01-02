@@ -1,0 +1,465 @@
+// menus: the drop-down list and the menu bar, driven by events through the fake ui.
+use menus
+use ui
+
+rule _t() menus.Theme
+    menus.theme(14)
+end
+
+rule _row() Int
+    menus.row_height(_t())
+end
+
+rule _names(n Int) [Text]
+    out = [Text]()
+    each i from 0..n
+        out.add(f"item {i}")
+    end
+    out
+end
+
+rule _drop(n Int, y Int, win_w Int, win_h Int) menus.Dropdown
+    d = menus.dropdown(_names(n), 10, y, 200, _t())
+    menus.dropdown_window(d, win_w, win_h)
+end
+
+rule _focused(n Int) menus.Dropdown
+    menus.dropdown_focus(_drop(n, 10, 640, 480), true)
+end
+
+// feeds events separated by "|"
+rule _feed(d menus.Dropdown, evs Text) menus.Dropdown
+    each e from evs.split("|")
+        d = menus.dropdown_event(d, e, 0)
+    end
+    d
+end
+
+rule _say(d menus.Dropdown) Text
+    f"{d.open} {d.selected.or(-1)} {d.at} {d.top} {d.filter}"
+end
+
+// ---- drop-down: keys ----
+
+>> _say(_feed(_focused(20), "key:ENTER")) == "true -1 0 0 "
+>> _say(_feed(_focused(20), "key:ENTER|key:DOWN|key:DOWN|key:ENTER")) == "false 2 0 0 "
+>> _say(_feed(_focused(20), "key:DOWN|key:END")) == "true -1 19 12 "
+>> _say(_feed(_focused(20), "key:DOWN|key:END|key:HOME")) == "true -1 0 0 "
+>> _say(_feed(_focused(20), "key:DOWN|key:PGDN")) == "true -1 8 1 "
+>> _say(_feed(_focused(20), "key:DOWN|key:DOWN|key:ESC")) == "false -1 0 0 "
+>> _say(_feed(_focused(20), "key:DOWN|key:UP")) == "true -1 0 0 "
+>> _feed(_focused(20), "key:DOWN|key:ENTER").changed
+>> _feed(_focused(20), "key:DOWN|key:ENTER|key:DOWN|key:ENTER").changed == false
+>> _feed(_focused(3), "key:TAB").used == false
+>> _feed(_focused(3), "key:DOWN|key:TAB").used == false
+>> _feed(_focused(3), "key:DOWN|key:TAB").open == false
+>> _feed(_drop(3, 10, 640, 480), "key:ENTER").open == false
+
+// ---- drop-down: typing ----
+
+>> _say(_feed(_focused(20), "key:SPACE|text: ")) == "true -1 0 0 "
+>> _say(_feed(_focused(20), "text:1|text:9")) == "true -1 0 0 19"
+>> _feed(_focused(20), "text:1|text:9").hits == [19]
+>> _feed(_focused(20), "text:1").hits.len == 11
+>> _feed(_focused(20), "text:1|text:9|key:BACKSPACE").hits.len == 11
+>> _say(_feed(_focused(20), "text:ITEM 7|key:ENTER")) == "false 7 0 0 "
+>> _say(_feed(_focused(20), "text:zz|key:DOWN|key:ENTER")) == "false -1 0 0 "
+>> _feed(_focused(20), "paste:item |paste:12").hits == [12]
+>> _feed(_focused(20), "text:1|key:DELETE").hits.len == 20
+
+// ---- drop-down: empty and huge ----
+
+>> _say(_feed(_focused(0), "key:ENTER|key:DOWN|key:END|key:PGDN|scroll:5|key:ENTER")) == "false -1 0 0 "
+>> menus.dropdown_rows(_focused(0)) == 1
+>> _say(_feed(_focused(5000), "key:ENTER|key:END|key:ENTER")) == "false 4999 0 0 "
+>> _feed(_focused(5000), "text:499").hits.len == 15
+>> _say(_feed(_focused(5000), "key:ENTER|scroll:100000")) == "true -1 0 4992 "
+>> _say(_feed(_focused(5000), "key:ENTER|scroll:100000|scroll:-100000")) == "true -1 0 0 "
+
+rule _reopen() Text
+    d = menus.dropdown_select(_focused(100), 60)
+    d = _feed(d, "key:ENTER")
+    f"{d.at} {d.top}"
+end
+
+>> _reopen() == "60 53"
+
+// ---- drop-down: mouse ----
+
+rule _click(d menus.Dropdown, x Int, y Int) menus.Dropdown
+    d = menus.dropdown_event(d, f"click:{x},{y}", 0)
+    menus.dropdown_event(d, f"up:{x},{y}", 0)
+end
+
+rule _row_y(d menus.Dropdown, n Int) Int
+    menus.dropdown_list(d).y + n * _row() + 2
+end
+
+rule _mouse_pick() Text
+    d = _click(_drop(20, 10, 640, 480), 20, 15)
+    a = f"{d.open} {d.focus}"
+    d = _click(d, 30, _row_y(d, 3))
+    f"{a} {_say(d)} {d.used}"
+end
+
+>> _mouse_pick() == "true true false 3 0 0  true"
+
+// press on the box, drag to a row, release
+rule _drag_pick() Int
+    d = menus.dropdown_event(_drop(20, 10, 640, 480), "click:20,15", 0)
+    y = _row_y(d, 2)
+    d = _feed(d, f"drag:30,{y}|up:30,{y}")
+    d.selected.or(-1)
+end
+
+>> _drag_pick() == 2
+
+rule _outside() Text
+    d = _click(_drop(20, 10, 640, 480), 20, 15)
+    d = menus.dropdown_event(d, "click:600,400", 0)
+    f"{d.open} {d.used} {d.selected.or(-1)}"
+end
+
+>> _outside() == "false true -1"
+>> _click(_click(_drop(20, 10, 640, 480), 20, 15), 20, 15).open == false
+>> _click(_drop(20, 10, 640, 480), 600, 400).used == false
+
+rule _scrollbar() Text
+    d = _click(_drop(1000, 10, 640, 480), 20, 15)
+    l = menus.dropdown_list(d)
+    x = l.x + l.w - 3
+    d = _feed(d, f"click:{x},{l.y + l.h - 1}")
+    a = d.top
+    d = _feed(d, f"drag:{x},-50")
+    b = d.top
+    d = _feed(d, f"up:{x},-50")
+    f"{a} {b} {d.open} {d.selected.or(-1)}"
+end
+
+>> _scrollbar() == "992 0 true -1"
+
+// ---- drop-down: placement ----
+
+rule _place(n Int, y Int, win_w Int, win_h Int) Text
+    d = _drop(n, y, win_w, win_h)
+    l = menus.dropdown_list(d)
+    inside = l.x >= 0 and l.y >= 0 and l.x + l.w <= win_w and l.y + l.h <= win_h
+    f"{l.y < y} {inside} {menus.dropdown_rows(d)}"
+end
+
+>> _place(20, 10, 640, 480) == "false true 8"
+>> _place(20, 440, 640, 480) == "true true 8"
+>> _place(2, 10, 640, 480) == "false true 2"
+>> _place(20, 10, 100, 60) == "false true 1"
+>> _place(20, 0, 5, 5) == "false true 1"
+>> _place(20, 300, 0, 0).starts_with("false")
+
+// a window too small for a row above or below: the list lies over the box and the opening click does not pick
+rule _tiny() Text
+    d = _click(_drop(20, 0, 300, 24), 20, 5)
+    a = f"{d.open} {d.selected.or(-1)}"
+    d = _click(d, 30, 5)
+    f"{a} {d.open} {d.selected.or(-1)}"
+end
+
+>> _tiny() == "true -1 false 0"
+
+// ---- drop-down: what is drawn ----
+
+rule _pixels() Text
+    t = _t()
+    u = ui.fake([0, 0, 640, 480])
+    d = _drop(20, 10, 640, 480)
+    menus.dropdown_draw(d, u)
+    plain = u.fake_pixel(10, 10) == t.border and u.fake_pixel(150, 13) == t.bg
+    d = _feed(d, "move:20,15")
+    menus.dropdown_draw(d, u)
+    hover = u.fake_pixel(150, 13) == t.hover
+    d = menus.dropdown_event(d, "click:20,15", 0)
+    menus.dropdown_draw(d, u)
+    press = u.fake_pixel(150, 13) == t.press
+    focus = u.fake_pixel(11, 11) == t.focus
+    menus.dropdown_draw_list(d, u)
+    l = menus.dropdown_list(d)
+    at = u.fake_pixel(150, l.y + 3) == t.hover
+    y = _row_y(d, 2)
+    d = _feed(d, f"up:20,15|click:30,{y}")
+    menus.dropdown_draw_list(d, u)
+    held = u.fake_pixel(150, y + 1) == t.press
+    f"{plain} {hover} {press} {focus} {at} {held}"
+end
+
+>> _pixels() == "true true true true true true"
+
+// ---- menu bar ----
+
+rule _items() [menus.Item]
+    recent = menus.submenu("Recent", [menus.item("one.txt", "r1"), menus.item("two.txt", "r2")])
+    save = menus.with_shortcut(menus.item("Save", "save"), "Ctrl+S")
+    save_as = menus.with_shortcut(menus.item("Save as", "saveas"), "Ctrl+Shift+S")
+    print = menus.disabled(menus.with_tip(menus.with_shortcut(menus.item("Print", "print"), "Ctrl+P"), "No printer"))
+    file = menus.submenu("File", [menus.item("New", "new"), recent, menus.separator(), save, save_as, print, menus.with_shortcut(menus.item("Quit", "quit"), "F12")])
+    edit = menus.submenu("Edit", [menus.with_shortcut(menus.item("Delete", "del"), "Del")])
+    [menus.with_tip(file, "Files"), edit, menus.disabled(menus.submenu("Off", [menus.item("x", "x")]))]
+end
+
+rule _bar(win_w Int, win_h Int) menus.Bar
+    menus.bar(_items(), win_w, win_h, _t())
+end
+
+rule _send(m menus.Bar, evs Text) menus.Bar
+    each e from evs.split("|")
+        m = menus.bar_event(m, e, 0, 1000)
+    end
+    m
+end
+
+rule _where(m menus.Bar) Text
+    o = m.opened.map(i => Text(i)).join(".")
+    a = m.at.map(i => Text(i)).join(".")
+    f"{o} {a} {m.focus}"
+end
+
+rule _second_x() Int
+    ui.text_width("File", 14, false) + 25
+end
+
+// ---- menu bar: keys ----
+
+>> _where(_send(_bar(640, 480), "key:F10")) == "  0"
+>> _where(_send(_bar(640, 480), "key:F10|key:RIGHT")) == "  1"
+>> _where(_send(_bar(640, 480), "key:F10|key:RIGHT|key:RIGHT")) == "  0"
+>> _where(_send(_bar(640, 480), "key:F10|key:LEFT")) == "  1"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN")) == "0 0 0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:DOWN")) == "0 1 0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:DOWN|key:DOWN")) == "0 3 0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:UP")) == "0 6 0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:END|key:UP")) == "0 4 0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:DOWN|key:RIGHT")) == "0.1 1.0 0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:DOWN|key:ENTER|key:LEFT")) == "0 1 0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:DOWN|key:ENTER|key:ESC")) == "0 1 0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:ESC")) == "  0"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:ESC|key:ESC")) == "  -1"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:RIGHT")) == "1 0 1"
+>> _where(_send(_bar(640, 480), "key:F10|key:DOWN|key:TAB")) == "  -1"
+>> _send(_bar(640, 480), "key:F10|key:DOWN|key:ENTER").chosen == "new"
+>> _send(_bar(640, 480), "key:F10|key:DOWN|key:DOWN|key:RIGHT|key:DOWN|key:SPACE").chosen == "r2"
+>> _send(_bar(640, 480), "key:F10|key:DOWN|key:ENTER|key:ENTER").chosen == ""
+>> _send(_bar(640, 480), "key:ALT_E").opened == [1]
+>> _send(_bar(640, 480), "key:ALT_O").used == false
+>> _send(_bar(640, 480), "key:DOWN").used == false
+>> _send(_bar(640, 480), "text:a").used == false
+>> _send(_bar(640, 480), "key:F10|text:a").used
+
+// ---- menu bar: shortcuts ----
+
+>> _send(_bar(640, 480), "key:CTRL_S").chosen == "save"
+>> menus.bar_event(_bar(640, 480), "key:CTRL_S", 3, 0).chosen == "saveas"
+>> _send(_bar(640, 480), "key:DELETE").chosen == "del"
+>> _send(_bar(640, 480), "key:F12").chosen == "quit"
+>> _send(_bar(640, 480), "key:CTRL_P").chosen == ""
+>> _send(_bar(640, 480), "key:CTRL_P").used == false
+>> _send(_bar(640, 480), "key:F10|key:DOWN|key:CTRL_S").chosen == "save"
+>> _send(_bar(640, 480), "key:F10|key:DOWN|key:CTRL_S").opened == [Int]()
+>> _send(_bar(640, 480), "w1:key:CTRL_S").chosen == ""
+
+// ---- menu bar: mouse ----
+
+rule _open_file(win_w Int, win_h Int) menus.Bar
+    _send(_bar(win_w, win_h), "click:5,5|up:5,5")
+end
+
+// the middle of entry `i` of popup `level`; File's entry 2 is a separator (8 pixels)
+rule _entry(m menus.Bar, level Int, i Int) Text
+    p = menus.bar_popup(m, level)
+    y = p.y + i * _row() + 5
+    if level == 0 and i > 2
+        y = p.y + (i - 1) * _row() + 8 + 5
+    end
+    f"{p.x + 5},{y}"
+end
+
+rule _pick(i Int) Text
+    m = _open_file(640, 480)
+    at = _entry(m, 0, i)
+    m = _send(m, f"move:{at}|click:{at}|up:{at}")
+    f"{m.chosen} {m.opened.len} {m.used}"
+end
+
+>> _pick(0) == "new 0 true"
+>> _pick(3) == "save 0 true"
+>> _pick(5) == " 1 true"
+>> _pick(1) == " 2 true"
+
+rule _sub_pick() Text
+    m = _open_file(640, 480)
+    m = _send(m, f"move:{_entry(m, 0, 1)}")
+    at = _entry(m, 1, 1)
+    m = _send(m, f"move:{at}|click:{at}|up:{at}")
+    m.chosen
+end
+
+>> _sub_pick() == "r2"
+
+// press on a title, drag into the menu, release
+rule _drag() Text
+    m = _send(_bar(640, 480), "click:5,5")
+    at = _entry(m, 0, 3)
+    _send(m, f"drag:{at}|up:{at}").chosen
+end
+
+>> _drag() == "save"
+>> _where(_open_file(640, 480)) == "0 -1 0"
+>> _where(_send(_open_file(640, 480), "click:5,5")) == "  -1"
+>> _where(_send(_open_file(640, 480), "move:" + Text(_second_x()) + ",5")) == "1 -1 1"
+>> _where(_send(_open_file(640, 480), "click:600,400")) == "  -1"
+>> _send(_open_file(640, 480), "click:600,400").used
+>> _where(_send(_open_file(640, 480), "rclick:600,400")) == "  -1"
+>> _send(_bar(640, 480), "click:600,400").used == false
+>> _send(_bar(640, 480), "click:600,5").used
+
+// a title without a submenu is a command
+rule _help() menus.Bar
+    menus.bar([menus.item("Help", "help")], 300, 200, _t())
+end
+
+>> _send(_help(), "click:5,5").chosen == "help"
+>> _send(_help(), "key:F10|key:ENTER").chosen == "help"
+
+// the space that Space also types stays with the menu or the list
+>> _send(_bar(640, 480), "key:F10|key:DOWN|key:SPACE|text: ").used
+>> _send(_bar(640, 480), "text: ").used == false
+>> _feed(_focused(3), "key:SPACE|text: ").used
+
+// the focus frame marks keyboard use only
+rule _frame_of(ev Text) Bool
+    d = _feed(_focused(5), "key:DOWN|" + ev)
+    u = ui.fake([0, 0, 640, 480])
+    menus.dropdown_draw_list(d, u)
+    l = menus.dropdown_list(d)
+    u.fake_pixel(l.x + 1, _row_y(d, d.at) + 2) == _t().focus
+end
+
+>> _frame_of("key:DOWN")
+>> _frame_of("move:30,60") == false
+
+// passing over a title with nothing open leaves the event to the rest of the window
+>> _send(_bar(640, 480), "move:5,5").used == false
+>> _send(_open_file(640, 480), "move:5,5").used
+
+// ---- menu bar: tooltips ----
+
+rule _tip(ev Text, now Int) Text
+    m = _open_file(640, 480)
+    at = _entry(m, 0, 5)
+    m = menus.bar_event(m, ev.replace("PRINT", at), 0, 1000)
+    menus.bar_tip(m, now)
+end
+
+>> _tip("move:PRINT", 1499) == ""
+>> _tip("move:PRINT", 1500) == "No printer"
+>> _tip("click:PRINT", 5000) == ""
+>> menus.bar_tip(menus.bar_event(_bar(640, 480), "move:5,5", 0, 0), 500) == "Files"
+>> menus.bar_tip(menus.bar_event(menus.bar_event(_bar(640, 480), "move:5,5", 0, 0), "leave", 0, 10), 900) == ""
+
+rule _tip_inside(w Int, h Int) Bool
+    m = menus.bar_event(_bar(w, h), f"move:{w - 1},{h - 1}", 0, 0)
+    b = menus.bar_tip_box(m, "a rather long tooltip that will not fit")
+    b.x >= 0 and b.y >= 0 and b.x + b.w <= w and b.y + b.h <= h
+end
+
+>> _tip_inside(640, 480)
+>> _tip_inside(30, 10)
+
+// ---- menu bar: placement, small windows, many entries ----
+
+rule _fits(m menus.Bar) Bool
+    ok = true
+    each level from 0..m.opened.len
+        p = menus.bar_popup(m, level)
+        if p.x < 0 or p.y < 0 or p.x + p.w > m.win_w or p.y + p.h > m.win_h
+            ok = false
+        end
+    end
+    ok
+end
+
+rule _sub(w Int, h Int) menus.Bar
+    _send(_bar(w, h), "key:F10|key:DOWN|key:DOWN|key:RIGHT")
+end
+
+>> _fits(_sub(640, 480))
+>> menus.bar_popup(_sub(640, 480), 1).x > menus.bar_popup(_sub(640, 480), 0).x
+>> _fits(_sub(150, 480))
+>> _fits(_sub(60, 40))
+>> _fits(_sub(1, 1))
+>> _fits(_send(_sub(640, 480), "resize:100,50"))
+>> _send(_sub(1, 1), "key:DOWN|key:ENTER").chosen == "r2"
+
+// a submenu opened low in the window grows upwards
+rule _upward() Bool
+    subs = [menus.item("a", "a"), menus.item("b", "b"), menus.item("c", "c"), menus.item("d", "d")]
+    top = [menus.item("1", "1"), menus.item("2", "2"), menus.item("3", "3"), menus.submenu("more", subs)]
+    h = 6 * _row()
+    m = menus.bar([menus.submenu("M", top)], 640, h, _t())
+    m = _send(m, "key:F10|key:DOWN|key:END|key:RIGHT")
+    p = menus.bar_popup(m, 1)
+    row = menus.bar_popup(m, 0).y + 3 * _row()
+    p.y < row and p.y + p.h == row + _row() and _fits(m)
+end
+
+>> _upward()
+
+rule _long(n Int) menus.Bar
+    list = [menus.Item]()
+    each i from 0..n
+        list.add(menus.item(f"entry {i}", f"e{i}"))
+    end
+    menus.bar([menus.submenu("Long", list)], 300, 200, _t())
+end
+
+>> _send(_long(3000), "key:F10|key:DOWN|key:END|key:ENTER").chosen == "e2999"
+>> _send(_long(3000), "key:F10|key:DOWN|key:END|key:HOME").tops == [0]
+>> _send(_long(3000), "key:F10|key:DOWN|key:END").tops[0] > 2980
+>> _send(_long(3000), "key:F10|key:DOWN|scroll:100000").tops[0] > 2980
+>> _send(_long(3000), "key:F10|key:DOWN|scroll:100000|scroll:-100000").tops == [0]
+>> _fits(_send(_long(3000), "key:F10|key:DOWN"))
+
+// empty bar and empty menu
+>> _where(_send(menus.bar([menus.Item](), 100, 100, _t()), "key:F10|key:DOWN|click:5,5|move:5,5|scroll:1")) == "  -1"
+>> _send(menus.bar([menus.submenu("E", [menus.Item]())], 100, 100, _t()), "click:5,5|key:F10|key:DOWN").opened == [Int]()
+>> _where(_send(menus.bar([menus.submenu("S", [menus.separator()])], 100, 100, _t()), "key:F10|key:DOWN|key:DOWN|key:END|key:ENTER")) == "0 -1 0"
+
+// ---- menu bar: what is drawn ----
+
+rule _bar_pixels() Text
+    t = _t()
+    u = ui.fake([0, 0, 640, 480])
+    m = _send(_bar(640, 480), "key:F10")
+    menus.bar_draw(m, u)
+    focus = u.fake_pixel(0, 0) == t.focus
+    m = _send(_bar(640, 480), "move:5,5")
+    menus.bar_draw(m, u)
+    hover = u.fake_pixel(3, 3) == t.hover
+    m = _open_file(640, 480)
+    menus.bar_draw(m, u)
+    pressed = u.fake_pixel(3, 3) == t.press
+    p = menus.bar_popup(m, 0)
+    m = _send(m, "key:DOWN")
+    menus.bar_draw_popups(m, u, 1000)
+    key_row = u.fake_pixel(p.x + 1, p.y + 3) == t.focus
+    at = _entry(m, 0, 3)
+    m = _send(m, f"move:{at}")
+    menus.bar_draw_popups(m, u, 1000)
+    row_hover = u.fake_pixel(p.x + 3, p.y + 2 * _row() + 8 + 3) == t.hover
+    m = _send(m, f"click:{at}")
+    menus.bar_draw_popups(m, u, 1000)
+    row_press = u.fake_pixel(p.x + 3, p.y + 2 * _row() + 8 + 3) == t.press
+    f"{focus} {hover} {pressed} {key_row} {row_hover} {row_press}"
+end
+
+>> _bar_pixels() == "true true true true true true"
+
+rule main(sys)
+    sys.print("menus: examples run on the fake ui")
+end

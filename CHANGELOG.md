@@ -25,6 +25,7 @@ All notable changes to Hooah are documented in this file.
 
 ### CLI, plugins and tests
 - New plugin `textedit`: a multi-line text editor widget over `ui` (cursor, selection, clipboard, undo and redo, scrolling, word wrap).
+- New plugin `menus`: a drop-down choice list and an in-window menu bar over `ui`.
 - Plugin `pdf` reads PDFs: `pdf.open_file` / `open_bytes`, `count_pages`, `page_size`, `info` and `page_text` (text in reading order). Encrypted and damaged files are errors. The plugin now needs `fs`.
 - `editors/agents/` has an MCP config and agent instructions to copy into a project that uses Hooah.
 - New plugin `serial`: USB and other serial ports on Windows, Linux and macOS (`hua fm --topic serial`).

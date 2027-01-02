@@ -65,6 +65,10 @@
       "version": "0.1.0",
       "manifest": "sha256:1e57125d31bc7b2f80eb0911100e724fa84bed6011337b60f16774a7271353f6"
     },
+    "menus": {
+      "version": "0.1.0",
+      "manifest": "sha256:d556788514f24ad0c6ce321ee88e360bcc01893cd98214092d215fcb3240c641"
+    },
     "mqtt": {
       "version": "0.1.0",
       "manifest": "sha256:8994fd4a82f7eee6fbfbbf8856be9d59f927097290e5503719cdeadcaa03721b"

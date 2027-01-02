@@ -13,13 +13,13 @@
 <!-- desc: peritem map, keep, any, all, fold -->
 <!-- desc: rulevalues rules as values, callbacks -->
 <!-- desc: inline x => e, captured copies, action(..) -->
-<!-- desc: generics generic rules, records: Box<T> -->
+<!-- desc: generics generic rules, records -->
 <!-- desc: cell Cell<T>: one shared value -->
 <!-- desc: sorting sort keys, desc, stable -->
 <!-- desc: maps maps {K: V}: get, remove, order -->
 <!-- desc: sets sets {T}: add, in, union, order -->
 <!-- desc: bytes Bytes, base64 -->
-<!-- desc: buffer Buffer: bytes changed in place, int16_le.. -->
+<!-- desc: buffer Buffer: bytes changed in place -->
 <!-- desc: text Text methods, slices, split, join -->
 <!-- desc: io print, stdin, env -->
 <!-- desc: appdir program folder -->
