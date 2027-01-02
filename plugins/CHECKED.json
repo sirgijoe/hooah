@@ -63,7 +63,7 @@
     },
     "memcached": {
       "version": "0.1.0",
-      "manifest": "sha256:1e57125d31bc7b2f80eb0911100e724fa84bed6011337b60f16774a7271353f6"
+      "manifest": "sha256:8bea6831360b930daba19d854bc14c41a4c23dc953f8865d8ed60f9a6a364eec"
     },
     "menus": {
       "version": "0.1.0",
@@ -79,7 +79,7 @@
     },
     "mysql": {
       "version": "0.1.0",
-      "manifest": "sha256:be06a4fe0db94a4fc740934180bdb5b131feb0aadd9ab73a53eb147a9a700bcb"
+      "manifest": "sha256:5698a60d9f9787188661807714e2c348f85842081cf98dbd2942d22d8516e75c"
     },
     "nativedemo": {
       "version": "0.1.0",
@@ -95,7 +95,7 @@
     },
     "postgres": {
       "version": "0.1.0",
-      "manifest": "sha256:ee299819ad19f1a07fc828caa3be65203e2f87f043572f662b6f23ab4de8b4c4"
+      "manifest": "sha256:a36590cf3b7dfe2348a065f2394858c4fc98227de0e1180f444807c917c3a50f"
     },
     "redis": {
       "version": "0.1.0",

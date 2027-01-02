@@ -455,3 +455,64 @@ end
 >> noisy(10000, 1) == "10000;"
 >> noisy(10001, 1) == "10000;"
 >> noisy(10002, 2) == "10000;10000;"
+
+// ---- bytes beyond the answer to one request ----------------------------------------------------------------------
+// A stray or second answer must never be taken as the answer to the next request: the call fails and the connection is closed.
+// Notices, parameter changes and notifications may come at any time and stay legal.
+
+// run `SELECT 1` on a server that said `first`; then the server says `second` and it is run again
+rule two(first [Int], second [Int]) Text
+    k = link()
+    feed(k, raw(first))
+    db = db_on(k, opts(67108864, 1000))
+    one = "ok"
+    when postgres.run(k.n, db, "SELECT 1", [])
+        Pass(r) => one = f"ok {r.rows.len}"
+        Fail(e) => one = postgres.error_text(e)
+    end
+    _ = k.n.write(k.srv, raw(second))
+    next = "open"
+    when postgres.run(k.n, db, "SELECT 1", [])
+        Pass(r) => next = f"ok {r.rows.len}"
+        Fail(e) =>
+            if postgres.error_text(e).starts_with("connection closed")
+                next = "closed"
+            else
+                next = postgres.error_text(e)
+            end
+    end
+    f"{one} / {next}"
+end
+
+rule extra(kind Int) Text
+    f"protocol: the server sent a message of type {kind} after the end of its answer / closed"
+end
+
+rule notice() [Int]
+    msg(78, [83].concat(cs("NOTICE")).concat([77]).concat(cs("hello")).concat([0]))
+end
+
+rule async_messages() [Int]
+    notice().concat(msg(83, cs("TimeZone").concat(cs("UTC")))).concat(msg(65, be32(7).concat(cs("chan")).concat(cs("load"))))
+end
+
+// one good answer of exactly 262144 bytes, which is what one read takes
+rule full_read() [Int]
+    head = opening().concat(rowdesc(["a"], [25]))
+    tail = complete("SELECT 1").concat(ready(73))
+    size = 262144 - head.len - tail.len - datarow([""]).len
+    head.concat(datarow(["x".repeat(size)])).concat(tail)
+end
+
+>> two(good().concat(ready(73)), good()) == extra(90)
+>> two(good().concat(good()), good()) == extra(49)
+>> two(good().concat(complete("SELECT 9")), good()) == extra(67)
+>> two(good().concat(errmsg("ERROR", "XX000", "stray")), good()) == extra(69)
+>> two(good().concat(notice()).concat(datarow(["9", "z"])), good()) == extra(68)
+>> full_read().len == 262144
+>> two(full_read().concat(good()), []) == extra(49)
+>> two(full_read().concat(async_messages()), good()) == "ok 1 / ok 1"
+>> two(good().concat(async_messages()), good()) == "ok 1 / ok 1"
+>> two(good(), async_messages().concat(good())) == "ok 1 / ok 1"
+// a server that is shutting down says so unasked: the answer in hand is good
+>> two(good().concat(errmsg("FATAL", "57P01", "terminating connection")), good()) == "ok 1 / ok 1"

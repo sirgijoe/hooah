@@ -37,3 +37,65 @@ end
 
 >> bad_key("") == "misuse: memcached key must be 1..250 bytes"
 >> bad_key("has space") == "misuse: memcached key cannot contain spaces or control characters"
+
+// ---- bytes beyond the reply to one request -----------------------------------------------------------------------
+// A stray or second reply must never be taken as the answer to the next request: the call fails and the connection is closed.
+
+rule after_reply(raw Text, what Text) Text
+    n = net.fake()
+    l = n.listen("mc:11211").or(0)
+    defer n.close(l)
+    c = n.connect("mc:11211", 0).or(0)
+    s = n.accept(l, 0).or(0)
+    defer n.close(s)
+    _ = n.write(s, Bytes(raw))
+    mc = memcached.new_client(c, "mc", memcached.with_tls(memcached.options(), memcached.McTlsOff))
+    first = "ok"
+    if what == "set"
+        when memcached.set(n, mc, "k", Bytes("v"), 0, 0)
+            Pass(_) => _ = 0
+            Fail(e) => first = memcached.error_text(e)
+        end
+    else if what == "get"
+        when memcached.get(n, mc, "k")
+            Pass(_) => _ = 0
+            Fail(e) => first = memcached.error_text(e)
+        end
+    else if what == "stats"
+        when memcached.stats(n, mc, "")
+            Pass(_) => _ = 0
+            Fail(e) => first = memcached.error_text(e)
+        end
+    else if what == "incr"
+        when memcached.incr(n, mc, "k", 1)
+            Pass(_) => _ = 0
+            Fail(e) => first = memcached.error_text(e)
+        end
+    end
+    next = "open"
+    when memcached.version(n, mc)
+        Pass(v) => next = f"answered {v}"
+        Fail(e) =>
+            if memcached.error_text(e).starts_with("connection closed")
+                next = "closed"
+            end
+    end
+    f"{first} / {next}"
+end
+
+EXTRA = "protocol: the server sent bytes beyond the end of its reply / closed"
+
+>> after_reply("STORED\r\nSTORED\r\n", "set") == EXTRA
+>> after_reply("STORED\r\nSTO", "set") == EXTRA
+>> after_reply("SERVER_ERROR out of memory\r\nSTORED\r\n", "set") == EXTRA
+>> after_reply("END\r\nEND\r\n", "get") == EXTRA
+>> after_reply("ERROR\r\nEND\r\n", "get") == EXTRA
+>> after_reply("STAT a 1\r\nEND\r\nSTAT b 2\r\nEND\r\n", "stats") == EXTRA
+>> after_reply("ERROR\r\nEND\r\n", "stats") == EXTRA
+>> after_reply("5\r\n6\r\n", "incr") == EXTRA
+
+// The reply fills the first read exactly, so the stray one is still waiting on the socket.
+>> after_reply("VALUE k 0 262119\r\n" + "x".repeat(262119) + "\r\nEND\r\nVERSION stray\r\n", "get") == EXTRA
+
+// One clean reply leaves the connection in use.
+>> after_reply("END\r\n", "get") == "ok / open"

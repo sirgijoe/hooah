@@ -110,3 +110,74 @@ IDLE = [255, 191, 15, 35, 72, 89, 48, 48, 48, 98, 121, 101]
 >> probe_script(fixtures.pkt(0, IDLE), 67108864, 1000) == "connection closed: the server ended the session: ERROR 4031 (HY000): bye"
 >> probe_bin(fixtures.pkt(0, IDLE)) == "connection closed: the server ended the session: ERROR 4031 (HY000): bye"
 >> probe_script(fixtures.pkt(0, [0, 0, 0]), 67108864, 1000) == "protocol: expected packet sequence 1, got 0"
+
+// ---- bytes beyond the reply to one command -----------------------------------------------------------------------
+// A stray or second reply must never be taken as the answer to the next command: the call fails and the connection is closed.
+
+rule ok_reply() [Int]
+    fixtures.pkt(1, [0, 0, 0, 2, 0, 0, 0])
+end
+
+rule err_reply() [Int]
+    fixtures.pkt(1, [255, 40, 4].concat(Bytes("#42000bad").to_list))
+end
+
+rule after_reply(xs [Int], what Text) Text
+    k = link()
+    feed(k, xs)
+    db = mysql.new_db(k.cli, "my", opts(67108864, 1000))
+    first = "ok"
+    if what == "ping"
+        when mysql.ping(k.n, db)
+            Pass(_) => _ = 0
+            Fail(e) => first = mysql.error_text(e)
+        end
+    else if what == "script"
+        when mysql.script(k.n, db, "SELECT 1")
+            Pass(_) => _ = 0
+            Fail(e) => first = mysql.error_text(e)
+        end
+    else if what == "state"
+        when mysql.state(k.n, db)
+            Pass(_) => _ = 0
+            Fail(e) => first = mysql.error_text(e)
+        end
+    else if what == "prepare"
+        when mysql.prepare(k.n, db, "SELECT ?")
+            Pass(_) => _ = 0
+            Fail(e) => first = mysql.error_text(e)
+        end
+    end
+    next = "open"
+    when mysql.ping(k.n, db)
+        Pass(_) => next = "answered"
+        Fail(e) =>
+            if mysql.error_text(e).starts_with("connection closed")
+                next = "closed"
+            end
+    end
+    f"{first} / {next}"
+end
+
+EXTRA = "protocol: the server sent bytes beyond the end of its reply / closed"
+
+// an OK packet of exactly 262144 bytes, which is what one read takes
+rule full_read_ok() [Int]
+    payload = [0, 0, 0, 2, 0, 0, 0].concat(Bytes("x".repeat(262133)).to_list)
+    fixtures.pkt(1, payload)
+end
+
+>> after_reply(ok_reply().concat(ok_reply()), "ping") == EXTRA
+>> after_reply(ok_reply().concat([1, 0]), "ping") == EXTRA
+>> after_reply(err_reply().concat(ok_reply()), "ping") == EXTRA
+>> after_reply(ok_reply().concat(ok_reply()), "script") == EXTRA
+>> after_reply(fixtures.text_resultset().concat(ok_reply()), "script") == EXTRA
+>> after_reply(err_reply().concat(ok_reply()), "script") == EXTRA
+>> after_reply(ok_reply().concat(ok_reply()), "state") == EXTRA
+>> after_reply(err_reply().concat(ok_reply()), "state") == EXTRA
+>> after_reply(fixtures.prepare_ok_response().concat(ok_reply()), "prepare") == EXTRA
+>> after_reply(err_reply().concat(ok_reply()), "prepare") == EXTRA
+>> full_read_ok().len == 262144
+>> after_reply(full_read_ok().concat(ok_reply()), "ping") == EXTRA
+>> after_reply(ok_reply(), "ping") == "ok / open"
+>> probe_login(fixtures.handshake_v10("mysql_native_password", false).concat(fixtures.pkt(2, [0, 0, 0, 2, 0, 0, 0])).concat(ok_reply())) == "protocol: the server sent bytes beyond the end of its reply"

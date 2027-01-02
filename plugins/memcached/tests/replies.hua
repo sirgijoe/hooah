@@ -98,7 +98,7 @@ rule extra(reply Text, which Int) Text
     r
 end
 
-EXTRA = "protocol: unread data after the reply: the two sides are out of step"
+EXTRA = "protocol: the server sent bytes beyond the end of its reply"
 >> extra("STORED\r\nSTORED\r\n", 0) == EXTRA
 >> extra("END\r\nVALUE k 0 1\r\nz\r\nEND\r\n", 1) == EXTRA
 >> extra("STAT a 1\r\nEND\r\nEND\r\n", 2) == EXTRA

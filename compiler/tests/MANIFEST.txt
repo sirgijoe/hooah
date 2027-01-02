@@ -1388,7 +1388,7 @@ pass	plugins/websocket/tests/fuzz.hua	24 examples: 24 passed
 pass	plugins/smtp/tests/starttls.hua	7 examples: 7 passed
 # postgres plugin (G2)
 pass	plugins/postgres/tests/all.hua	351 examples: 351 passed
-pass	plugins/postgres/tests/hostile.hua	329 examples: 329 passed
+pass	plugins/postgres/tests/hostile.hua	340 examples: 340 passed
 pass	plugins/postgres/tests/fuzz.hua	233 examples: 233 passed
 pass	plugins/postgres/tests/tls_upgrade.hua	215 examples: 215 passed
 pass	plugins/postgres/tests/use_postgres.hua	202 examples: 202 passed
@@ -1464,7 +1464,7 @@ pass	compiler/tests/typed_fails_lib.hua
 pass	plugins/mysql/tests/all.hua	138 examples: 138 passed
 support	plugins/mysql/tests/fixtures.hua
 pass	plugins/mysql/tests/fuzz.hua	124 examples: 124 passed
-pass	plugins/mysql/tests/hostile.hua	141 examples: 141 passed
+pass	plugins/mysql/tests/hostile.hua	155 examples: 155 passed
 support	plugins/mysql/tests/tls_certs.hua
 pass	plugins/mysql/tests/tls_upgrade.hua	129 examples: 129 passed
 pass	plugins/mysql/tests/use_mysql.hua	123 examples: 123 passed
@@ -1486,7 +1486,7 @@ pass	plugins/mqtt/tests/use_mqtt.hua	31 examples: 31 passed
 pass	plugins/memcached/tests/all.hua	20 examples: 20 passed
 support	plugins/memcached/tests/fixtures.hua
 pass	plugins/memcached/tests/fuzz.hua	20 examples: 20 passed
-pass	plugins/memcached/tests/hostile.hua	26 examples: 26 passed
+pass	plugins/memcached/tests/hostile.hua	36 examples: 36 passed
 pass	plugins/memcached/tests/replies.hua	35 examples: 35 passed
 support	plugins/memcached/tests/tls_certs.hua
 pass	plugins/memcached/tests/tls_upgrade.hua	22 examples: 22 passed

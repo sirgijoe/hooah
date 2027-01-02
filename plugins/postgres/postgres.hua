@@ -416,20 +416,52 @@ rule _next(n net.Net, db Db, ib Inbox) Frame fails Error
     Pass(Frame(kind, buf[pos + 5..pos + total], Inbox(buf, pos + total)))
 end
 
-// After ReadyForQuery nothing more should come, except asynchronous messages (notices, parameter changes, notifications) that
-// share the packet. Read and drop them so the next call starts at a message boundary.
+// The bytes the server has sent that no call has read yet. Never waits; empty also for a closed or broken connection.
+rule _waiting(n net.Net, db Db) Bytes
+    when db.conn
+        Hold(c) =>
+            when tls.read(n, c, READ_MAX, 0)
+                Pass(b) => return b
+                Fail(_) => return Bytes("")
+            end
+        Absent =>
+            when n.read(db.sock, READ_MAX, 0)
+                Pass(b) => return b
+                Fail(_) => return Bytes("")
+            end
+    end
+end
+
+// After ReadyForQuery only asynchronous messages may come: notices, parameter changes, notifications, and the FATAL or PANIC
+// error of a server that is going away. Those already here are read and dropped, so the next call starts at a message boundary.
+// Any other message would be taken as the answer to the next request, so it is a protocol error.
 rule _settle(n net.Net, db Db, ib Inbox) Nothing fails Error
     cur = ib
     steps = 0
-    while cur.pos < cur.buf.len
+    while true
+        if cur.pos >= cur.buf.len
+            cur = Inbox(_waiting(n, db), 0)
+            if cur.buf.len == 0
+                return Pass(Nothing)
+            end
+        end
         steps += 1
         if steps > 100000
             return Fail(PgProtocol("the server keeps sending messages after ReadyForQuery"))
         end
         fr = _next(n, db, cur)?
         cur = fr.inbox
+        k = fr.kind
+        legal = k == 78 or k == 83 or k == 65
+        if k == 69
+            f = _fault(fr.body)?
+            legal = f.severity == "FATAL" or f.severity == "PANIC"
+        end
+        if not legal
+            return Fail(PgProtocol(f"the server sent a message of type {k} after the end of its answer"))
+        end
     end
-    Pass(Nothing)
+    Fail(PgProtocol("unreachable"))
 end
 
 // ---- faults and values ---------------------------------------------------------------------------------------

@@ -655,6 +655,30 @@ rule _read_packet(n net.Net, db Db, ib Inbox, expected_seq Int) Packet fails Err
     Pass(Packet(_join(parts), seq, cur))
 end
 
+// True when the server has sent something that no call has read yet. Never waits; a closed or broken connection has nothing.
+rule _waiting(n net.Net, db Db) Bool
+    when db.conn
+        Hold(c) =>
+            when tls.read(n, c, 1, 0)
+                Pass(b) => return b.len > 0
+                Fail(_) => return false
+            end
+        Absent =>
+            when n.read(db.sock, 1, 0)
+                Pass(b) => return b.len > 0
+                Fail(_) => return false
+            end
+    end
+end
+
+// A reply has ended at `ib`. Anything after it would be taken as the answer to the next command, so it is a protocol error.
+rule _end_reply(n net.Net, db Db, ib Inbox) Nothing fails Error
+    if ib.pos < ib.buf.len or _waiting(n, db)
+        return Fail(MyProtocol("the server sent bytes beyond the end of its reply"))
+    end
+    Pass(Nothing)
+end
+
 // Send a payload as one or more MySQL packets (splitting at 0xFFFFFF). Returns next sequence id.
 rule _send_packet(n net.Net, db Db, payload Bytes, start_seq Int) Int fails Error
     seq = start_seq
@@ -979,6 +1003,7 @@ rule _login_after_tls(n net.Net, db Db, o Options, hs Handshake, use_ssl Bool, s
         tag = pl[0]
         if tag == 0
             _ = _parse_ok(pl)?
+            _end_reply(n, db, ib)?
             return Pass(db)
         else if tag == 255
             f = _parse_err(pl)?
@@ -1095,6 +1120,7 @@ rule _read_coldefs(n net.Net, db Db, ib Inbox, start_seq Int, count Int) ColRead
         cur = pkt.inbox
         if pkt.payload.len >= 1 and pkt.payload[0] == 255
             f = _parse_err(pkt.payload)?
+            _end_reply(n, db, cur)?
             return Fail(MyServer(f))
         end
         cd = _parse_coldef(pkt.payload)?
@@ -1106,6 +1132,7 @@ rule _read_coldefs(n net.Net, db Db, ib Inbox, start_seq Int, count Int) ColRead
     cur = eof.inbox
     if eof.payload.len >= 1 and eof.payload[0] == 255
         f = _parse_err(eof.payload)?
+        _end_reply(n, db, cur)?
         return Fail(MyServer(f))
     end
     if not _is_eof(eof.payload)
@@ -1341,10 +1368,12 @@ rule _read_resultset(n net.Net, db Db, first_pkt Packet, binary Bool) Reply fail
     tag = pl0[0]
     if tag == 0
         ok = _parse_ok(pl0)?
+        _end_reply(n, db, ib)?
         return Pass(Reply(ok.affected, ok.last_insert_id, ok.warnings, [Text](), [Int](), [Row]()))
     end
     if tag == 255
         f = _parse_err(pl0)?
+        _end_reply(n, db, ib)?
         return Fail(MyServer(f))
     end
     if tag == 251
@@ -1380,6 +1409,7 @@ rule _read_resultset(n net.Net, db Db, first_pkt Packet, binary Bool) Reply fail
         end
         if rpl[0] == 255
             f = _parse_err(rpl)?
+            _end_reply(n, db, ib)?
             return Fail(MyServer(f))
         end
         if _is_eof(rpl)
@@ -1434,6 +1464,7 @@ rule _read_resultset(n net.Net, db Db, first_pkt Packet, binary Bool) Reply fail
         end
         rows.add(Row(col_names, vals))
     end
+    _end_reply(n, db, ib)?
     Pass(Reply(0, 0, 0, col_names, col_types, rows))
 end
 
@@ -1493,6 +1524,12 @@ rule state(n net.Net, db Db) TxState fails Error
                     _abort(n, db)
                     return Fail(e)
                 Pass(pkt) =>
+                    when _end_reply(n, db, pkt.inbox)
+                        Fail(e) =>
+                            _abort(n, db)
+                            return Fail(e)
+                        Pass(_) => _ = 0
+                    end
                     if pkt.payload.len >= 1 and pkt.payload[0] == 255
                         f = _parse_err(pkt.payload)?
                         return Fail(MyServer(f))
@@ -1536,6 +1573,7 @@ rule _prepare_inner(n net.Net, db Db, sql Text) Stmt fails Error
     end
     if pl[0] == 255
         f = _parse_err(pl)?
+        _end_reply(n, db, ib)?
         return Fail(MyServer(f))
     end
     if pl[0] != 0 or pl.len < 12
@@ -1554,6 +1592,7 @@ rule _prepare_inner(n net.Net, db Db, sql Text) Stmt fails Error
         seq = cr.seq
         ib = cr.inbox
     end
+    _end_reply(n, db, ib)?
     Pass(Stmt(stmt_id, num_params, num_cols))
 end
 

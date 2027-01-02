@@ -18,7 +18,7 @@
   "fm": "FM-postgres.md",
   "fake": "",
   "files": {
-    "postgres.hua": "sha256:7cffd5967611f7e897fb008da0db9c08e4304c4c018d9b1b7ab6a7f0f6621a4d",
+    "postgres.hua": "sha256:d436c367f0118f81b4b1f36bc3e2aae5321b3e4ee654a20f62814e1ffe1ce3df",
     "postgres_auth.hua": "sha256:17aa29466bf1068fad4b41ac56f2efd7563872b0111455d82046ce8e695457e2",
     "FM-postgres.md": "sha256:97f7e6bf6770f96b1139c147ce5197643980910dc3129fe4f22b8895bd43a410"
   }

@@ -166,6 +166,22 @@ rule _abort(n net.Net, mc Client)
     end
 end
 
+// True when the server has sent something that no call has read yet. Never waits; a closed or broken connection has nothing.
+rule _waiting(n net.Net, mc Client) Bool
+    when mc.conn
+        Hold(c) =>
+            when tls.read(n, c, 1, 0)
+                Pass(b) => return b.len > 0
+                Fail(_) => return false
+            end
+        Absent =>
+            when n.read(mc.sock, 1, 0)
+                Pass(b) => return b.len > 0
+                Fail(_) => return false
+            end
+    end
+end
+
 // ---- connect & TLS -------------------------------------------------------------------------------------------
 
 rule new_client(sock Int, host Text, o Options) Client
@@ -327,11 +343,11 @@ rule _read_exact(n net.Net, mc Client, ib Inbox, need Int) Inbox fails Error
     Pass(Inbox(_join(parts), 0))
 end
 
-// A server says nothing after the end of a reply: bytes there would be taken as the next command's answer.
+// A server says nothing after the end of a reply: bytes there, or waiting on the socket, would be taken as the next command's answer.
 rule _all_read(n net.Net, mc Client, ib Inbox) Nothing fails Error
-    if ib.pos < ib.buf.len
+    if ib.pos < ib.buf.len or _waiting(n, mc)
         _abort(n, mc)
-        return Fail(McProtocol("unread data after the reply: the two sides are out of step"))
+        return Fail(McProtocol("the server sent bytes beyond the end of its reply"))
     end
     Pass(Nothing)
 end
@@ -370,9 +386,7 @@ rule _send_and_line(n net.Net, mc Client, wire Bytes) Text fails Error
                 Pass(lr) =>
                     when _check_server_err(lr.line)
                         Fail(e) =>
-                            if lr.inbox.pos < lr.inbox.buf.len
-                                _abort(n, mc)
-                            end
+                            _all_read(n, mc, lr.inbox)?
                             return Fail(e)
                         Pass(_) => _ = 0
                     end
@@ -410,9 +424,7 @@ rule _multi_get_inner(n net.Net, mc Client, cmd Text, keys [Text]) {Text: Item} 
                 line = lr.line
                 when _check_server_err(line)
                     Fail(e) =>
-                        if ib.pos < ib.buf.len
-                            _abort(n, mc)
-                        end
+                        _all_read(n, mc, ib)?
                         return Fail(e)
                     Pass(_) => _ = 0
                 end
@@ -676,7 +688,9 @@ rule stats(n net.Net, mc Client, arg Text) {Text: Text} fails Error
                         ib = lr.inbox
                         line = lr.line
                         when _check_server_err(line)
-                            Fail(e) => return Fail(e)
+                            Fail(e) =>
+                                _all_read(n, mc, ib)?
+                                return Fail(e)
                             Pass(_) => _ = 0
                         end
                         if line == "END" or (line == "RESET" and arg == "reset")
