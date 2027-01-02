@@ -21,7 +21,7 @@ timeout 60 "$T/live" many live >"$T/o" 2>&1; oks "$T/o" 1 "40 connections and 12
 timeout 90 "$T/live" idle live $((SECS * 1000)) >"$T/o" 2>&1; oks "$T/o" 4 "idle"
 w=$(sed '1,/^idle from here/d' "$T/o" | grep -c '^ev: wake'); n=$((n+1)); [ "$w" -eq 1 ] || bad "idle for $SECS s: the wait came back $w times, not once"
 for sig in INT TERM; do
-  "$T/live" stop live >"$T/o" 2>&1 & P=$!
+  : >"$T/o"; "$T/live" stop live >"$T/o" 2>&1 & P=$!   # emptied here: the job may do it late, and the "ready" of the round before would count
   i=0; while ! grep -q '^ready' "$T/o" 2>/dev/null && [ $i -lt 300 ]; do sleep 0.1; i=$((i+1)); done
   sleep 0.2; kill -$sig $P; wait $P; oks "$T/o" 1 "SIG$sig"; n=$((n+1)); grep -Fq "(SIG$sig)" "$T/o" || bad "SIG$sig: $(cat "$T/o")"
 done
