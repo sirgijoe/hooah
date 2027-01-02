@@ -1,0 +1,42 @@
+// ui_real/minsize.hua: windows whose size hints minsize.c reads, for run.sh (Linux). Each stays open until it is closed
+// from outside or 20 s pass.
+use ui
+
+rule _stay(u ui.Ui)
+    each i from 0..200
+        if u.step(100) == "quit"
+            return
+        end
+    end
+end
+
+rule main(sys)
+    u = sys.ui
+    part = sys.args[0]
+    if part == "before"
+        u.resizable()
+        u.min_size(420, 260)
+    else if part == "after" or part == "reset"
+        u.resizable()
+    else if part == "fixed"
+        u.min_size(50, 40)
+    end
+    if not u.open("hua min main", 500, 300)
+        sys.print("open false")
+        return
+    end
+    if part == "after"
+        id = u.win_open("hua min second", 300, 200)
+        defer u.win_close(id)
+        u.min_size(333, 222)
+        _stay(u)
+        return
+    end
+    if part == "reset"
+        u.min_size(400, 300)
+        u.min_size(0, 0)
+    end
+    _stay(u)
+end
+
+>> ui.fake([]).fake_pixel(0, 0) == -1

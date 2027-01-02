@@ -1100,6 +1100,9 @@ void hua_ui_glyph(int64_t x, int64_t y, int64_t scale, int64_t hex, HuaVal rows)
 void hua_ui_line(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t thickness, int64_t hex);
 void hua_ui_clip(int64_t x, int64_t y, int64_t w, int64_t h);
 void hua_ui_unclip(void);
+void hua_ui_outline(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex);
+void hua_ui_blend(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex, int64_t alpha);
+void hua_ui_min_size(int64_t w, int64_t h);
 void hua_ui_resizable(void);
 void hua_ui_present(void);
 HuaVal hua_ui_win_open(HuaVal title, int64_t w, int64_t h);
@@ -1128,6 +1131,8 @@ void hua_ui_on_glyph(HuaVal ui, int64_t x, int64_t y, int64_t scale, int64_t col
 void hua_ui_on_draw_text(HuaVal ui, int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt);
 void hua_ui_on_draw_image(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels);
 HuaVal hua_ui_on_fake_pixel(HuaVal ui, int64_t x, int64_t y);
+void hua_ui_on_outline(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color);
+void hua_ui_on_blend(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, int64_t alpha);
 HuaVal hua_ui_on_win_open(HuaVal ui, HuaVal title, int64_t w, int64_t h);
 void hua_ui_on_win_close(HuaVal ui, int64_t id);
 void hua_ui_ask_close(bool on);

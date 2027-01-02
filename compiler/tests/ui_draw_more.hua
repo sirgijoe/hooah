@@ -1,0 +1,84 @@
+// u.outline (a 1-pixel rectangle), u.blend (a see-through rectangle) and u.min_size, on the fake window.
+use ui
+
+rule _outline(u ui.Ui) [Int]
+    u.clear(0)
+    u.outline(10, 10, 5, 4, 255)
+    // corners, edge middles, inside, and just outside
+    [u.fake_pixel(10, 10), u.fake_pixel(14, 10), u.fake_pixel(10, 13), u.fake_pixel(14, 13), u.fake_pixel(12, 10), u.fake_pixel(10, 12), u.fake_pixel(14, 12), u.fake_pixel(12, 13), u.fake_pixel(11, 11), u.fake_pixel(13, 12), u.fake_pixel(15, 10), u.fake_pixel(10, 14), u.fake_pixel(9, 10)]
+end
+
+>> _outline(ui.fake([])) == [255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0]
+
+// one pixel wide, one pixel high, empty, negative, off the window and huge sizes
+rule _outline_edges(u ui.Ui) [Int]
+    u.outline(1, 1, 1, 3, 7)
+    u.outline(5, 1, 3, 1, 8)
+    u.outline(20, 20, 0, 5, 9)
+    u.outline(30, 20, 5, -1, 9)
+    u.outline(-2, -2, 5, 5, 6)
+    u.outline(40, 40, 9223372036854775807, 2, 5)
+    u.outline(-9223372036854775807, 50, 9223372036854775807, 2, 5)
+    [u.fake_pixel(1, 1), u.fake_pixel(1, 3), u.fake_pixel(2, 2), u.fake_pixel(7, 1), u.fake_pixel(6, 2), u.fake_pixel(20, 20), u.fake_pixel(30, 20), u.fake_pixel(2, 0), u.fake_pixel(0, 2), u.fake_pixel(0, 0), u.fake_pixel(500, 40), u.fake_pixel(500, 50)]
+end
+
+>> _outline_edges(ui.fake([])) == [7, 7, 6, 8, -1, -1, -1, 6, 6, -1, 5, -1]
+
+rule _blend(u ui.Ui) [Int]
+    u.clear(255)
+    u.blend(0, 0, 2, 2, 16711680, 128)
+    u.blend(4, 0, 2, 2, 16711680, 255)
+    u.blend(8, 0, 2, 2, 16711680, 0)
+    u.blend(12, 0, 2, 2, 16711680, -5)
+    u.blend(16, 0, 2, 2, 16711680, 999)
+    u.blend(20, 0, 0, 2, 16711680, 128)
+    u.clip(24, 0, 1, 1)
+    u.blend(24, 0, 2, 2, 16711680, 255)
+    u.unclip()
+    [u.fake_pixel(0, 0), u.fake_pixel(1, 1), u.fake_pixel(2, 0), u.fake_pixel(4, 0), u.fake_pixel(8, 0), u.fake_pixel(12, 0), u.fake_pixel(16, 0), u.fake_pixel(20, 0), u.fake_pixel(24, 0), u.fake_pixel(25, 0)]
+end
+
+// red at alpha 128 over blue: r = 128, b = 127, as draw_image mixes
+>> _blend(ui.fake([])) == [8388735, 8388735, 255, 16711680, 255, 255, 16711680, 255, 16711680, 255]
+
+// where nothing was drawn the colour lands as it is, like a see-through pixel of draw_image
+rule _blend_bare(u ui.Ui) [Int]
+    u.blend(1, 1, 1, 1, 16711680, 128)
+    u.blend(3, 3, 1, 1, 16711680, 0)
+    [u.fake_pixel(1, 1), u.fake_pixel(3, 3)]
+end
+
+>> _blend_bare(ui.fake([])) == [16711680, -1]
+
+// colours keep ignoring the bits above 0xRRGGBB, as before
+rule _high_bits(u ui.Ui) [Int]
+    u.rect(0, 0, 1, 1, 4278190335)
+    u.outline(2, 0, 1, 1, 4278190335)
+    u.blend(4, 0, 1, 1, 4278190335, 255)
+    [u.fake_pixel(0, 0), u.fake_pixel(2, 0), u.fake_pixel(4, 0)]
+end
+
+>> _high_bits(ui.fake([])) == [255, 255, 255]
+
+// each fake keeps its own pixels
+rule _two() [Int]
+    a = ui.fake([])
+    b = ui.fake([])
+    a.outline(0, 0, 2, 2, 1)
+    b.blend(0, 0, 2, 2, 2, 255)
+    [a.fake_pixel(0, 0), b.fake_pixel(0, 0)]
+end
+
+>> _two() == [1, 2]
+
+// the fake window is never dragged, so min_size changes nothing there
+rule _min(u ui.Ui) [Int]
+    u.min_size(400, 300)
+    u.min_size(0, -1)
+    u.resizable()
+    u.min_size(9223372036854775807, 10)
+    u.min_size(0, 0)
+    u.geometry()
+end
+
+>> _min(ui.fake([])) == [100, 100, 800, 600, 0]

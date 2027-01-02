@@ -37,6 +37,7 @@ Not released: there is no tag or published release for this work yet.
 - Screen readers can read `ui` windows: `u.control(role, name, value, state, x, y, w, h)` describes a drawn control, `u.controls_done()` publishes the list (UI Automation, NSAccessibility, AT-SPI), `u.fake_controls()` reads it in tests.
 - Input methods: `u.step` answers `compose:<caret>:<text>` while text is composed (commits stay `text:`), `u.ime_at(x, y, h)` places the candidate list, `u.fake_ime()` reads it back in tests. Real windows compose on Windows only so far.
 - macOS: files dropped on the main window arrive as `drop:<path>` events.
+- `ui`: `u.outline(x, y, w, h, color)` draws a 1-pixel rectangle, `u.blend(x, y, w, h, color, alpha)` a see-through one, and `u.min_size(w, h)` is the smallest size a person can drag a window to.
 - `ui`: a close the program can refuse (`u.ask_close`, `u.close`), cursor shape, pointer grab and relative motion, pictures and lists of files on the clipboard, and `scale:` when the dpi changes on a second window (Windows) or while running (X11).
 - The bounds of a range, what a method is called on, and the index of an assignment target run left to right with the rest of the expression, so the leftmost fault or `?` wins with every C compiler. In `g[f()].add(h())` the call `f()` ran twice; it runs once.
 - A very large written list, set or map (100,000 items) compiles in seconds: the C compiler gets it in pieces. A written set of more than 64 items did not compile; it does.

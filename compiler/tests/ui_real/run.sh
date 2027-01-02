@@ -169,6 +169,15 @@ done
 EOW
   cmp -s "$T/place.out" "$T/place.want" || { fail "place_target.hua printed (diff: expected < > got)"; diff "$T/place.want" "$T/place.out"; }
 else fail "place does not build: $(cat "$T/cc.out" "$T/build.out")"; fi
+# u.min_size reaches the window manager's size hints (a fixed window keeps its own size)
+if "$CC" -O1 "$D/minsize.c" -o "$T/minsize_c" -lX11 >"$T/cc.out" 2>&1 && "$ROOT/hua.sh" build "$D/minsize.hua" -o "$T/minsize" >"$T/build.out" 2>&1; then
+  for want in "before main 420 260" "after main 333 222" "after second 333 222" "reset main 160 100" "fixed main 500 300"; do
+    set -- $want
+    timeout 40 env DISPLAY=":$N" "$T/minsize" "$1" >"$T/min.txt" 2>&1 & APID=$!
+    timeout 30 env DISPLAY=":$N" "$T/minsize_c" "hua min $2" "$3" "$4" >"$T/minc.txt" 2>&1 || fail "min_size ($1): $(cat "$T/minc.txt" "$T/min.txt")"
+    kill $APID 2>/dev/null; wait $APID 2>/dev/null
+  done
+else fail "minsize does not build: $(cat "$T/cc.out" "$T/build.out")"; fi
 # no display: ui.open answers false and says why on stderr
 env -u DISPLAY "$T/app" >"$T/nd.out" 2>"$T/nd.err"
 [ "$(cat "$T/nd.out")" = "open false" ] || fail "without DISPLAY the program printed: $(cat "$T/nd.out")"

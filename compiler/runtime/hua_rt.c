@@ -10188,6 +10188,8 @@ static int64_t g_px_resets = 0;         /* how often every window was reset (ui.
 #ifndef HUA_NO_FONT
 static uint32_t* g_px_fb0 = NULL;       /* the main window's fake pixel buffer while it is not the draw target */
 #endif
+static int g_px_minw = 0, g_px_minh = 0;   /* ui.min_size: the smallest a person can drag a window to, 0 = the system's own */
+static int px_min_side(int64_t v) { return v < 1 ? 0 : v > 16384 ? 16384 : (int)v; }
 static bool px_real_win_open(int slot, int id, HuaVal title, int64_t w, int64_t h);
 static void px_real_win_close(int slot);
 /* hua_a11y.h: the controls each window describes for screen readers */
@@ -11207,6 +11209,28 @@ static void win_t_free(int idx) {
     memset(&g_wt[idx], 0, sizeof(WinT));
 }
 
+/* ui.min_size is the size of the window's contents; Windows limits the whole window, so its frame is added */
+static void win_min_track(HWND h, int* mw, int* mh) {
+    RECT wr, cr;
+    *mw = GetSystemMetrics(SM_CXMINTRACK);
+    *mh = GetSystemMetrics(SM_CYMINTRACK);
+    if (IsIconic(h) || !GetWindowRect(h, &wr) || !GetClientRect(h, &cr)) return;
+    int w = g_px_minw + (int)(wr.right - wr.left - cr.right), t = g_px_minh + (int)(wr.bottom - wr.top - cr.bottom);
+    if (g_px_minw && w > *mw) *mw = w;
+    if (g_px_minh && t > *mh) *mh = t;
+}
+static LRESULT win_min_info(HWND h, UINT m, WPARAM wp, LPARAM lp) {
+    LRESULT r = win_def(h, m, wp, lp);
+    if (g_px_minw || g_px_minh) {
+        MINMAXINFO* mm = (MINMAXINFO*)lp;
+        int mw, mh;
+        win_min_track(h, &mw, &mh);
+        if (g_px_minw) mm->ptMinTrackSize.x = mw;
+        if (g_px_minh) mm->ptMinTrackSize.y = mh;
+    }
+    return r;
+}
+
 static void ui_close_all_wins(void);
 static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
@@ -11237,6 +11261,10 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case WM_MOVE:
             px_win_note(0, hwnd);
             return 0;
+        case WM_GETMINMAXINFO:
+            /* not while the window is being made: it opens at the size asked for, as on the other systems */
+            if (g_ui_resizable && hwnd == g_ui_hwnd) return win_min_info(hwnd, msg, wp, lp);
+            return win_def(hwnd, msg, wp, lp);
         case WM_NCHITTEST: {
             /* a comfortable sizing border (8 px at 100%, scaled with the screen) even where Windows 11 draws a thin one */
             if (g_ui_resizable && !IsIconic(hwnd)) {
@@ -11254,10 +11282,11 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             int x = (int)(short)LOWORD(lp), y = (int)(short)HIWORD(lp);
             if (g_rs_hit) {
                 POINT p;
-                int rc[4];
+                int rc[4], mw, mh;
                 GetCursorPos(&p);
+                win_min_track(hwnd, &mw, &mh);
                 hua_px_size_rect(g_rs_hit, (int)g_rs_rect.left, (int)g_rs_rect.top, (int)g_rs_rect.right, (int)g_rs_rect.bottom,
-                                 (int)(p.x - g_rs_pt.x), (int)(p.y - g_rs_pt.y), GetSystemMetrics(SM_CXMINTRACK), GetSystemMetrics(SM_CYMINTRACK), rc);
+                                 (int)(p.x - g_rs_pt.x), (int)(p.y - g_rs_pt.y), mw, mh, rc);
                 SetWindowPos(hwnd, NULL, rc[0], rc[1], rc[2] - rc[0], rc[3] - rc[1], SWP_NOZORDER | SWP_NOACTIVATE);
                 return 0;
             }
@@ -11415,6 +11444,8 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
     char buf[64];
     if (msg == WM_MOVE || msg == WM_SIZE) px_win_note(slot + 1, hwnd);
     switch (msg) {
+        case WM_GETMINMAXINFO:
+            return win_min_info(hwnd, msg, wp, lp);
         case WM_MOUSEMOVE: {
             int x = (int)(short)LOWORD(lp), y = (int)(short)HIWORD(lp);
             if (!g_wt[slot + 1].track) {
@@ -11816,6 +11847,14 @@ static LRESULT win_do_open(void* arg) {
 
 void hua_ui_resizable(void) { g_ui_resizable = 1; g_px_scaled = 1; }
 
+/* read by the window thread while a window is dragged */
+void hua_ui_min_size(int64_t w, int64_t h) {
+    px_lock();
+    g_px_minw = px_min_side(w);
+    g_px_minh = px_min_side(h);
+    px_unlock();
+}
+
 static void ui_pump(void);
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     if (g_px_fake) return hua_bool(false);          /* the fake window never opens a real one */
@@ -12084,6 +12123,7 @@ static bool be_start(void);
 static bool be_create(int idx, const char* title, int w, int h);
 static void be_destroy(int idx);
 static void be_present(int idx);
+static void be_min_size(void);   /* applies g_px_minw/h to the open windows */
 static void be_pump(int wait_ms);
 struct pollfd;
 static void be_wait(struct pollfd* pf, int n, int64_t us);   /* until the window has something, one of pf[0..n-1] is ready or `us` is up (-1: no limit); pf has room for one more */
@@ -12255,6 +12295,12 @@ static void px_real_win_close(int slot) {
 
 /* ---- the window calls */
 void hua_ui_resizable(void) { g_sw_resizable = 1; g_px_scaled = 1; }
+
+void hua_ui_min_size(int64_t w, int64_t h) {
+    g_px_minw = px_min_side(w);
+    g_px_minh = px_min_side(h);
+    if (!g_px_fake) be_min_size();
+}
 
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     if (g_px_fake) return hua_bool(false);          /* the fake window never opens a real one */
@@ -12608,6 +12654,62 @@ void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels
     }
 }
 
+/* the end of a span that starts at x and is w > 0 long, without running over */
+static int64_t px_end(int64_t x, int64_t w) { return x > 0 && w > INT64_MAX - x ? INT64_MAX : x + w; }
+
+/* ui.outline: the four 1-pixel edges of the rectangle, inside it. An edge far outside every window is not drawn. */
+void hua_ui_outline(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex) {
+    if (w <= 0 || h <= 0) return;
+    const int64_t lim = 1000000;
+    int64_t x1 = px_end(x, w), y1 = px_end(y, h);
+    int64_t left = x < -lim ? -lim : x, right = x1 > lim ? lim : x1;
+    if (y >= -lim && y <= lim) hua_ui_rect(left, y, right - left, 1, hex);
+    if (h > 1 && y1 >= -lim && y1 <= lim) hua_ui_rect(left, y1 - 1, right - left, 1, hex);
+    int64_t top = y < -lim ? -lim : y >= lim ? lim : y + 1, bottom = y1 > lim ? lim : y1 - 1;
+    if (x >= -lim && x <= lim) hua_ui_rect(x, top, 1, bottom - top, hex);
+    if (w > 1 && x1 >= -lim && x1 <= lim) hua_ui_rect(x1 - 1, top, 1, bottom - top, hex);
+}
+
+/* ui.blend: a see-through filled rectangle, alpha 0 (nothing) to 255 (solid), mixed like a pixel of ui.draw_image */
+void hua_ui_blend(int64_t x, int64_t y, int64_t w, int64_t h, int64_t hex, int64_t alpha) {
+    if (w <= 0 || h <= 0 || alpha <= 0) return;
+    int a = alpha > 255 ? 255 : (int)alpha;
+    int r = (int)((hex >> 16) & 255), g = (int)((hex >> 8) & 255), b = (int)(hex & 255);
+    int64_t x1 = px_end(x, w), y1 = px_end(y, h);
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (g_px_fake) {
+#ifndef HUA_NO_FONT
+        if (x1 > PX_FAKE_W) x1 = PX_FAKE_W;
+        if (y1 > PX_FAKE_H) y1 = PX_FAKE_H;
+        px_clip_cut(&x, &y, &x1, &y1);
+        if (x >= x1 || y >= y1) return;
+        if (!g_px_fb) g_px_fb = (uint32_t*)calloc((size_t)PX_FAKE_W * PX_FAKE_H, sizeof(uint32_t));
+        if (!g_px_fb) return;
+        for (int64_t yy = y; yy < y1; yy++)
+            for (int64_t xx = x; xx < x1; xx++) {
+                uint32_t* p = &g_px_fb[yy * PX_FAKE_W + xx];
+                /* nothing under it to mix with: the colour as it is */
+                *p = sw_over(*p & 0xFFFFFFu, r, g, b, (*p & 0x1000000u) ? a : 255) | 0x1000000u;
+            }
+#endif
+        return;
+    }
+    SwWin* s = sw_cur();
+    if (!s) return;
+    if (x1 > s->w) x1 = s->w;
+    if (y1 > s->h) y1 = s->h;
+    px_clip_cut(&x, &y, &x1, &y1);
+    for (int64_t yy = y; yy < y1; yy++)
+        for (int64_t xx = x; xx < x1; xx++) {
+            uint32_t* p = &s->px[(size_t)yy * s->cw + (size_t)xx];
+            *p = sw_over(*p, r, g, b, a);
+        }
+}
+
+void hua_ui_on_outline(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) { px_use(ui); hua_ui_outline(x, y, w, h, color); }
+void hua_ui_on_blend(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color, int64_t alpha) { px_use(ui); hua_ui_blend(x, y, w, h, color, alpha); }
+
 void hua_ui_present(void) {
     SwWin* s = sw_cur();
     if (!s) return;
@@ -12896,6 +12998,20 @@ static void a11y_lx_pump(void);
 static int a11y_lx_fd(void);
 static void x_cursor_set(int idx);
 
+/* what the window manager may size the window to: a fixed window keeps w x h */
+static void x_size_hints(unsigned long win, int w, int h) {
+    XSizeH hints;
+    memset(&hints, 0, sizeof(hints));
+    if (!g_sw_resizable) { hints.flags = 16 | 32; hints.min_width = hints.max_width = w; hints.min_height = hints.max_height = h; }   /* PMinSize | PMaxSize */
+    else { hints.flags = 16; hints.min_width = g_px_minw ? g_px_minw : 160; hints.min_height = g_px_minh ? g_px_minh : 100; }
+    X.SetWMNormalHints(g_xdpy, win, &hints);
+}
+
+static void be_min_size(void) {
+    for (int i = 0; i < g_sw_n; i++)
+        if (g_sw[i].open && g_sw_resizable) { x_size_hints(g_sw[i].xwin, g_sw[i].w, g_sw[i].h); X.Flush(g_xdpy); }
+}
+
 static bool be_create(int idx, const char* title, int w, int h) {
     a11y_lx_title(title);
     SwWin* s = &g_sw[idx];
@@ -12909,11 +13025,7 @@ static bool be_create(int idx, const char* title, int w, int h) {
     X.SetWMProtocols(g_xdpy, win, &prot, 1);
     unsigned long xdnd = 5;                              /* this window takes drops */
     X.ChangeProperty(g_xdpy, win, A_XDNDAWARE, XA_ATOM_, 32, 0, (const unsigned char*)&xdnd, 1);
-    XSizeH hints;
-    memset(&hints, 0, sizeof(hints));
-    if (!g_sw_resizable) { hints.flags = 16 | 32; hints.min_width = hints.max_width = w; hints.min_height = hints.max_height = h; }   /* PMinSize | PMaxSize */
-    else { hints.flags = 16; hints.min_width = 160; hints.min_height = 100; }
-    X.SetWMNormalHints(g_xdpy, win, &hints);
+    x_size_hints(win, w, h);
     s->xwin = win;
     if (g_px_cursor) x_cursor_set(idx);
     s->xgc = X.CreateGC(g_xdpy, win, 0, NULL);
@@ -13966,6 +14078,16 @@ static bool m_pointer_move(int idx, id ev, int x, int y, int mods) {
     return false;
 }
 
+static void m_min_size(id win) {
+    MSz z = { (double)g_px_minw, (double)g_px_minh };   /* 0 is AppKit's own default */
+    ((void (*)(id, SEL, MSz))mc_msg)(win, MS("setContentMinSize:"), z);
+}
+
+static void be_min_size(void) {
+    for (int i = 0; i < g_sw_n; i++)
+        if (g_sw[i].open && g_sw[i].nat && g_sw_resizable) m_min_size((id)g_sw[i].nat);
+}
+
 static bool be_create(int idx, const char* title, int w, int h) {
     SwWin* s = &g_sw[idx];
     unsigned long style = 1 | 2 | 4 | (g_sw_resizable ? 8 : 0);     /* titled, closable, miniaturizable, resizable */
@@ -13975,6 +14097,7 @@ static bool be_create(int idx, const char* title, int w, int h) {
     if (!win) { snprintf(g_sw_err, sizeof(g_sw_err), "AppKit did not create a window"); return false; }
     mv_b(win, "setReleasedWhenClosed:", 0);
     if (m_delegate()) mv1(win, "setDelegate:", m_delegate());
+    if (g_sw_resizable) m_min_size(win);
     mv1(win, "setTitle:", m_str(title));
     mv_b(win, "setAcceptsMouseMovedEvents:", 1);
     id view = mo0(win, "contentView");
@@ -14424,6 +14547,7 @@ static int be_scale(void) { return 100; }     /* the surface is in points; AppKi
 static bool be_start(void) { snprintf(g_sw_err, sizeof(g_sw_err), "ui has no window system on this platform (Windows, Linux with X11 and macOS are supported)"); return false; }
 static bool be_create(int idx, const char* title, int w, int h) { (void)idx; (void)title; (void)w; (void)h; return false; }
 static void be_destroy(int idx) { (void)idx; }
+static void be_min_size(void) {}
 static void be_present(int idx) { (void)idx; }
 static void be_pump(int wait_ms) { (void)wait_ms; }
 static void be_wait(struct pollfd* pf, int n, int64_t us) { poll(pf, (nfds_t)n, us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000)); }
