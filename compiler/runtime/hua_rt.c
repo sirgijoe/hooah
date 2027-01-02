@@ -6402,6 +6402,33 @@ static void rt_wait_us(int64_t us, HANDLE wake) {
     if (t) CloseHandle(t);
 }
 #elif defined(__APPLE__)
+/* macOS may end a wait late by a part of its length, NOTE_CRITICAL or not (9 ms of 120 on a virtual Mac). So a long wait is asked for in
+   parts: this one leaves an eighth, at least 12 ms, for the next, and the last is too short to end late by much. */
+static int64_t rt_part_us(int64_t left) {
+    int64_t rest = left / 8 > 12000 ? left / 8 : 12000;
+    return left > 16000 ? left - rest : left;
+}
+/* poll, until `us` is up (-1: no limit), with the kqueue's timer: poll's own limit ends 2 ms late or more. `pf` has room for one more. */
+static void rt_poll_us(struct pollfd* pf, int n, int64_t us) {
+    static int kq = -1;
+    struct pollfd one;
+    if (!pf) pf = &one;
+    if (us > 0 && kq < 0 && (kq = kqueue()) >= 0) fcntl(kq, F_SETFD, FD_CLOEXEC);
+    int64_t end = us > 0 ? rt_mono_us() + us : 0;
+    for (int64_t left = us; us > 0 && kq >= 0 && left > 0; left = end - rt_mono_us()) {
+        struct kevent k;
+        struct timespec now = { 0, 0 };
+        EV_SET(&k, 1, EVFILT_TIMER, EV_DELETE, 0, 0, NULL);   /* one that an earlier wait did not need, or the last part's */
+        (void)kevent(kq, &k, 1, NULL, 0, &now);
+        EV_SET(&k, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS | NOTE_CRITICAL, rt_part_us(left), NULL);
+        if (kevent(kq, &k, 1, NULL, 0, &now) < 0) { us = left; break; }
+        pf[n].fd = kq; pf[n].events = POLLIN; pf[n].revents = 0;
+        int got = poll(pf, (nfds_t)n + 1, -1);
+        if (got != 1 || !pf[n].revents) return;   /* something is ready, or a signal came */
+    }
+    if (us > 0 && kq >= 0 && end - rt_mono_us() <= 0) return;
+    poll(pf, (nfds_t)n, us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000));
+}
 static void rt_wait_us(int64_t us, int wake) {
     int kq = kqueue();
     if (kq >= 0) {
@@ -6432,8 +6459,7 @@ void hua_clock_sleep(HuaVal cap, int64_t ms) {
 #ifdef _WIN32
         rt_wait_us(left, NULL);
 #else
-        /* macOS may end a long wait late by a part of its length (9 ms of 120 on a virtual Mac): the last 12 ms are a wait of their own */
-        rt_wait_us(left > 16000 ? left - 12000 : left, -1);
+        rt_wait_us(rt_part_us(left), -1);
 #endif
     }
 #else
@@ -14088,8 +14114,24 @@ static void be_pump(int wait_ms) {
 #include <sys/event.h>
 static void* g_m_cffd = NULL;
 static void (*cf_arm)(void*, unsigned long);
+static int g_m_kq = -1;
+static int64_t g_m_until = 0;     /* the end of the wait that runs, 0: it has none */
+static void m_timer(int64_t left) {
+    struct kevent k;
+    struct timespec now = { 0, 0 };
+    EV_SET(&k, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS | NOTE_CRITICAL, rt_part_us(left), NULL);
+    kevent(g_m_kq, &k, 1, NULL, 0, &now);
+}
 static void m_fd_ready(void* f, unsigned long what, void* info) {
-    (void)f; (void)what; (void)info;
+    (void)what; (void)info;
+    struct kevent k;
+    struct timespec now = { 0, 0 };
+    int64_t left = g_m_until ? g_m_until - rt_mono_us() : 0;
+    if (left > 0 && kevent(g_m_kq, NULL, 0, &k, 1, &now) == 1 && k.filter == EVFILT_TIMER) {   /* the first part is over: the next */
+        m_timer(left);
+        cf_arm(f, 1);   /* a descriptor that is ready as well stays so and calls again */
+        return;
+    }
     MPt z = { 0, 0 };
     id e = ((id (*)(id, SEL, unsigned long, MPt, unsigned long, double, long, id, short, long, long))mc_msg)(mc_cls("NSEvent"),
         MS("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"), 15, z, 0, 0.0, 0, NULL, 0, 0, 0);
@@ -14120,12 +14162,12 @@ static int m_kq(void) {
     void* src = g_m_cffd ? source(NULL, g_m_cffd, 0) : NULL;
     if (!src) { close(fd); return -1; }
     add(loop(), src, *modes);
-    kq = fd;
+    kq = g_m_kq = fd;
     return kq;
 }
 static void be_wait(struct pollfd* pf, int n, int64_t us) {
     int kq = (n > 0 || us > 0) && g_mapp ? m_kq() : -1;
-    if (!g_mapp) { poll(pf, (nfds_t)n, us < 0 ? -1 : us > 2000000000LL ? 2000000 : (int)((us + 999) / 1000)); return; }
+    if (!g_mapp) { rt_poll_us(pf, n, us); return; }
     if (n > 0 && kq < 0 && (us < 0 || us > 20000)) us = 20000;      /* no way to put them into the run loop: look again soon */
     struct kevent k;
     struct timespec now = { 0, 0 };
@@ -14134,10 +14176,8 @@ static void be_wait(struct pollfd* pf, int n, int64_t us) {
         if (kevent(kq, &k, 1, NULL, 0, &now) < 0 && (us < 0 || us > 20000)) us = 20000;
     }
     /* the run loop's own timers may be up to 10 ms late, so the end of the wait is a timer of the kqueue that the system may not put off */
-    if (kq >= 0 && us > 0) {
-        EV_SET(&k, 1, EVFILT_TIMER, EV_ADD | EV_ONESHOT, NOTE_USECONDS | NOTE_CRITICAL, us, NULL);
-        kevent(kq, &k, 1, NULL, 0, &now);
-    }
+    g_m_until = us > 0 ? rt_mono_us() + us : 0;
+    if (kq >= 0 && us > 0) m_timer(us);
     if (kq >= 0) cf_arm(g_m_cffd, 1);
     id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
     id until = us < 0 ? mo0(mc_cls("NSDate"), "distantFuture") : mo_d(mc_cls("NSDate"), "dateWithTimeIntervalSinceNow:", (double)us / 1000000.0);
@@ -19208,7 +19248,11 @@ static void ev_wait(EvLoop* lp, int64_t until) {
     if (until >= 0 && left <= 0) return;
     if (unseen && (left < 0 || left > 20000)) left = 20000;
     if (ev_find(lp, EV_UI, 0)) be_wait(pf, n, left);
+#ifdef __APPLE__
+    else rt_poll_us(pf, n, left);
+#else
     else poll(pf, (nfds_t)n, left < 0 ? -1 : left > 2000000000LL ? 2000000 : (int)((left + 999) / 1000));
+#endif
     ev_trace();
     char junk[64];
     while (g_ev_wake[0] >= 0 && read(g_ev_wake[0], junk, sizeof junk) > 0) {}
@@ -29052,23 +29096,22 @@ static void rt_stop_point(void) {
 /* clock.sleep while a plugin's handle is open: a stop signal, which may come to another thread, must end it. False: sleep as usual. */
 static bool rt_nap(int64_t ms) {
     if (hp_get(&g_hp_open) == 0) return false;
-    int64_t end = rt_mono_ms() + ms;
-    if (end < ms) end = INT64_MAX;
+    int64_t end = rt_mono_us() + (ms > 1000000000000LL ? 1000000000000LL : ms) * 1000;
     for (;;) {
         rt_stop_point();
-        int64_t left = end - rt_mono_ms();
+        int64_t left = end - rt_mono_us();
         if (left <= 0) return true;
-        if (left > 1000000000) left = 1000000000;
+        if (left > 1000000000000LL) left = 1000000000000LL;
 #ifdef _WIN32
-        rt_wait_us(left * 1000, g_ev_wake);
+        rt_wait_us(left, g_ev_wake);
 #else
 #ifdef __APPLE__
         char junk[64];
-        rt_wait_us(left * 1000, g_ev_wake[0]);
+        rt_wait_us(rt_part_us(left), g_ev_wake[0]);
 #else
         struct pollfd p = { g_ev_wake[0], POLLIN, 0 };
         char junk[64];
-        poll(&p, 1, (int)left);
+        poll(&p, 1, (int)((left + 999) / 1000));
 #endif
         while (read(g_ev_wake[0], junk, sizeof junk) > 0) {}
 #endif
