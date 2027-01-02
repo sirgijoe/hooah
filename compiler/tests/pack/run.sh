@@ -12,6 +12,7 @@ HOST=linux; PROG=hello-linux/hello; [ "$(uname -s)" = Darwin ] && { HOST=macos; 
 bytes() { od -An -tx1 -j "$2" -N "$3" "$1" | tr -d ' \n'; }
 
 P="$T/proj"; mkdir -p "$P"; : >"$P/hua.toml"; printf 'packed' >"$P/v.txt"; printf 'my terms\n' >"$P/LICENSE"
+mkdir -p "$P/docs"; printf 'my notice\n' >"$P/docs/n"; ln -s docs/n "$P/NOTICE"; printf 'not yours\n' >"$T/private"; ln -s ../private "$P/COPYING"; ln -s "$T/private" "$P/LICENSE-MORE"
 cat >"$P/hello.hua" <<'HUA'
 use embed
 use crypto
@@ -46,6 +47,11 @@ else
   sh "$HS" pack "$P/hello.hua" -o "$T/dist" --target $HOST >"$T/o" 2>&1; is $? 0 "the host's own folder: $(tail -c 600 "$T/o")"
   mv "$P" "$T/gone"; is "$(cd "$T" && env -i "$T/dist/$PROG")" "packed $HOST true" "the $HOST program with the sources gone"
 fi
+
+# a licence file that is a link: packed when it stays in the project, left out and named when it leads out of it
+has "$T/o" "COPYING leads out of the project" "a link out of the project"; has "$T/o" "LICENSE-MORE leads out of the project" "an absolute link out of the project"
+n=$((n+1)); [ -z "$(grep -rl "not yours" "$T/dist")" ] || bad "packed a file from outside the project: $(grep -rl "not yours" "$T/dist" | head -3)"
+is "$(cat "$T/dist/hello-linux/licenses/program/NOTICE" 2>/dev/null)" "my notice" "a link inside the project"
 
 [ $fail -eq 0 ] && echo "PASS pack ($n checks)"
 exit $fail

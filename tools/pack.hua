@@ -271,11 +271,14 @@ end
 >> is_licence("OFL-Inter.txt") == true
 >> is_licence("shim.c") == false
 
-rule copy_file(files fs.Files, src Text, dst Text) Nothing fails Text
-    data_ = files.read_bytes(src).or_err(f"cannot read {src}")?
+rule put_file(files fs.Files, dst Text, data_ Bytes) Nothing fails Text
     files.make_dir(path.parent(dst)).or_err(f"cannot make {path.parent(dst)}")?
     files.write_bytes(dst, data_).or_err(f"cannot write {dst}")?
     Pass(Nothing)
+end
+
+rule copy_file(files fs.Files, src Text, dst Text) Nothing fails Text
+    put_file(files, dst, files.read_bytes(src).or_err(f"cannot read {src}")?)
 end
 
 // The licence files under `folder`, kept in their folders.
@@ -298,8 +301,58 @@ rule copy_licences(files fs.Files, folder Text, dst Text, depth Int) Nothing fai
     Pass(Nothing)
 end
 
+// The project's folder: the nearest one at or above `own` with a hua.toml, else `own` itself; and where `own` is in it.
+data Place
+    root Text
+    rel Text
+end
+
+>> project_of(fs.fake({"/w/hua.toml": "", "/w/a/b/c.hua": ""}), "/w/a/b") == Place("/w", "a/b")
+>> project_of(fs.fake({"/w/a/c.hua": ""}), "/w/a") == Place("/w/a", "")
+rule project_of(files fs.Files, own Text) Place
+    d = files.realpath(own).or(own)
+    top = Place(d, "")
+    rel = ""
+    each _ from 0..256
+        if files.exists(path.join(d, "hua.toml"))
+            return Place(d, rel)
+        end
+        up = path.parent(d)
+        if up == "" or up == d
+            break
+        end
+        if rel == ""
+            rel = path.name(d)
+        else
+            rel = path.join(path.name(d), rel)
+        end
+        d = up
+    end
+    top
+end
+
+// The program's own licence files. A link that leads out of the project is left out and named: what it leads to is not the project's to give away.
+rule own_licences(files fs.Files, own Text, dst Text, out io.Out) Nothing fails Text
+    at = project_of(files, own)
+    inside = files.read_only(at.root)
+    each nm from files.list(own).or([Text]()).sorted
+        if not is_licence(nm)
+            continue
+        end
+        when inside.read_bytes(path.join(at.rel, nm))
+            Pass(data_) => put_file(files, path.join(dst, nm), data_)?
+            Fail(e) =>
+                when e
+                    fs.Denied(_) => out.warn(f"hua pack: {path.join(own, nm)} leads out of the project ({at.root}), so it is not packed")
+                    _ => Nothing
+                end
+        end
+    end
+    Pass(Nothing)
+end
+
 // Hooah's own licences, those of the native plugins the program uses (their staged sources), and the program's own.
-rule licences(files fs.Files, t Tool, o Opts, g Gen, dst Text) Nothing fails Text
+rule licences(files fs.Files, t Tool, o Opts, g Gen, dst Text, out io.Out) Nothing fails Text
     copy_file(files, path.join(t.root, "LICENSE"), path.join(dst, "hooah/LICENSE"))?
     copy_file(files, path.join(t.root, "NOTICE"), path.join(dst, "hooah/NOTICE"))?
     copy_file(files, path.join(t.root, "compiler/runtime/fonts/OFL-Inter.txt"), path.join(dst, "hooah/OFL-Inter.txt"))?
@@ -309,12 +362,7 @@ rule licences(files fs.Files, t Tool, o Opts, g Gen, dst Text) Nothing fails Tex
     if own == ""
         own = "."
     end
-    each nm from files.list(own).or([Text]()).sorted
-        if is_licence(nm) and files.read_bytes(path.join(own, nm)).is_pass
-            copy_file(files, path.join(own, nm), path.join(dst, f"program/{nm}"))?
-        end
-    end
-    Pass(Nothing)
+    own_licences(files, own, path.join(dst, "program"), out)
 end
 
 rule pack_one(files fs.Files, runner proc.Runner, t Tool, o Opts, system Text, work Text, out io.Out) Nothing fails Text
@@ -364,7 +412,7 @@ rule pack_one(files fs.Files, runner proc.Runner, t Tool, o Opts, system Text, w
         files.write(path.join(place, "Contents/Info.plist"), plist(name)).or_err("cannot write Info.plist")?
     end
     files.make_runnable(program).or_err(f"cannot make {program} runnable")?
-    licences(files, t, o, g, notes)?
+    licences(files, t, o, g, notes, out)?
     out.print(f"packed {system}: {place}")
     Pass(Nothing)
 end
