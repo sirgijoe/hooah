@@ -3267,6 +3267,8 @@ rule _builtin_sig(kind Text, name Text) Text
         "ui.draw_text" => return "I,I,I,I,I,B,T"
         "ui.draw_image" => return "I,I,I,I,Y"
         "ui.fake_pixel" => return "I,I"
+        "ui.ime_at" => return "I,I,I"
+        "ui.fake_ime" => return "-"
         "ui.geometry" => return "-"
         "ui.screens" => return "-"
         "ui.fit" => return "I,I,I,I"
@@ -7944,7 +7946,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt == "StdMod:ui" and mname == "text"
                         prog.errors.add(f"line {ln}: `ui.text` was removed; use `u.draw_text(x, y, px, fg, bg, bold, txt)` on `sys.ui` or a `ui.Ui` parameter")
                         ty = "?"
-                    else if bt == "StdMod:ui" and mname in ["open", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close", "control", "controls_done", "fake_controls"]
+                    else if bt == "StdMod:ui" and mname in ["open", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close", "control", "controls_done", "fake_controls", "ime_at", "fake_ime"]
                         prog.errors.add(f"line {ln}: `ui.{mname}` is not a module function; windows and drawing need the capability: call it on `sys.ui` in `main`, or on a `ui.Ui` parameter (`u.{mname}(...)`)")
                         ty = "?"
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
@@ -8125,9 +8127,9 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Text"
                     else if bt == "ui.Ui" and mname in ["text_width", "text_fit", "fake_pixel", "mods", "win_open"]
                         ty = "Int"
-                    else if bt == "ui.Ui" and mname in ["geometry", "screens", "fit", "font_metrics"]
+                    else if bt == "ui.Ui" and mname in ["geometry", "screens", "fit", "font_metrics", "fake_ime"]
                         ty = "[Int]"
-                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close", "control", "controls_done"]
+                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close", "control", "controls_done", "ime_at"]
                         ty = "Nothing"
                     else if bt == "ui.Ui" and mname == "fake_controls"
                         ty = "[Text]"
@@ -15190,6 +15192,8 @@ rule builtin_signatures() [Text]
         "`u.fake_pixel(x, y)` -> `Int`",
         "`u.control(role, name, value, state, x, y, w, h)` -> `Nothing`",
         "`u.controls_done()` -> `Nothing`",
-        "`u.fake_controls()` -> `[Text]`"
+        "`u.fake_controls()` -> `[Text]`",
+        "`u.ime_at(x, y, h)` -> `Nothing`",
+        "`u.fake_ime()` -> `[Int]`"
     ]
 end

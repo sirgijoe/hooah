@@ -1111,6 +1111,10 @@ HuaVal hua_ui_text_fit(HuaVal txt, int64_t px, bool bold, int64_t max_w);
 void hua_ui_draw_text(int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt);
 void hua_ui_draw_image(int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels);
 HuaVal hua_ui_fake_pixel(int64_t x, int64_t y);
+void hua_ui_ime_at(int64_t x, int64_t y, int64_t h);
+HuaVal hua_ui_fake_ime(void);
+void hua_ui_on_ime_at(HuaVal ui, int64_t x, int64_t y, int64_t h);
+HuaVal hua_ui_on_fake_ime(HuaVal ui);
 /* the same calls with their ui.Ui value: each ui.fake has its own pixels and windows */
 void hua_ui_on_clear(HuaVal ui, int64_t color);
 void hua_ui_on_rect(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, int64_t color);

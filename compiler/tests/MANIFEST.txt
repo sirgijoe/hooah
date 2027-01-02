@@ -2678,6 +2678,9 @@ pass	compiler/tests/runtime_fixes/two_fakes.hua	5 examples: 5 passed
 pass	compiler/tests/runtime_fixes/key_names.hua	8 examples: 8 passed
 probe	compiler/tests/rv_faults/ui_key_f13.hua
 probe	compiler/tests/rv_faults/ui_key_made_up.hua
+probe	compiler/tests/rv_faults/ui_compose_text.hua
+probe	compiler/tests/rv_faults/ui_compose_past_end.hua
+probe	compiler/tests/rv_faults/ui_compose_w2.hua
 probe	compiler/tests/rv_faults/ui_key_page_down.hua
 probe	compiler/tests/rv_faults/ui_key_capital.hua
 probe	compiler/tests/rv_faults/ui_key_ctrl_up.hua
@@ -3067,3 +3070,5 @@ reject	compiler/tests/embed/no_utf8.hua	is not UTF-8 text
 reject	compiler/tests/embed/no_folder.hua	assets
 reject	compiler/tests/embed/no_use.hua	add `use embed`
 support	compiler/tests/embed/sub/mod.hua
+# input-method composition and the candidate place, with the fake window
+pass	compiler/tests/ui_ime/ime_fake.hua	5 examples: 5 passed

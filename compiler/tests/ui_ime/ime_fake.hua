@@ -1,0 +1,63 @@
+// IME composition with the fake window: "compose:<caret>:<text>" is the text being composed, the caret counted in
+// characters; "compose:0:" ends it; what is committed comes as "text:". u.ime_at places the candidate list.
+use ui
+
+rule steps(u ui.Ui, n Int) [Text]
+    out = [Text]()
+    each i from 0..n
+        out.add(u.step(0))
+    end
+    out
+end
+
+rule composing() [Text]
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event("compose:1:n")
+    u.fake_event("compose:2:に😀")
+    u.fake_event("compose:0:a:b")
+    u.fake_event("compose:0:")
+    u.fake_event("text:日")
+    steps(u, 5)
+end
+
+>> composing() == ["compose:1:n", "compose:2:に😀", "compose:0:a:b", "compose:0:", "text:日"]
+
+rule never_placed() [Int]
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_ime()
+end
+
+>> never_placed() == []
+
+rule placed() [Int]
+    u = ui.fake([0, 0, 800, 600])
+    u.ime_at(5, 6, 7)
+    u.ime_at(10, 20, 16)
+    u.fake_ime()
+end
+
+>> placed() == [0, 10, 20, 16]
+
+// the place is the draw target's
+rule second_window() [Int]
+    u = ui.fake([0, 0, 800, 600])
+    id = u.win_open("b", 100, 100)
+    defer u.win_close(id)
+    _ = u.target(id)
+    u.ime_at(1, 2, 3)
+    u.fake_event("w1:compose:1:x")
+    u.fake_ime()
+end
+
+>> second_window() == [1, 1, 2, 3]
+
+rule two_fakes() [[Int]]
+    a = ui.fake([0, 0, 800, 600])
+    a.ime_at(1, 2, 3)
+    b = ui.fake([0, 0, 800, 600])
+    before = b.fake_ime()
+    b.ime_at(4, 5, 6)
+    [before, a.fake_ime(), b.fake_ime()]
+end
+
+>> two_fakes() == [[], [0, 1, 2, 3], [0, 4, 5, 6]]

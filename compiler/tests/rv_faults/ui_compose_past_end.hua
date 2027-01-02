@@ -1,0 +1,8 @@
+// no real window sends compose:3:ab, so ui.fake refuses it.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event("compose:3:ab")
+    sys.print("accepted")
+end

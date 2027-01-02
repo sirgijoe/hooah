@@ -1,0 +1,8 @@
+// no real window sends w1:compose:1:, so ui.fake refuses it.
+use ui
+
+rule main(sys)
+    u = ui.fake([0, 0, 800, 600])
+    u.fake_event("w1:compose:1:")
+    sys.print("accepted")
+end

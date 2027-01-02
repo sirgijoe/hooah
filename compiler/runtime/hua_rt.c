@@ -9028,6 +9028,16 @@ int hua_px_key_refused(const char* ev, int mods, char* why, size_t cap) {
         while (*p >= '0' && *p <= '9') p++;
         if (*p == ':') ev = p + 1;
     }
+    if (strncmp(ev, "compose:", 8) == 0) {               /* compose:<caret>:<text>, the caret in characters, within the text */
+        const char* p = ev + 8;
+        long caret = 0, chars = 0;
+        while (*p >= '0' && *p <= '9' && caret < PX_EV_LEN) caret = caret * 10 + (*p++ - '0');
+        bool ok = p > ev + 8 && *p == ':';
+        for (const char* t = p + 1; ok && *t; t++) if (((unsigned char)*t & 0xC0) != 0x80) chars++;
+        if (ok && caret <= chars) return 0;
+        snprintf(why, cap, "ui.fake: no real window sends %.60s", ev);
+        return 1;
+    }
     bool up = strncmp(ev, "keyup:", 6) == 0;
     if (!up && strncmp(ev, "key:", 4) != 0) return 0;
     const char* n = ev + (up ? 6 : 4);
@@ -9049,6 +9059,10 @@ int hua_px_key_refused(const char* ev, int mods, char* why, size_t cap) {
     }
     return 0;
 }
+
+/* where the program's text caret is (u.ime_at): the draw target's id, x, y and the line height, for the candidate list */
+static int64_t g_px_ime[4];
+static bool g_px_ime_set = false;
 
 /* a letter of a script with no Latin letters (Greek, Cyrillic, Hebrew, Arabic, kana ..): its key is named by a Latin layout */
 #ifndef _WIN32
@@ -9969,6 +9983,7 @@ static bool px_target_select(int id) {
 }
 
 static void px_win_reset_all(void) {
+    g_px_ime_set = false;
 #ifndef HUA_NO_FONT
     free(g_px_fb0); g_px_fb0 = NULL;
 #endif
@@ -10028,6 +10043,8 @@ typedef struct {
     int tgt, wid_next, clip_n, clip_cap;
     int64_t (*clip)[4];
     A11yWin* a11y;
+    int64_t ime[4];
+    bool ime_set;
 } PxFake;
 static PxFake* g_px_owner = NULL;
 static PxFake* g_px_newest = NULL;
@@ -10044,6 +10061,7 @@ static void px_park(PxFake* s) {
     s->tgt = g_px_tgt; g_px_tgt = 0;
     s->tgt_closed = g_px_tgt_closed; g_px_tgt_closed = false;
     s->wid_next = g_px_wid_next; g_px_wid_next = 1;
+    memcpy(s->ime, g_px_ime, sizeof(g_px_ime)); s->ime_set = g_px_ime_set; g_px_ime_set = false;
     free(s->clip);
     s->clip = g_clip; s->clip_n = g_clip_n; s->clip_cap = g_clip_cap;
     g_clip = NULL; g_clip_n = 0; g_clip_cap = 0;
@@ -10059,6 +10077,7 @@ static void px_load(PxFake* s) {
     g_px_wid = s->wid; g_px_wid_n = s->wid_n;
     s->wid = NULL; s->wid_n = 0;
     g_px_tgt = s->tgt; g_px_wid_next = s->wid_next; g_px_tgt_closed = s->tgt_closed;
+    memcpy(g_px_ime, s->ime, sizeof(g_px_ime)); g_px_ime_set = s->ime_set;
     free(g_clip);
     g_clip = s->clip; g_clip_n = s->clip_n; g_clip_cap = s->clip_cap;
     s->clip = NULL; s->clip_n = 0; s->clip_cap = 0;
@@ -10106,6 +10125,21 @@ void hua_ui_on_unclip(HuaVal ui) { px_use(ui); hua_ui_unclip(); }
 void hua_ui_on_glyph(HuaVal ui, int64_t x, int64_t y, int64_t scale, int64_t color, HuaVal rows) { px_use(ui); hua_ui_glyph(x, y, scale, color, rows); }
 void hua_ui_on_draw_text(HuaVal ui, int64_t x, int64_t y, int64_t px, int64_t fg, int64_t bg, bool bold, HuaVal txt) { px_use(ui); hua_ui_draw_text(x, y, px, fg, bg, bold, txt); }
 void hua_ui_on_draw_image(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h, HuaVal pixels) { px_use(ui); hua_ui_draw_image(x, y, w, h, pixels); }
+void hua_ui_ime_at(int64_t x, int64_t y, int64_t h) {
+    px_lock();
+    g_px_ime[0] = g_px_tgt; g_px_ime[1] = x; g_px_ime[2] = y; g_px_ime[3] = h;
+    g_px_ime_set = true;
+    px_unlock();
+}
+
+HuaVal hua_ui_fake_ime(void) {
+    HuaVal out = hua_list_new();
+    for (int i = 0; g_px_ime_set && i < 4; i++) hua_list_add(&out, hua_int(g_px_ime[i]));
+    return out;
+}
+
+void hua_ui_on_ime_at(HuaVal ui, int64_t x, int64_t y, int64_t h) { px_use(ui); hua_ui_ime_at(x, y, h); }
+HuaVal hua_ui_on_fake_ime(HuaVal ui) { px_use(ui); return hua_ui_fake_ime(); }
 HuaVal hua_ui_on_fake_pixel(HuaVal ui, int64_t x, int64_t y) { px_use(ui); return hua_ui_fake_pixel(x, y); }
 HuaVal hua_ui_on_win_open(HuaVal ui, HuaVal title, int64_t w, int64_t h) { px_use(ui); return hua_ui_win_open(title, w, h); }
 void hua_ui_on_win_close(HuaVal ui, int64_t id) { px_use(ui); hua_ui_win_close(id); }
@@ -10452,8 +10486,84 @@ static const char* ui_key_name(WPARAM vk, char one[4]) {
 }
 
 /* The keyboard messages of the main window (id 0) and the second ones. True when the message was used up. */
+/* Input methods: the text being composed goes out as "compose:<caret>:<text>" ("compose:0:" ends it); the result still
+   arrives as WM_CHAR, so as "text:". Once the program calls u.ime_at it draws the composition itself: the system's own
+   composition window is then hidden and the candidate list opens at that place. imm32.dll is loaded when first needed. */
+typedef struct { DWORD style; POINT pt; RECT area; } PxImeForm;
+typedef struct { DWORD index, style; POINT pt; RECT area; } PxImeCand;
+static struct {
+    HANDLE (WINAPI* get)(HWND);
+    BOOL (WINAPI* release)(HWND, HANDLE);
+    LONG (WINAPI* str)(HANDLE, DWORD, LPVOID, DWORD);
+    BOOL (WINAPI* comp)(HANDLE, PxImeForm*);
+    BOOL (WINAPI* cand)(HANDLE, PxImeCand*);
+} g_imm;
+
+static bool ui_imm(void) {
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        HMODULE m = LoadLibraryA("imm32.dll");
+        if (m) {
+            *(FARPROC*)(void*)&g_imm.get = GetProcAddress(m, "ImmGetContext");
+            *(FARPROC*)(void*)&g_imm.release = GetProcAddress(m, "ImmReleaseContext");
+            *(FARPROC*)(void*)&g_imm.str = GetProcAddress(m, "ImmGetCompositionStringW");
+            *(FARPROC*)(void*)&g_imm.comp = GetProcAddress(m, "ImmSetCompositionWindow");
+            *(FARPROC*)(void*)&g_imm.cand = GetProcAddress(m, "ImmSetCandidateWindow");
+        }
+    }
+    return g_imm.get && g_imm.release && g_imm.str && g_imm.comp && g_imm.cand;
+}
+
+/* the place u.ime_at gave for window id, read as one (the program's thread writes it) */
+static bool ui_ime_place(int id, int64_t out[4]) {
+    px_lock();
+    bool is = g_px_ime_set && g_px_ime[0] == id;
+    memcpy(out, g_px_ime, sizeof(g_px_ime));
+    px_unlock();
+    return is;
+}
+
+static void ui_ime_msg(int id, HWND hwnd, UINT msg, LPARAM lp) {
+    HANDLE c = ui_imm() ? g_imm.get(hwnd) : NULL;
+    if (!c) return;
+    int64_t at_win[4];
+    if (ui_ime_place(id, at_win)) {
+        LONG x = (LONG)at_win[1], y = (LONG)at_win[2], b = (LONG)(at_win[2] + at_win[3]);
+        PxImeForm f = { 0x0002 /* CFS_POINT */, { x, y }, { 0, 0, 0, 0 } };
+        PxImeCand k = { 0, 0x0080 /* CFS_EXCLUDE */, { x, b }, { x, y, x + 1, b } };
+        g_imm.comp(c, &f);
+        g_imm.cand(c, &k);
+    }
+    if (msg == WM_IME_COMPOSITION) {
+        wchar_t w[256];
+        char u[780], ev[PX_EV_LEN];
+        LONG got = (lp & 0x0008 /* GCS_COMPSTR */) ? g_imm.str(c, 0x0008, w, sizeof(w)) : 0;
+        int n = got > 0 ? (int)(got / 2) : 0;
+        LONG at = n ? g_imm.str(c, 0x0080 /* GCS_CURSORPOS */, NULL, 0) : 0;
+        int caret = 0;
+        for (int i = 0; i < n && i < (int)(at & 0xFFFF); i++) if (w[i] < 0xDC00 || w[i] > 0xDFFF) caret++;
+        int k = n ? WideCharToMultiByte(CP_UTF8, 0, w, n, u, (int)sizeof(u) - 1, NULL, NULL) : 0;
+        u[k > 0 ? k : 0] = 0;
+        snprintf(ev, sizeof(ev), "compose:%d:%s", k > 0 ? caret : 0, u);
+        ui_push_w(id, ev);
+    }
+    g_imm.release(hwnd, c);
+}
+
 static bool ui_key_msg(int id, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
+        case WM_IME_STARTCOMPOSITION: {
+            int64_t at[4];
+            ui_ime_msg(id, hwnd, msg, lp);
+            return ui_ime_place(id, at);                         /* handled = no composition window of the system's */
+        }
+        case WM_IME_COMPOSITION:
+            ui_ime_msg(id, hwnd, msg, lp);
+            return false;                                        /* the default makes the result into WM_CHAR */
+        case WM_IME_ENDCOMPOSITION:
+            ui_push_w(id, "compose:0:");
+            return false;
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
             char one[4];
@@ -12747,6 +12857,7 @@ static int m_win_idx(id w) {
     return -1;
 }
 
+static void m_take_drops(id win);
 static bool be_create(int idx, const char* title, int w, int h) {
     SwWin* s = &g_sw[idx];
     unsigned long style = 1 | 2 | 4 | (g_sw_resizable ? 8 : 0);     /* titled, closable, miniaturizable, resizable */
@@ -12767,6 +12878,7 @@ static bool be_create(int idx, const char* title, int w, int h) {
     mv0(win, "center");
     s->nat = win;
     g_sw[idx].down = false;
+    if (idx == 0) m_take_drops(win);                   /* files can be dropped on the main window, as on Windows */
     mv1(win, "makeKeyAndOrderFront:", NULL);
     return true;
 }
@@ -12955,6 +13067,45 @@ static void m_fd_ready(void* f, unsigned long what, void* info) {
         MS("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"), 15, z, 0, 0.0, 0, NULL, 0, 0, 0);
     if (e) ((void (*)(id, SEL, id, signed char))mc_msg)(g_mapp, MS("postEvent:atStart:"), e, 1);
 }
+/* A window hands drags to its delegate. The delegate's class is made at run time, with the two methods a drop needs. */
+static unsigned long m_drag_entered(id self, SEL cmd, id info) { (void)self; (void)cmd; (void)info; return 1; }   /* NSDragOperationCopy */
+
+static signed char m_drag_drop(id self, SEL cmd, id info) {
+    (void)self; (void)cmd;
+    id items = mo0(mo0(info, "draggingPasteboard"), "pasteboardItems");
+    long n = items ? ml0(items, "count") : 0, sent = 0;
+    for (long i = 0; i < n; i++) {
+        id s = mo1(mo_u(items, "objectAtIndex:", (unsigned long)i), "stringForType:", m_str("public.file-url"));
+        id url = s ? mo1(mc_cls("NSURL"), "URLWithString:", s) : NULL;      /* its path also resolves a file reference URL */
+        const char* p = url ? m_utf8(mo0(url, "path")) : NULL;
+        char ev[PX_EV_LEN];
+        if (p && snprintf(ev, sizeof(ev), "drop:%s", p) < (int)sizeof(ev)) { sw_push(0, ev, g_sw_mods); sent++; }
+    }
+    if (sent) m_fd_ready(NULL, 0, NULL);                        /* an empty event ends a ui.step that waits */
+    return sent > 0;
+}
+
+static void m_take_drops(id win) {
+    static id taker = NULL;
+    if (!taker) {
+        void* objc = dlopen("/usr/lib/libobjc.A.dylib", 2);
+        void* (*make)(void*, const char*, size_t);
+        signed char (*method)(void*, SEL, void (*)(void), const char*);
+        void (*reg)(void*);
+        *(void**)(void*)&make = objc ? dlsym(objc, "objc_allocateClassPair") : NULL;
+        *(void**)(void*)&method = objc ? dlsym(objc, "class_addMethod") : NULL;
+        *(void**)(void*)&reg = objc ? dlsym(objc, "objc_registerClassPair") : NULL;
+        void* cls = make && method && reg ? make(mc_cls("NSObject"), "HuaDropTaker", 0) : NULL;
+        if (!cls) return;
+        method(cls, MS("draggingEntered:"), (void (*)(void))m_drag_entered, "Q@:@");
+        method(cls, MS("performDragOperation:"), (void (*)(void))m_drag_drop, "c@:@");
+        reg(cls);
+        taker = mo0(mo0((id)cls, "alloc"), "init");
+    }
+    mv1(win, "setDelegate:", taker);
+    mv1(win, "registerForDraggedTypes:", mo1(mc_cls("NSArray"), "arrayWithObject:", m_str("public.file-url")));
+}
+
 static int m_kq(void) {
     static int kq = -1;
     static bool tried = false;

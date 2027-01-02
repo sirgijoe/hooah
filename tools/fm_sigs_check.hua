@@ -691,7 +691,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
         "open", "clip_set", "place", "target", "clip_get", "fake_pixel",
         "mods", "win_open", "geometry", "screens", "fit", "step", "clear",
         "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event",
-        "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text", "control", "controls_done", "fake_controls"
+        "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text", "control", "controls_done", "fake_controls", "ime_at", "fake_ime"
     ]
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
@@ -818,7 +818,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
         end
     end
 
-    out.print(f"Completeness check (checker dispatch vs fm --builtins): {disp_mods.len} module call(s) ({variant_ctors} variant ctors, 29 ui stubs), {disp_meths.len} method name(s), {missing.len} missing from builtin_signatures()")
+    out.print(f"Completeness check (checker dispatch vs fm --builtins): {disp_mods.len} module call(s) ({variant_ctors} variant ctors, 31 ui stubs), {disp_meths.len} method name(s), {missing.len} missing from builtin_signatures()")
     each ms from missing
         out.print(f"  FAIL MISSING BUILTIN: {ms}")
     end
