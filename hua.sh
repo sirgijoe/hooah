@@ -4,7 +4,10 @@
 # `test` prints failures and one summary line (`test <folder>`: every .hua file in it with `>>` examples), `-v` (or HUA_VERBOSE=1) adds a PASS line per example; `run` prints only the program's output, `-v` shows the build line on stderr.
 # Run ./bootstrap.sh once first. ui opens real windows on Windows, on Linux (X11 or XWayland, libX11 loaded at run time) and on macOS (Cocoa, loaded at run time); with no window system u.open answers false and says why on stderr.
 # Each invocation works in its own temporary directory (removed on exit), so concurrent runs never share files.
-ROOT=$(cd "$(dirname "$0")" && pwd)
+# this file may be run through a link to it; CDPATH would make `cd` print the folder
+_self=$0
+while [ -L "$_self" ]; do _to=$(readlink "$_self"); case "$_to" in /*) _self=$_to ;; *) _self=$(dirname "$_self")/$_to ;; esac; done
+ROOT=$(CDPATH= cd "$(dirname "$_self")" && pwd)
 HUA="$ROOT/bin/hua"; RT="$ROOT/compiler/runtime"; HUA_TOOLS="$ROOT/tools"
 USAGE="usage: $0 <check|build|test|run> file.hua [-v] [-o out] [check: --strict] [--allow-slow (test --fuzz, patch)] [patch: --strict --no-fuzz --line old new --verbose] [-- args]   or   $0 test <folder> [--recursive]   or   $0 status <folder>   or   $0 new <name> [folder]   or   $0 patch file.hua --delete <rule>   or   $0 pin|trust <plugin folder>   or   $0 toolchain [status|path]   or   $0 outline|context|slice|impact|deps|search|rename|fm|fmt ...   or   $0 help (every command with its flags)"
 [ $# -ge 1 ] || { echo "$USAGE" >&2; exit 2; }
@@ -404,7 +407,7 @@ hua_patch_calls() {
       k = 0; ex = ""
       while ((getline t < p) > 0) { k++; if (k == ln + 0) { ex = t; break } }
       close(p)
-      sub(/^[ \t]+/, "", ex); if (substr(ex, 1, 2) != ">>") next
+      sub(/^\357\273\277/, "", ex); sub(/^[ \t]+/, "", ex); if (substr(ex, 1, 2) != ">>") next
       ex = substr(ex, 3); sub(/^[ \t]+/, "", ex); sub(/[ \t\r]+$/, "", ex)
       if (substr(ex, 1, 1) == "(") ex = w[1] ex
       print "  " f ":" ln ": >> " ex
@@ -483,6 +486,8 @@ else
   "$WORK/$STEM.exe" "$@"
   RC=$?
 fi
+# the file a link leads to, so that a patch writes that file and the link stays
+hua_target() { _p=$1; while [ -L "$_p" ]; do _to=$(readlink "$_p"); case "$_to" in /*) _p=$_to ;; *) _p=$(dirname "$_p")/$_to ;; esac; done; printf '%s\n' "$_p"; }
 if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_MANIFEST" ]; then
   TAB=$(printf '\t')
   BAK_DIR="$WORK/backup"; mkdir -p "$BAK_DIR"; BAK_LOG="$WORK/backup.log"; : > "$BAK_LOG"; bi=0
@@ -495,6 +500,7 @@ if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_MANIFEST" ]; then
   while IFS=$TAB read -r sp dp; do
     [ -n "$sp" ] && [ -n "$dp" ] || continue
     bi=$((bi + 1))
+    dp=$(hua_target "$dp")
     dpar=$(dirname "$dp")
     CUR_TMP=$(mktemp "$dpar/.hua_tmp.XXXXXX") || { commit_err=1; break; }
     if cp -p "$dp" "$CUR_TMP" && cat "$sp" > "$CUR_TMP" && mv -f "$CUR_TMP" "$dp"; then   # cp -p keeps the mode of the file being replaced
@@ -516,9 +522,9 @@ if [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_MANIFEST" ]; then
   COMMITTING=0
   echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
 elif [ "$CMD" = "patch" ] && [ "$RC" -eq 0 ] && [ -f "$STAGE_HUA" ]; then
-  dpar=$(dirname "$ENTRY")
+  dst=$(hua_target "$ENTRY"); dpar=$(dirname "$dst")
   CUR_TMP=$(mktemp "$dpar/.hua_tmp.XXXXXX") || exit 1
-  cp -p "$ENTRY" "$CUR_TMP" && cat "$STAGE_HUA" > "$CUR_TMP" && mv -f "$CUR_TMP" "$ENTRY" || { rm -f "$CUR_TMP" 2>/dev/null || true; CUR_TMP=""; exit 1; }
+  cp -p "$dst" "$CUR_TMP" && cat "$STAGE_HUA" > "$CUR_TMP" && mv -f "$CUR_TMP" "$dst" || { rm -f "$CUR_TMP" 2>/dev/null || true; CUR_TMP=""; exit 1; }
   CUR_TMP=""
   echo "$STAGE_OUT" | sed 's/^STAGED:/OK: patched/'
   # B2: the test files that use the patched module (listed by bin/hua in <stage>.users) run against the patched file; one line says how they did

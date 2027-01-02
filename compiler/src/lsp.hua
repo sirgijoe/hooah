@@ -6,6 +6,7 @@ use checker
 use json
 use fs
 use path
+use impact
 
 data DepInfo
     uri Text
@@ -37,10 +38,46 @@ rule new_state() LspState
     LspState({Text: Text}(), {Text: ast.ProgramAst}(), {Text: {Text: DepInfo}}(), false)
 end
 
+rule _hex_val(c Int) Int
+    if c >= 48 and c <= 57
+        return c - 48
+    end
+    if c >= 65 and c <= 70
+        return c - 55
+    end
+    if c >= 97 and c <= 102
+        return c - 87
+    end
+    -1
+end
+
+// `%XX` escapes are the bytes of the UTF-8 text.
+>> _pct_decode("a%20b%C3%A9%23%2") == "a bé#%2"
+rule _pct_decode(s Text) Text
+    if not s.contains("%")
+        return s
+    end
+    b = Bytes(s)
+    out = [Int]()
+    i = 0
+    while i < b.len
+        if b[i] == 37 and i + 2 < b.len and _hex_val(b[i + 1]) >= 0 and _hex_val(b[i + 2]) >= 0
+            out.add(_hex_val(b[i + 1]) * 16 + _hex_val(b[i + 2]))
+            i += 3
+        else
+            out.add(b[i])
+            i += 1
+        end
+    end
+    Bytes(out).or(Bytes("")).as_text.or(s)
+end
+
 // Convert file:// URI to a local filesystem path.
 >> _uri_to_path("file:///c:/tmp/app.hua") == "c:/tmp/app.hua"
 >> _uri_to_path("file:///C%3A/tmp/a%20b.hua") == "C:/tmp/a b.hua"
 >> _uri_to_path("file:///home/u/app.hua") == "/home/u/app.hua"
+>> _uri_to_path("file:///home/u/%C3%A9%20%281%29/app.hua") == "/home/u/é (1)/app.hua"
+>> _uri_to_path("file://server/share/app.hua") == "//server/share/app.hua"
 rule _uri_to_path(uri Text) Text
     if not uri.starts_with("file://")
         return uri
@@ -48,8 +85,12 @@ rule _uri_to_path(uri Text) Text
     rest = uri.after("file://")
     if rest.starts_with("/")
         rest = rest[1..rest.len]
+    else if rest != "" and not rest.starts_with("localhost/")
+        return "//" + _pct_decode(rest)
+    else if rest != ""
+        rest = rest.after("localhost/")
     end
-    rest = rest.replace("%3A", ":").replace("%3a", ":").replace("%20", " ").replace("%2F", "/").replace("%2f", "/").replace("%5C", "\\").replace("%5c", "\\")
+    rest = _pct_decode(rest)
     if rest.len >= 2 and rest[1] == ":"
         return rest
     end
@@ -59,12 +100,24 @@ end
 // Convert a local filesystem path to a file:// URI.
 >> _path_to_uri("C:\\tmp\\app.hua") == "file:///C:/tmp/app.hua"
 >> _path_to_uri("/home/u/app.hua") == "file:///home/u/app.hua"
+>> _path_to_uri("/a b/é#%.hua") == "file:///a%20b/%C3%A9%23%25.hua"
 rule _path_to_uri(p Text) Text
-    np = p.replace("\\", "/")
-    if np.starts_with("/")
-        return "file://" + np
+    b = Bytes(p.replace("\\", "/"))
+    hex = "0123456789ABCDEF"
+    enc = ""
+    each i from 0..b.len
+        c = b[i]
+        // letters, digits, `-` `.` `/` `:` `_` `~` stay
+        if (c >= 48 and c <= 58) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45 or c == 46 or c == 47 or c == 95 or c == 126
+            enc += Bytes([c]).or(Bytes("")).as_text.or("")
+        else
+            enc += "%" + hex[c div 16] + hex[c % 16]
+        end
     end
-    "file:///" + np
+    if enc.starts_with("/")
+        return "file://" + enc
+    end
+    "file:///" + enc
 end
 
 rule _norm_path_key(p Text) Text
@@ -85,7 +138,7 @@ rule _find_open_doc(docs {Text: Text}, full_path Text) Text?
     Absent
 end
 
-rule _load_deps(st LspState, files fs.Read, base_dir Text, prog ast.ProgramAst, dl DepLoad) DepLoad
+rule _load_deps(st LspState, files fs.Files, base_dir Text, prog ast.ProgramAst, dl DepLoad) DepLoad
     each di from 0..prog.uses.len
         dep = prog.uses[di]
         upath = dep
@@ -256,8 +309,25 @@ rule _err_reply(id_val json.Value, code Int, message Text) Text
     json.emit(json.Map(msg))
 end
 
+// An error of a used module has that module's line numbers: it is shown on the `use` line of this document.
+>> _at_use_line("m: line 9: bad", "use m\n", parser.parse("use m\n")) == "line 1: m: line 9: bad"
+rule _at_use_line(msg Text, src Text, prog ast.ProgramAst) Text
+    each dep from prog.uses
+        if msg.starts_with(f"{dep}: ")
+            ls = src.lines
+            each i from 0..ls.len
+                t = ls[i].trim
+                if t.starts_with("use ") and (t.ends_with(dep))
+                    return f"line {i + 1}: {msg}"
+                end
+            end
+        end
+    end
+    msg
+end
+
 // Check an open document buffer (resolving local `use` modules) and return updated state + publishDiagnostics notification.
-rule _check_doc(st LspState, files fs.Read, uri Text, src Text) LspTurn
+rule _check_doc(st LspState, files fs.Files, uri Text, src Text) LspTurn
     st.docs[uri] = src
     prog = parser.parse(src)
     st.asts[uri] = prog
@@ -268,7 +338,8 @@ rule _check_doc(st LspState, files fs.Read, uri Text, src Text) LspTurn
         end
     else
         epath = _uri_to_path(uri)
-        bdir = path.parent(epath)
+        // `use` paths are read from the module root (the folder with hua.toml), as a build reads them
+        bdir = impact.find_root(files, epath).dir
         dl = _load_deps(st, files, bdir, prog, DepLoad([Text](), [Text](), [ast.LoadedModule](), {Text: DepInfo}(), [Text]()))
         st.deps[uri] = dl.dep_map
         ename = path.name(epath)
@@ -278,7 +349,7 @@ rule _check_doc(st LspState, files fs.Read, uri Text, src Text) LspTurn
         dl.mods.add(ast.LoadedModule("entry", prog, "entry", ename))
         bundle = checker.check_bundle_mode(ast.ModuleBundle(dl.mods, dl.errs), "check")
         each ce from bundle.errors
-            diags.add(_diag_json(ce, 1))
+            diags.add(_diag_json(_at_use_line(ce, src, prog), 1))
         end
     end
     LspTurn(st, [_publish_diags(uri, diags)], false)
@@ -286,6 +357,25 @@ end
 
 rule _is_ident_ch(c Text) Bool
     c.is_letters or c.is_digits or c == "_"
+end
+
+// The index in `line` of the character at UTF-16 offset `units` (LSP counts a character outside the BMP as 2).
+>> _char_index("a😀b", 3) == 2
+rule _char_index(line Text, units Int) Int
+    seen = 0
+    i = 0
+    each ch from line.chars
+        if seen >= units
+            break
+        end
+        width = 1
+        if Bytes(ch).len == 4
+            width = 2
+        end
+        seen += width
+        i += 1
+    end
+    i
 end
 
 // Extract [qualifier, identifier] under 0-based (line0, char0); qualifier is "" if unqualified.
@@ -301,12 +391,12 @@ rule _qual_word_at(src Text, line0 Int, char0 Int) [Text]
     if ln.len == 0
         return ["", ""]
     end
-    c = char0
+    if char0 < 0
+        return ["", ""]
+    end
+    c = _char_index(ln, char0)
     if c >= ln.len
         c = ln.len - 1
-    end
-    if c < 0
-        return ["", ""]
     end
     if not _is_ident_ch(ln[c])
         if c > 0 and _is_ident_ch(ln[c - 1])
@@ -505,7 +595,7 @@ rule _doc_symbols(prog ast.ProgramAst) [json.Value]
     out
 end
 
-rule handle_message(st LspState, files fs.Read, raw Text) LspTurn
+rule handle_message(st LspState, files fs.Files, raw Text) LspTurn
     parsed = json.parse(raw)
     root = {Text: json.Value}()
     when parsed
@@ -513,6 +603,10 @@ rule handle_message(st LspState, files fs.Read, raw Text) LspTurn
         Fail(_) => return LspTurn(st, [_err_reply(json.Null, -32700, "Parse error")], false)
     end
     method = _get_str(root, "method")
+    // the client's answer to a request is not a request
+    if not root.contains("method") and (root.contains("result") or root.contains("error"))
+        return LspTurn(st, [Text](), false)
+    end
     has_id = root.contains("id")
     id_val = root.get("id").or(json.Null)
     params = _get_map(root, "params")

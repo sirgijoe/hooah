@@ -10,6 +10,7 @@
 # Not listed (another suite runs it): cold2_patch (cold2 calls it).
 
 main     -           agent_cmds        impact used-by, patch --line and users, test <folder>
+main     -           tool_bugs         mcp, lsp, fmt, patch, rename and hua.sh under hostile input
 main     -           dev_tools         fmt, outline, fm, fm_audit, ship_plugins
 main     -           fm_loader         fm loader (chunks)
 main     -           folder_test       hua test <folder>

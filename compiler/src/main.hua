@@ -1579,7 +1579,7 @@ rule _fmt(args [Text], files fs.Files, out io.Out) fails Text
         if flag == "--check"
             return Fail(f"{file} is not formatted; run `hua fmt {file}`")
         end
-        files.write(file, res).or_err(f"cannot write {file}")?
+        files.write(file, _keep_mark(files, file, res)).or_err(f"cannot write {file}")?
         out.print(f"formatted {file}")
     end
 end
@@ -2327,11 +2327,25 @@ rule marked_after_write() Bool
     f.read_bytes("a.hua").or(Bytes("")).len == 6
 end
 
+// The file to replace when `fp` is written: a link is followed, so that it stays a link and the file it leads to gets the text. The callers
+// have already refused a link that leads out of the root they were given.
+rule _link_target(files fs.Files, fp Text) Text
+    when files.info(fp)
+        Pass(inf) =>
+            if inf.is_link
+                return files.realpath(fp).or(fp)
+            end
+        Fail(_) => _ = 0
+    end
+    fp
+end
+
 rule _write_files_atomic(files fs.Files, rnd rand.Source, order [Text], new_srcs {Text: Text}, orig_srcs {Text: Text}) fails Text
     written = [Text]()
     each fp from order
-        tmp = _fresh_tmp_path(files, rnd, fp)?
-        when files.write(tmp, _keep_mark(files, fp, new_srcs[fp]))
+        dst = _link_target(files, fp)
+        tmp = _fresh_tmp_path(files, rnd, dst)?
+        when files.write(tmp, _keep_mark(files, dst, new_srcs[fp]))
             Fail(e) =>
                 _ = files.remove(tmp)
                 each w from written
@@ -2340,7 +2354,7 @@ rule _write_files_atomic(files fs.Files, rnd rand.Source, order [Text], new_srcs
                 return Fail(f"cannot write {fp}: {e}; rolled back all files")
             Pass(_) => _ = 0
         end
-        when files.replace(tmp, fp)
+        when files.replace(tmp, dst)
             Fail(e) =>
                 _ = files.remove(tmp)
                 each w from written
@@ -2512,7 +2526,7 @@ rule _patch_batch(plan_path Text, default_file Text, entry_opt Text, root_opt Te
         each fi from 0..file_order.len
             fp = file_order[fi]
             sp = path.join(sdir, f"batch_{fi}.patched.hua")
-            files.write(sp, cur_srcs[fp]).or_err(f"cannot write {sp}")?
+            files.write(sp, _keep_mark(files, fp, cur_srcs[fp])).or_err(f"cannot write {sp}")?
             mlines.add(f"{sp}\t{fp}")
         end
         files.write(stage_manifest, mlines.join("\n") + "\n").or_err(f"cannot write {stage_manifest}")?
@@ -2906,7 +2920,7 @@ rule _patch(args [Text], stdin_txt Text, files fs.Files, runner proc.Runner, rnd
         c_src = _entry_define("test", path.name(entry_file)) + c_src
         files.write(stage_c, c_src).or_err(f"cannot write {stage_c}")?
         _write_native(files, checked, st, stage_c)?
-        files.write(stage_hua, pr.src).or_err(f"cannot write {stage_hua}")?
+        files.write(stage_hua, _keep_mark(files, file, pr.src)).or_err(f"cannot write {stage_hua}")?
         users = _patch_users(files, entry_file, file, out)
         if users.len > 0
             files.write(stage_hua + ".users", users.join("\n") + "\n").or_err(f"cannot write {stage_hua}.users")?
@@ -3136,12 +3150,12 @@ end
 // B3: `Order.customer` (the spelling `rename` takes) is answered like the bare field: not tracked, exit 3. "" when it is not a field.
 rule _qualified_field(pm impact.Project, symbol Text) Text
     parts = symbol.split(".")
-    if parts.len < 2
+    if parts.len < 2 or parts[parts.len - 1] == ""
         return ""
     end
     fld = parts[parts.len - 1]
     owners = impact.field_owner(pm, fld)
-    if not (parts[parts.len - 2] in owners.split(", "))
+    if owners == "" or not (parts[parts.len - 2] in owners.split(", "))
         return ""
     end
     f"NOT TRACKED: {fld} is a field of {owners}; field uses are not tracked"
@@ -3761,8 +3775,13 @@ rule main(sys) fails Text
     if sys.args.len == 2 and sys.args[0] == "trust"
         return _trust(sys.args[1], sys.files, sys.app_dir(), sys.env("HUA_PLUGIN_ROOT"), sys.out)
     end
-    if sys.args.len >= 2 and sys.args[0] == "fmt"
-        return _fmt(sys.args, sys.files, sys.out)
+    if sys.args.len >= 1 and sys.args[0] == "fmt"
+        when _fmt(sys.args, sys.files, sys.out)
+            Pass(_) => return Pass(Nothing)
+            Fail(e) =>
+                sys.warn(e)
+                sys.exit(_exit_code(e))
+        end
     end
     // Not a user command: the launchers print usage from the same flag list (`flag-usage <cmd>`, or with the unknown word, exit 2).
     if sys.args.len >= 2 and sys.args[0] == "flag-usage"
@@ -3880,7 +3899,9 @@ rule main(sys) fails Text
             end
             body_b = sys.stdin_read(clen)
             when body_b.as_text
-                Absent => continue
+                Absent =>
+                    err_msg = "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error: the body is not valid UTF-8\"}}"
+                    sys.out.write_bytes(lsp.frame_msg(err_msg))
                 Hold(raw_json) =>
                     turn = lsp.handle_message(lst, sys.files, raw_json)
                     lst = turn.state
@@ -5481,8 +5502,21 @@ rule _patch_delete(args [Text], files fs.Files, rnd rand.Source, cwd Text, is_wi
     rd = fprog.rules[ri]
     sp = devtools.item_span(src, rd.line, rd.end_line)
     gone = {Int}()
-    each ln from sp.start_line..(sp.end_line + 1)
+    each ln from rd.line..(sp.end_line + 1)
         gone.add(ln)
+    end
+    // upwards: the comments and examples attached to the rule; another rule's example stays, and so do the comments above it
+    names = devtools.rule_names(fprog)
+    foreign = false
+    at = rd.line - 1
+    while at >= sp.start_line
+        t = parts[at - 1].trim
+        if devtools.other_rules_test(t, name, names)
+            foreign = true
+        else if t.starts_with(">>") or not foreign
+            gone.add(at)
+        end
+        at -= 1
     end
     each li from 0..parts.len
         if parts[li].trim.starts_with(f">> {name}(")

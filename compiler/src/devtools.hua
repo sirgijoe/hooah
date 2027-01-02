@@ -287,6 +287,9 @@ rule _token_list(src Text) [Text]
     res = [Text]()
     prev_nl = true
     each tk from lexer.lex(src).tokens
+        if tk.kind == "EOF"
+            break
+        end
         if tk.kind == "NL"
             if not prev_nl
                 res.add("NL")
@@ -296,6 +299,10 @@ rule _token_list(src Text) [Text]
             res.add(f"{tk.kind} {tk.val}")
             prev_nl = false
         end
+    end
+    // a last line without its newline has no closing NL token; the formatted text always ends with one
+    if res.len > 0 and res[res.len - 1] == "NL"
+        res.pop()
     end
     res
 end
@@ -1344,8 +1351,30 @@ rule _names_rule_test(line Text, name Text) Bool
     _ty_mentions(body, name)
 end
 
-// The 0-based indexes of every `>>` line of the module that tests rule `name`: the lines that name it anywhere, plus the `>>` lines right above the rule.
-rule _rule_tests(lines [Text], rule_line Int, name Text) [Int]
+// Is this `>>` line, found right above rule `name`, the test of another rule of the module: it names one of `names` and not `name`.
+>> other_rules_test(">> g(1) == 2", "f", ["f", "g"])
+>> not other_rules_test(">> f(g(1)) == 2", "f", ["f", "g"])
+>> not other_rules_test(">> (1) == 2", "f", ["f", "g"])
+rule other_rules_test(line Text, name Text, names [Text]) Bool
+    t = line.trim
+    if not t.starts_with(">>")
+        return false
+    end
+    body = t[2..].trim
+    if body.starts_with("(") or _ty_mentions(body, name)
+        return false
+    end
+    each n from names
+        if n != name and _ty_mentions(body, n)
+            return true
+        end
+    end
+    false
+end
+
+// The 0-based indexes of every `>>` line of the module that tests rule `name`: the lines that name it anywhere, plus the `>>` lines right above the rule
+// that are not another rule's.
+rule _rule_tests(lines [Text], rule_line Int, name Text, names [Text]) [Int]
     res = [Int]()
     each i from 0..lines.len
         if _names_rule_test(lines[i], name)
@@ -1354,7 +1383,7 @@ rule _rule_tests(lines [Text], rule_line Int, name Text) [Int]
     end
     k = rule_line - 2
     while k >= 0 and lines[k].trim.starts_with(">>")
-        if not (k in res)
+        if not (k in res) and not other_rules_test(lines[k], name, names)
             res.add(k)
         end
         k -= 1
@@ -1393,7 +1422,7 @@ rule _patch_tests(clean_src Text, has_crlf Bool, name Text, clean_new Text, is_r
         end
     end
     lines = clean_src.lines
-    old_idx = _rule_tests(lines, rule_line, name)
+    old_idx = _rule_tests(lines, rule_line, name, rule_names(prog))
     insert_at = rule_line - 1
     if old_idx.len > 0
         insert_at = old_idx[0]
@@ -2718,7 +2747,7 @@ rule rename_in_line(line Text, qual Text, old Text, new Text) Text
     each p from word_spots(line, old)
         ok = true
         if qual == ""
-            ok = (p == 0 or cs[p - 1] != ".") and not (old == "defer" and _defer_word_at(cs, p))
+            ok = (p == 0 or cs[p - 1] != ".") and not (old == "defer" and _defer_word_at(cs, p)) and not _arg_label(cs, code_mask(line), p, old.chars.len)
         else
             qc = (qual + ".").chars
             ok = p >= qc.len and _chars_at(cs, p - qc.len, qc) and (p == qc.len or not _word_char(cs[p - qc.len - 1]))
@@ -2919,6 +2948,44 @@ end
 
 >> word_before("ab.cd".chars, 2) == "ab"
 
+// Is the `width` characters at `p` the name of a named argument: `name:` after `(` or `,` inside `( ... )` (a map key `{k: 1, name: 2}` is not)?
+rule _arg_label(cs [Text], mask [Bool], p Int, width Int) Bool
+    j = p + width
+    while j < cs.len and cs[j] == " "
+        j += 1
+    end
+    if j >= cs.len or cs[j] != ":"
+        return false
+    end
+    k = p - 1
+    while k >= 0 and cs[k] == " "
+        k -= 1
+    end
+    if k < 0 or not (cs[k] == "(" or cs[k] == ",")
+        return false
+    end
+    // the innermost bracket still open before the name must be `(`
+    dep = 0
+    q = p - 1
+    opener = ""
+    while q >= 0
+        if mask[q]
+            ch = cs[q]
+            if ch == ")" or ch == "]" or ch == "}"
+                dep += 1
+            else if ch == "(" or ch == "[" or ch == "{"
+                if dep == 0
+                    opener = ch
+                    break
+                end
+                dep -= 1
+            end
+        end
+        q -= 1
+    end
+    opener == "(" or (opener == "" and cs[k] == ",")
+end
+
 // Group 9 field rename: the positions of `name` in `line` that may be a field of some record: `x.name` (not `alias.name` with `alias` a module
 // this file uses, not `..name`) and a named argument `name:` inside `( ... )`. The checker decides which of them are the renamed record's.
 rule field_spots(line Text, name Text, aliases [Text]) [Int]
@@ -2937,40 +3004,7 @@ rule field_spots(line Text, name Text, aliases [Text]) [Int]
             res.add(p)
             continue
         end
-        j = p + name.chars.len
-        while j < cs.len and cs[j] == " "
-            j += 1
-        end
-        if j >= cs.len or cs[j] != ":"
-            continue
-        end
-        k = p - 1
-        while k >= 0 and cs[k] == " "
-            k -= 1
-        end
-        if k < 0 or not (cs[k] == "(" or cs[k] == ",")
-            continue
-        end
-        // the innermost bracket still open before the name must be `(` (a map literal `{a: 1, name: 2}` is not a field)
-        dep = 0
-        q = p - 1
-        opener = ""
-        while q >= 0
-            if mask[q]
-                ch = cs[q]
-                if ch == ")" or ch == "]" or ch == "}"
-                    dep += 1
-                else if ch == "(" or ch == "[" or ch == "{"
-                    if dep == 0
-                        opener = ch
-                        break
-                    end
-                    dep -= 1
-                end
-            end
-            q -= 1
-        end
-        if opener == "(" or (opener == "" and cs[k] == ",")
+        if _arg_label(cs, mask, p, name.chars.len)
             res.add(p)
         end
     end

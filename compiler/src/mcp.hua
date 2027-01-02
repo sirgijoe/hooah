@@ -1132,7 +1132,8 @@ rule _collect_hua_hashes(files fs.Files, cfg McpCfg, base Text, rel Text, depth 
     end
     items = files.list(dir).or([Text]()).sorted
     each name from items
-        if name == ".git" or name == "build" or name == "bin" or name == "to_delete" or name == "node_modules"
+        // the folders the project search skips (impact.skip_folder); `build` and `bin` can hold modules
+        if name == "node_modules"
             continue
         end
         sub_rel = name
@@ -1148,7 +1149,7 @@ rule _collect_hua_hashes(files fs.Files, cfg McpCfg, base Text, rel Text, depth 
                     continue
                 end
                 // a linked folder is not followed past 8 levels, so links that point back up cannot multiply without end
-                if st.is_folder and not (st.is_link and depth >= 8)
+                if st.is_folder and not name.starts_with(".") and not (st.is_link and depth >= 8)
                     each child_h from _collect_hua_hashes(files, cfg, base, sub_rel, depth + 1)
                         out.add(child_h)
                     end
@@ -1204,7 +1205,7 @@ rule _cache_key(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) 
         end
         return Hold(name + "|" + json.emit(json.Map(args)) + "|" + _dir_tree_hash(files, cfg, sdir))
     end
-    if name == "hua_slice" or (name == "hua_outline" and not _bool_arg(args, "project", false))
+    if name == "hua_outline" and not _bool_arg(args, "project", false)
         f_raw = _str_arg(args, "file")
         if f_raw == ""
             return Absent
@@ -1214,7 +1215,7 @@ rule _cache_key(files fs.Files, cfg McpCfg, name Text, args {Text: json.Value}) 
             Pass(fp) => return Hold(name + "|" + json.emit(json.Map(args)) + "|" + hash.sha256(files.read(fp).or("")))
         end
     end
-    if name == "hua_outline" or name == "hua_context" or name == "hua_deps" or name == "hua_check"
+    if name == "hua_outline" or name == "hua_context" or name == "hua_deps" or name == "hua_check" or name == "hua_slice"
         f_raw = _str_arg(args, "file")
         if f_raw == ""
             return Absent
@@ -1316,12 +1317,21 @@ rule plan_line(files fs.Files, cfg McpCfg, cache McpCache, raw Text) CallPlan
     if line == ""
         return CallPlan(Absent, false, json.Null, "", empty_args, Absent, next_cache)
     end
-    when json.parse<{Text: json.Value}>(line)
+    when json.parse(line)
         Fail(e) => return CallPlan(Hold(_reply_err(json.Null, -32700, f"Parse error: {e}")), false, json.Null, "", empty_args, Absent, next_cache)
-        Pass(req) =>
+        Pass(jv) =>
+            when jv.as_map
+                Absent => return CallPlan(Hold(_reply_err(json.Null, -32600, "Invalid Request: a message is a JSON object")), false, json.Null, "", empty_args, Absent, next_cache)
+                Hold(_) => _ = 0
+            end
+            req = jv.as_map.or({Text: json.Value}())
             has_id = _has_key(req, "id")
             id_val = req.get("id").or(json.Null)
             method = _str_arg(req, "method")
+            // a notification (no `id`) is never answered or run, and neither is the client's answer to a request
+            if not has_id or (not _has_key(req, "method") and (_has_key(req, "result") or _has_key(req, "error")))
+                return CallPlan(Absent, false, id_val, "", empty_args, Absent, next_cache)
+            end
             if method == "initialize"
                 next_cache.core_sent = false
                 params = {Text: json.Value}()
@@ -1336,8 +1346,8 @@ rule plan_line(files fs.Files, cfg McpCfg, cache McpCache, raw Text) CallPlan
                     "serverInfo": json.Map({"name": json.Text("hua-mcp"), "version": json.Text("0.4.0")})
                     })
                 return CallPlan(Hold(_reply_ok(id_val, res)), false, id_val, "", empty_args, Absent, next_cache)
-            else if method == "notifications/initialized"
-                return CallPlan(Absent, false, id_val, "", empty_args, Absent, next_cache)
+            else if method == "ping"
+                return CallPlan(Hold(_reply_ok(id_val, json.Map({Text: json.Value}()))), false, id_val, "", empty_args, Absent, next_cache)
             else if method == "tools/list"
                 return CallPlan(Hold(_reply_ok(id_val, json.Map({"tools": json.List(_tools_list())}))), false, id_val, "", empty_args, Absent, next_cache)
             else if method == "tools/call"
@@ -1372,9 +1382,7 @@ rule plan_line(files fs.Files, cfg McpCfg, cache McpCache, raw Text) CallPlan
                         return CallPlan(Absent, true, id_val, tname, targs, Absent, next_cache)
                 end
             else
-                if has_id
-                    return CallPlan(Hold(_reply_err(id_val, -32601, f"Method not found: {method}")), false, id_val, "", empty_args, Absent, next_cache)
-                end
+                return CallPlan(Hold(_reply_err(id_val, -32601, f"Method not found: {method}")), false, id_val, "", empty_args, Absent, next_cache)
             end
     end
     CallPlan(Absent, false, json.Null, "", empty_args, Absent, next_cache)
