@@ -1,0 +1,63 @@
+// ui_real/place_target.hua: u.place and u.geometry on the targeted window of a real display. compiler/tests/ui_real/run.sh
+// runs it under Xvfb (no window manager) next to place_check.c, which reads both windows from the X server, then closes
+// the pop-out like a user would, checks that the main window stayed, and closes the main window.
+use ui
+
+rule _g(u ui.Ui) Text
+    u.geometry().join(",")
+end
+
+rule _label(ok Bool, g Text) Text
+    f"{ok} {g}"
+end
+
+>> _label(true, "1,2") == "true 1,2"
+
+rule main(sys)
+    u = sys.ui
+    opened = u.open("hua place main", 400, 300)
+    if not opened
+        sys.print("open false")
+        return
+    end
+    start = _g(u)
+    w = u.win_open("hua place pop", 330, 250)
+    defer u.win_close(w)
+    u.target(w)
+    p = u.place(50, 60, 500, 400, false)
+    sys.print("pop " + _label(p, _g(u)))
+    u.target(0)
+    sys.print(f"main untouched {_g(u) == start}")
+    p = u.place(200, 150, 420, 330, false)
+    sys.print("main " + _label(p, _g(u)))
+    u.target(w)
+    sys.print(f"pop still {_g(u)}")
+    p = u.place(20, 30, 600, 450, true)
+    sys.print("pop max " + _label(p, _g(u)))
+    // the checker now closes the targeted pop-out from outside
+    closed = false
+    waited = 0
+    while not closed and waited < 600
+        ev = u.step(50)
+        closed = ev == "w1:close"
+        waited += 1
+    end
+    p = u.place(1, 2, 350, 250, false)
+    sys.print(f"user closed {closed} {p}")
+    // and the same for a pop-out the program closes itself
+    u.target(0)
+    v = u.win_open("hua place pop 2", 330, 250)
+    u.target(v)
+    u.win_close(v)
+    p = u.place(1, 2, 350, 250, false)
+    sys.print(f"program closed {p}")
+    u.target(0)
+    sys.print(f"main after {_g(u)}")
+    ev = ""
+    waited = 0
+    while ev != "quit" and waited < 600
+        ev = u.step(50)
+        waited += 1
+    end
+    sys.print("done")
+end

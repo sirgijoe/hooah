@@ -9687,11 +9687,13 @@ static void px_fb_reset(void) {}
 typedef struct {
     int id;                             /* of the window in this slot, 0 = free */
     uint32_t* fb;                       /* its fake pixel buffer while it is not the draw target */
+    int64_t geo[5];                     /* its fake ui.geometry (the main one's is g_px_fgeo) */
 } PxWid;
 static int g_px_wid_next = 1;
 static PxWid* g_px_wid = NULL;          /* grows as needed (plain malloc: it outlives an example that faults) */
 static int g_px_wid_n = 0;
 static int g_px_tgt = 0;                /* id of the draw target, 0 = main */
+static bool g_px_tgt_closed = false;    /* the targeted second window was closed: ui.place moves nothing until the next ui.target */
 static int64_t g_px_resets = 0;         /* how often every window was reset (ui.fake): ids start again at 1 then */
 #ifndef HUA_NO_FONT
 static uint32_t* g_px_fb0 = NULL;       /* the main window's fake pixel buffer while it is not the draw target */
@@ -9740,6 +9742,7 @@ static void px_win_reset_all(void) {
 #endif
     for (int i = 0; i < g_px_wid_n; i++) { free(g_px_wid[i].fb); g_px_wid[i].fb = NULL; g_px_wid[i].id = 0; }
     g_px_tgt = 0;
+    g_px_tgt_closed = false;
     g_px_wid_next = 1;
     g_px_resets++;
 }
@@ -9748,14 +9751,19 @@ HuaVal hua_ui_win_open(HuaVal title, int64_t w, int64_t h) {
     if (w < 1 || h < 1 || w > 16384 || h > 16384) return hua_int(0);
     int slot = px_wid_free(), id = g_px_wid_next;
     if (slot < 0) return hua_int(0);
-    if (g_px_fake || px_real_win_open(slot, id, title, w, h)) { g_px_wid_next++; g_px_wid[slot].id = id; return hua_int(id); }
+    if (g_px_fake || px_real_win_open(slot, id, title, w, h)) {
+        int64_t v[5] = { 100, 100, w, h, 0 };
+        memcpy(g_px_wid[slot].geo, v, sizeof(v));
+        g_px_wid_next++; g_px_wid[slot].id = id;
+        return hua_int(id);
+    }
     return hua_int(0);
 }
 
 void hua_ui_win_close(int64_t id64) {
     int id = (int)id64, slot = px_wslot(id);
     if (slot < 0) return;
-    if (g_px_tgt == id) px_target_select(0);
+    if (g_px_tgt == id) { px_target_select(0); g_px_tgt_closed = true; }
     if (!g_px_fake) px_real_win_close(slot);
     free(g_px_wid[slot].fb);
     g_px_wid[slot].fb = NULL;
@@ -9765,8 +9773,14 @@ void hua_ui_win_close(int64_t id64) {
 HuaVal hua_ui_target(int64_t id) {
     if (id < 0 || id > 1000000) return hua_bool(false);
     px_clip_reset();
-    return hua_bool(px_target_select((int)id));
+    bool ok = px_target_select((int)id);
+    if (ok) g_px_tgt_closed = false;
+    return hua_bool(ok);
 }
+
+/* the place of the targeted window in g_sw (0 = the main one), and its fake rectangle */
+static int px_tgt_idx(void) { return g_px_tgt ? px_wslot(g_px_tgt) + 1 : 0; }
+static int64_t* px_fake_geo(void) { return g_px_tgt ? g_px_wid[px_wslot(g_px_tgt)].geo : g_px_fgeo; }
 
 /* ---- one set of pixels, windows and clip per ui.fake (B80). The globals above belong to g_px_owner; another fake's call
    parks them in its PxFake and loads that one's. sys.ui after ui.fake draws where the newest fake does. */
@@ -9776,6 +9790,7 @@ typedef struct {
 #endif
     PxWid* wid;
     int wid_n;
+    bool tgt_closed;
     int tgt, wid_next, clip_n, clip_cap;
     int64_t (*clip)[4];
 } PxFake;
@@ -9792,6 +9807,7 @@ static void px_park(PxFake* s) {
     s->wid = g_px_wid; s->wid_n = g_px_wid_n;
     g_px_wid = NULL; g_px_wid_n = 0;
     s->tgt = g_px_tgt; g_px_tgt = 0;
+    s->tgt_closed = g_px_tgt_closed; g_px_tgt_closed = false;
     s->wid_next = g_px_wid_next; g_px_wid_next = 1;
     free(s->clip);
     s->clip = g_clip; s->clip_n = g_clip_n; s->clip_cap = g_clip_cap;
@@ -9806,7 +9822,7 @@ static void px_load(PxFake* s) {
     free(g_px_wid);
     g_px_wid = s->wid; g_px_wid_n = s->wid_n;
     s->wid = NULL; s->wid_n = 0;
-    g_px_tgt = s->tgt; g_px_wid_next = s->wid_next;
+    g_px_tgt = s->tgt; g_px_wid_next = s->wid_next; g_px_tgt_closed = s->tgt_closed;
     free(g_clip);
     g_clip = s->clip; g_clip_n = s->clip_n; g_clip_cap = s->clip_cap;
     s->clip = NULL; s->clip_n = 0; s->clip_cap = 0;
@@ -9884,6 +9900,7 @@ HuaVal hua_ui_fit(int64_t x, int64_t y, int64_t w, int64_t h) {
 
 /* ---- the picture of a window: a software surface (0x00RRGGBB, one uint32 per pixel) the paint calls draw into and
    be_present copies to the window, so it is the same on every system */
+typedef struct { int64_t r[4]; bool have, max; } PxGeo;     /* a window's last normal (not maximized) rectangle in screen pixels, and whether it is maximized */
 typedef struct {
     bool open;
     uint32_t* px;                 /* cw * ch pixels, the window uses the top-left w * h */
@@ -9895,10 +9912,13 @@ typedef struct {
     void* xgc;                    /* X11: its graphics context */
     void* nat;                    /* Cocoa: the NSWindow */
     bool down;                    /* Cocoa: the left button went down inside this window: its drags and its release belong to the program */
+    PxGeo geo;                    /* Linux, macOS: a second window's (the main one's outlives it: g_px_geo0) */
+    bool geo_dirty;               /* X11: it moved or changed size */
 } SwWin;
 static SwWin g_sw_main[1];
 static SwWin* g_sw = g_sw_main;       /* 0 = the main window, slot + 1 = a second window; grows in win_room, never while a window is being handled */
 static int g_sw_n = 1;
+static PxGeo g_px_geo0;               /* the main window's: still known after it has closed */
 
 /* *arr (of *n entries of `size` bytes, first) gets room for entry idx; the new entries are zero */
 static bool win_room(void** arr, int* n, void* first, size_t size, int idx) {
@@ -9912,6 +9932,11 @@ static bool win_room(void** arr, int* n, void* first, size_t size, int idx) {
     return true;
 }
 static bool sw_room(int idx) { void* a = g_sw; bool ok = win_room(&a, &g_sw_n, g_sw_main, sizeof(SwWin), idx); g_sw = (SwWin*)a; return ok; }
+static HuaVal px_geo_list(const PxGeo* g) {
+    if (!g->have) return hua_list_new();
+    int64_t v[5] = { g->r[0], g->r[1], g->r[2], g->r[3], g->max ? 1 : 0 };
+    return px_int_list(v, 5);
+}
 static void be_present(int idx);
 
 static void sw_fill(SwWin* s, int x0, int y0, int x1, int y1, uint32_t c) {
@@ -9994,6 +10019,7 @@ typedef struct {
     PxMove mv;
     PxClick dc;
     bool track;
+    PxGeo geo;              /* a second window's (the main one's is g_px_geo0) */
 } WinT;
 static WinT g_wt_main[1];
 static WinT* g_wt = g_wt_main;      /* same places as g_sw. Read and moved with the lock held */
@@ -10073,20 +10099,19 @@ static int ui_mods_live(void) {
 static void ui_push_event(const char* ev) { hua_px_event_push_m(ev, ui_mods_live()); }
 static void ui_push_w(int id, const char* ev) { px_push_win(id, ev, ui_mods_live()); }
 
-/* the window's last normal (not maximized, not minimized) rectangle in screen pixels, and whether it is maximized;
-   kept up to date as the window moves, so it is still known after the window has closed */
-static int64_t g_px_norm[4];
-static bool g_px_have = false, g_px_max = false;
-static void px_win_note(HWND h) {
+/* keeps a window's rectangle up to date as it moves */
+static PxGeo* wt_geo(int idx) { return idx ? &g_wt[idx].geo : &g_px_geo0; }
+static void px_win_note(int idx, HWND h) {
+    PxGeo* g = wt_geo(idx);
     if (!h) return;
-    if (IsZoomed(h)) { g_px_max = true; return; }
+    if (IsZoomed(h)) { g->max = true; return; }
     if (IsIconic(h)) return;
     RECT r;
     if (!GetWindowRect(h, &r)) return;
-    g_px_norm[0] = r.left; g_px_norm[1] = r.top;
-    g_px_norm[2] = r.right - r.left; g_px_norm[3] = r.bottom - r.top;
-    g_px_have = true;
-    g_px_max = false;
+    g->r[0] = r.left; g->r[1] = r.top;
+    g->r[2] = r.right - r.left; g->r[3] = r.bottom - r.top;
+    g->have = true;
+    g->max = false;
 }
 
 static wchar_t* ui_utf8_to_wide(const char* s) {
@@ -10340,7 +10365,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         }
         case WM_MOVE:
-            px_win_note(hwnd);
+            px_win_note(0, hwnd);
             return 0;
         case WM_NCHITTEST: {
             /* a comfortable sizing border (8 px at 100%, scaled with the screen) even where Windows 11 draws a thin one */
@@ -10424,7 +10449,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             return 0;
         }
         case WM_SIZE: {
-            px_win_note(hwnd);
+            px_win_note(0, hwnd);
             if (!g_wt[0].live || wp == SIZE_MINIMIZED) return win_def(hwnd, msg, wp, lp);
             int nw = (int)LOWORD(lp), nh = (int)HIWORD(lp);
             if (win_resized(0, nw, nh)) {
@@ -10471,7 +10496,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case WM_ERASEBKGND:
             return 1;
         case WM_CLOSE:
-            px_win_note(hwnd);
+            px_win_note(0, hwnd);
             hua_px_keys_release(0, ui_mods_live());
             DestroyWindow(hwnd);     /* its WM_DESTROY says quit, once */
             g_ui_hwnd = NULL;
@@ -10517,6 +10542,7 @@ static void ui_close_all_wins(void) {
 
 static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     char buf[64];
+    if (msg == WM_MOVE || msg == WM_SIZE) px_win_note(slot + 1, hwnd);
     switch (msg) {
         case WM_MOUSEMOVE: {
             int x = (int)(short)LOWORD(lp), y = (int)(short)HIWORD(lp);
@@ -10646,6 +10672,7 @@ static LRESULT win_do_open2(void* arg) {
     WinT* t = &g_wt[slot + 1];
     t->hw = hw;
     t->id = o->id; t->w = o->w; t->h = o->h; t->bg = 0x202020; t->live = true;
+    px_win_note(slot + 1, hw);
     px_unlock();
     ShowWindow(hw, SW_SHOWNOACTIVATE);   /* a pop-out must not steal the main window's focus */
     UpdateWindow(hw);
@@ -10687,8 +10714,7 @@ static LRESULT win_do_open(void* arg) {
     hua_px_keys_forget(-1);
     g_px_tracking = false;
     g_ui_hi = 0;
-    g_px_have = false;
-    g_px_max = false;
+    memset(&g_px_geo0, 0, sizeof(g_px_geo0));
     g_rs_hit = 0;
     win_t_free(0);
     px_unlock();
@@ -10698,7 +10724,7 @@ static LRESULT win_do_open(void* arg) {
     px_lock();
     g_ui_hwnd = hw;
     g_wt[0].w = o->w; g_wt[0].h = o->h; g_wt[0].bg = 0x202020; g_wt[0].live = true;
-    px_win_note(hw);
+    px_win_note(0, hw);
     px_unlock();
     DragAcceptFiles(hw, TRUE);
     ShowWindow(hw, SW_SHOW);
@@ -10778,6 +10804,8 @@ static void ui_pump(void) {
         t->gone = false;
         if (!s->open) continue;
         if (gone) {
+            if (i == 0) g_px_tgt_closed = false;
+            else if (g_px_tgt && g_px_tgt == px_wid_at(i - 1)) g_px_tgt_closed = true;
             if (i == 0 || g_px_tgt == px_wid_at(i - 1)) px_target_select(0);
             px_wid_clear(i - 1);                    /* the id is gone: ui.target(id) answers false from now on */
             sw_free_win(i);
@@ -10913,37 +10941,43 @@ static int64_t px_real_screens(int64_t* out, int64_t cap) {
     return n;
 }
 
-/* [x, y, w, h, maximized (0 or 1)] of the window in screen pixels (x, y, w, h = the normal rectangle, also while it is
-   maximized); still answers after the window has closed; [] when no window was ever opened */
+/* [x, y, w, h, maximized (0 or 1)] of the targeted window in screen pixels (x, y, w, h = the normal rectangle, also while
+   it is maximized); the main window's still answers after it has closed; [] when no window was ever opened */
 HuaVal hua_ui_geometry(void) {
-    if (g_px_fake) { int64_t v[5]; for (int i = 0; i < 5; i++) v[i] = g_px_fgeo[i]; return px_int_list(v, 5); }
+    if (g_px_fake) return px_int_list(px_fake_geo(), 5);
+    int idx = px_tgt_idx();
     px_lock();
-    if (g_ui_hwnd) px_win_note(g_ui_hwnd);
-    bool have = g_px_have;
-    int64_t v[5] = { g_px_norm[0], g_px_norm[1], g_px_norm[2], g_px_norm[3], g_px_max ? 1 : 0 };
+    px_win_note(idx, win_of(idx));
+    PxGeo g = *wt_geo(idx);
     px_unlock();
-    if (!have) return hua_list_new();
-    return px_int_list(v, 5);
+    return px_geo_list(&g);
 }
 
-/* move and size the window, clamped by hua_px_fit_rect first; true when a window was there to move */
+/* move and size the targeted window, clamped by hua_px_fit_rect first; true when a window was there to move */
 HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
     int64_t s[64], r[4] = { x, y, w, h };
     int64_t n = px_screens_now(s, 64);
     hua_px_fit_rect(r, s, n);
+    if (g_px_tgt_closed) return hua_bool(false);
     if (g_px_fake) {
-        for (int i = 0; i < 4; i++) g_px_fgeo[i] = r[i];
-        g_px_fgeo[4] = maximized ? 1 : 0;
+        int64_t* f = px_fake_geo();
+        for (int i = 0; i < 4; i++) f[i] = r[i];
+        f[4] = maximized ? 1 : 0;
         return hua_bool(true);
     }
-    HWND hw = g_sw[0].open ? g_ui_hwnd : NULL;
+    int idx = px_tgt_idx();
+    px_lock();
+    HWND hw = g_sw[idx].open ? win_of(idx) : NULL;
+    px_unlock();
     if (!hw) return hua_bool(false);
     if (IsIconic(hw) || IsZoomed(hw)) ShowWindow(hw, SW_RESTORE);
     SetWindowPos(hw, NULL, (int)r[0], (int)r[1], (int)r[2], (int)r[3], SWP_NOZORDER | SWP_NOACTIVATE);
     if (maximized) ShowWindow(hw, SW_MAXIMIZE);
     px_lock();
-    px_win_note(hw);
-    if (maximized) g_px_max = true;
+    if (win_of(idx) == hw) {
+        px_win_note(idx, hw);
+        if (maximized) wt_geo(idx)->max = true;
+    }
     px_unlock();
     ui_pump();
     return hua_bool(true);
@@ -10959,8 +10993,7 @@ HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) 
 static int g_sw_resizable = 0;
 static int g_sw_mods = 0;             /* modifier keys of the native event handled last */
 static char g_sw_err[300];
-static int64_t g_sw_norm[4];
-static bool g_sw_have = false, g_sw_max = false;
+static PxGeo* sw_geo(int idx) { return idx ? &g_sw[idx].geo : &g_px_geo0; }
 
 static int64_t sw_now_ms(void) {
     struct timespec ts;
@@ -10979,8 +11012,8 @@ static void be_wait(struct pollfd* pf, int n, int64_t us);   /* until the window
 static bool be_clip_set(const char* utf8);
 static char* be_clip_get(void);               /* "" when the clipboard is empty, NULL when it cannot be read as text */
 static int64_t be_screens(int64_t* out, int64_t cap);
-static bool be_geometry(int64_t out[5]);      /* the outer rectangle in screen pixels and maximized (0 or 1) of the main window */
-static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
+static bool be_geometry(int idx, int64_t out[5]);      /* the outer rectangle in screen pixels and maximized (0 or 1) of window idx */
+static bool be_place(int idx, int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);
 static int be_scale(void);                    /* percent: 100 = 96 dpi */
 
 /* ---- events from the backends (the same texts as the Windows window procedures send) */
@@ -11083,19 +11116,22 @@ static void sw_ev_resized(int idx, int nw, int nh, int mods) {
     hua_px_event_put_latest(pre, ev, mods);   /* only the newest size is worth a redraw */
 }
 
-static void sw_note_geometry(const int64_t g[5]) {
-    if (g[4]) { g_sw_max = true; return; }
-    for (int i = 0; i < 4; i++) g_sw_norm[i] = g[i];
-    g_sw_have = true;
-    g_sw_max = false;
+static void sw_note_geometry(int idx) {
+    PxGeo* o = sw_geo(idx);
+    int64_t g[5];
+    if (!g_sw[idx].open || !be_geometry(idx, g)) return;
+    o->max = g[4] != 0;
+    if (o->max) return;
+    memcpy(o->r, g, sizeof(o->r));
+    o->have = true;
 }
 
 /* closing the main window closes every second window with it; the geometry stays known */
 static void sw_close_main(bool push_quit) {
-    int64_t g[5];
     if (!g_sw[0].open) return;
-    if (be_geometry(g)) sw_note_geometry(g);
+    sw_note_geometry(0);
     px_target_select(0);
+    g_px_tgt_closed = false;
     for (int i = 1; i < g_sw_n; i++) {
         if (g_sw[i].open) { be_destroy(i); sw_free_win(i); }
         px_wid_clear(i - 1);
@@ -11111,7 +11147,7 @@ static void sw_close_main(bool push_quit) {
 static void sw_close_second(int idx) {
     hua_px_keys_release(sw_id(idx), g_sw_mods);
     sw_push(idx, "close", g_sw_mods);
-    if (g_px_tgt == sw_id(idx)) px_target_select(0);
+    if (g_px_tgt == sw_id(idx)) { px_target_select(0); g_px_tgt_closed = true; }
     px_wid_clear(idx - 1);
     be_destroy(idx);
     sw_free_win(idx);
@@ -11152,8 +11188,7 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     g_px_cur_mods = 0;
     hua_px_keys_forget(-1);
     g_sw_mods = 0;
-    g_sw_have = false;
-    g_sw_max = false;
+    memset(&g_px_geo0, 0, sizeof(g_px_geo0));
     SwWin* s = &g_sw[0];
     memset(s, 0, sizeof(*s));
     s->bg = 0x202020;
@@ -11541,30 +11576,27 @@ static int64_t px_real_screens(int64_t* out, int64_t cap) {
 }
 
 HuaVal hua_ui_geometry(void) {
-    if (g_px_fake) { int64_t v[5]; for (int i = 0; i < 5; i++) v[i] = g_px_fgeo[i]; return px_int_list(v, 5); }
-    if (g_sw[0].open) {
-        int64_t g[5];
-        if (be_geometry(g)) sw_note_geometry(g);
-    }
-    if (!g_sw_have) return hua_list_new();
-    int64_t v[5] = { g_sw_norm[0], g_sw_norm[1], g_sw_norm[2], g_sw_norm[3], g_sw_max ? 1 : 0 };
-    return px_int_list(v, 5);
+    if (g_px_fake) return px_int_list(px_fake_geo(), 5);
+    int idx = px_tgt_idx();
+    sw_note_geometry(idx);
+    return px_geo_list(sw_geo(idx));
 }
 
 HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
     int64_t s[64], r[4] = { x, y, w, h };
     int64_t n = px_screens_now(s, 64);
     hua_px_fit_rect(r, s, n);
+    if (g_px_tgt_closed) return hua_bool(false);
     if (g_px_fake) {
-        for (int i = 0; i < 4; i++) g_px_fgeo[i] = r[i];
-        g_px_fgeo[4] = maximized ? 1 : 0;
+        int64_t* f = px_fake_geo();
+        for (int i = 0; i < 4; i++) f[i] = r[i];
+        f[4] = maximized ? 1 : 0;
         return hua_bool(true);
     }
-    if (!g_sw[0].open) return hua_bool(false);
-    if (!be_place(r[0], r[1], r[2], r[3], maximized)) return hua_bool(false);
-    int64_t g[5];
-    if (be_geometry(g)) sw_note_geometry(g);
-    if (maximized) g_sw_max = true;
+    int idx = px_tgt_idx();
+    if (!g_sw[idx].open || !be_place(idx, r[0], r[1], r[2], r[3], maximized)) return hua_bool(false);
+    sw_note_geometry(idx);
+    if (maximized && g_sw[idx].open) sw_geo(idx)->max = true;
     return hua_bool(true);
 }
 
@@ -11652,7 +11684,7 @@ static bool g_x_plain = true;                 /* the display's pixel layout is 0
 static unsigned long A_PROTOCOLS, A_DELETE, A_NETNAME, A_UTF8, A_EXTENTS, A_STATE, A_MAXV, A_MAXH, A_WORKAREA, A_CLIPBOARD, A_TARGETS, A_TEXT, A_HUACLIP, A_INCR;
 static char* g_x_clip = NULL;                 /* the text this program offers as the clipboard */
 static int g_x_sel = 0;                       /* 0 = waiting, 1 = the answer is in the property, 2 = refused */
-static bool g_x_geo_dirty = false;
+static bool g_x_geo_dirty = false;            /* some window's geo_dirty is set */
 
 #define XA_ATOM_ 4UL
 #define XA_CARDINAL_ 6UL
@@ -11967,8 +11999,6 @@ static void x_selection_request(XSelReqE* rq) {
     X.Flush(g_xdpy);
 }
 
-static void x_note_geo_dirty(void) { g_x_geo_dirty = true; }
-
 static void x_handle(XEv* ev) {
     int idx;
     switch (ev->type) {
@@ -12021,7 +12051,7 @@ static void x_handle(XEv* ev) {
             return;
         case 22:    /* ConfigureNotify */
             idx = x_win_idx(ev->cfg.window);
-            if (idx >= 0) { sw_ev_resized(idx, ev->cfg.width, ev->cfg.height, g_sw_mods); if (idx == 0) x_note_geo_dirty(); }
+            if (idx >= 0) { sw_ev_resized(idx, ev->cfg.width, ev->cfg.height, g_sw_mods); g_sw[idx].geo_dirty = g_x_geo_dirty = true; }
             return;
         case 33:    /* ClientMessage: the window manager asks the window to close */
             idx = x_win_idx(ev->client.window);
@@ -12050,7 +12080,6 @@ static void be_wait(struct pollfd* pf, int n, int64_t us) {
     poll(pf, (nfds_t)n, ev_poll_ms(us));
 }
 
-static bool x_outer_rect(int64_t out[5]);
 static void be_pump(int wait_ms) {
     if (!g_xdpy) return;
     if (wait_ms > 0 && !X.Pending(g_xdpy)) {
@@ -12063,11 +12092,9 @@ static void be_pump(int wait_ms) {
         X.NextEvent(g_xdpy, &ev);
         x_handle(&ev);
     }
-    if (g_x_geo_dirty && g_sw[0].open) {
-        int64_t g[5];
-        g_x_geo_dirty = false;
-        if (x_outer_rect(g)) sw_note_geometry(g);
-    }
+    if (!g_x_geo_dirty) return;
+    g_x_geo_dirty = false;
+    for (int i = 0; i < g_sw_n; i++) if (g_sw[i].geo_dirty) { g_sw[i].geo_dirty = false; sw_note_geometry(i); }
 }
 
 static bool be_clip_set(const char* t) {
@@ -12196,9 +12223,9 @@ static void x_extents(unsigned long win, long e[4]) {
 }
 
 /* the outer rectangle (with the window manager's frame) in screen pixels and whether the window is maximized */
-static bool x_outer_rect(int64_t out[5]) {
-    SwWin* s = &g_sw[0];
-    if (!s->open) return false;
+static bool be_geometry(int idx, int64_t out[5]) {
+    SwWin* s = &g_sw[idx];
+    if (!g_xdpy || !s->open) return false;
     int rx = 0, ry = 0;
     unsigned long child = 0;
     X.TranslateCoordinates(g_xdpy, s->xwin, g_x_root, 0, 0, &rx, &ry, &child);
@@ -12209,21 +12236,19 @@ static bool x_outer_rect(int64_t out[5]) {
     return true;
 }
 
-static bool be_geometry(int64_t out[5]) { return g_xdpy && x_outer_rect(out); }
-
-static void x_set_max(bool on) {
+static void x_set_max(unsigned long win, bool on) {
     XEv m;
     memset(&m, 0, sizeof(m));
-    m.client.type = 33; m.client.window = g_sw[0].xwin; m.client.message_type = A_STATE; m.client.format = 32;
+    m.client.type = 33; m.client.window = win; m.client.message_type = A_STATE; m.client.format = 32;
     m.client.l[0] = on ? 1 : 0; m.client.l[1] = (long)A_MAXV; m.client.l[2] = (long)A_MAXH; m.client.l[3] = 1;
     X.SendEvent(g_xdpy, g_x_root, 0, 0x180000L, &m);     /* SubstructureNotify | SubstructureRedirect */
     X.Flush(g_xdpy);
 }
 
-static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
-    SwWin* s = &g_sw[0];
+static bool be_place(int idx, int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
+    SwWin* s = &g_sw[idx];
     if (!s->open) return false;
-    if (x_is_max(s->xwin)) x_set_max(false);
+    if (x_is_max(s->xwin)) x_set_max(s->xwin, false);
     long e[4];
     x_extents(s->xwin, e);
     int64_t cw = w - e[0] - e[1], ch = h - e[2] - e[3];
@@ -12234,7 +12259,7 @@ static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized)
     int64_t until = sw_now_ms() + 150;
     be_pump(0);
     while ((s->w != cw || s->h != ch) && sw_now_ms() < until) be_pump(10);     /* a window manager answers a little later */
-    if (maximized) { x_set_max(true); X.Sync(g_xdpy, 0); be_pump(0); }
+    if (maximized && s->open) { x_set_max(s->xwin, true); X.Sync(g_xdpy, 0); be_pump(0); }
     return true;
 }
 
@@ -12649,18 +12674,18 @@ static int64_t be_screens(int64_t* out, int64_t cap) {
     return k;
 }
 
-static bool be_geometry(int64_t out[5]) {
-    if (!g_sw[0].open || !g_sw[0].nat) return false;
-    MRect f = mr0((id)g_sw[0].nat, "frame");
+static bool be_geometry(int idx, int64_t out[5]) {
+    if (!g_sw[idx].open || !g_sw[idx].nat) return false;
+    MRect f = mr0((id)g_sw[idx].nat, "frame");
     double mh = m_main_h();
     out[0] = (int64_t)f.o.x; out[1] = (int64_t)(mh - (f.o.y + f.s.h)); out[2] = (int64_t)f.s.w; out[3] = (int64_t)f.s.h;
-    out[4] = mb0((id)g_sw[0].nat, "isZoomed") ? 1 : 0;
+    out[4] = mb0((id)g_sw[idx].nat, "isZoomed") ? 1 : 0;
     return true;
 }
 
-static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
-    if (!g_sw[0].open || !g_sw[0].nat) return false;
-    id win = (id)g_sw[0].nat;
+static bool be_place(int idx, int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) {
+    if (!g_sw[idx].open || !g_sw[idx].nat) return false;
+    id win = (id)g_sw[idx].nat;
     if (mb0(win, "isZoomed")) mv1(win, "zoom:", NULL);
     double mh = m_main_h();
     MRect r = { { (double)x, mh - (double)(y + h) }, { (double)w, (double)h } };
@@ -12683,8 +12708,8 @@ static void be_wait(struct pollfd* pf, int n, int64_t us) { poll(pf, (nfds_t)n, 
 static bool be_clip_set(const char* t) { (void)t; return false; }
 static char* be_clip_get(void) { return NULL; }
 static int64_t be_screens(int64_t* out, int64_t cap) { (void)out; (void)cap; return 0; }
-static bool be_geometry(int64_t out[5]) { (void)out; return false; }
-static bool be_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) { (void)x; (void)y; (void)w; (void)h; (void)maximized; return false; }
+static bool be_geometry(int idx, int64_t out[5]) { (void)idx; (void)out; return false; }
+static bool be_place(int idx, int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) { (void)idx; (void)x; (void)y; (void)w; (void)h; (void)maximized; return false; }
 static int be_scale(void) { return 100; }
 #endif
 #endif

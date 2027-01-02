@@ -137,6 +137,24 @@ quit
 bye 50,60,500,400,0
 EOW
 if ! cmp -s "$T/out.txt" "$T/want.txt"; then fail "the program's events differ from what was sent (diff: expected < > got)"; diff "$T/want.txt" "$T/out.txt" | head -30; fi
+# place and geometry act on the targeted window
+if "$CC" -O1 "$D/place_check.c" -o "$T/place_c" -lX11 >"$T/cc.out" 2>&1 && "$ROOT/hua.sh" build "$D/place_target.hua" -o "$T/place" >"$T/build.out" 2>&1; then
+  timeout 90 env DISPLAY=":$N" "$T/place" >"$T/place.out" 2>&1 & APID=$!
+  timeout 60 env DISPLAY=":$N" "$T/place_c" >"$T/place.chk" 2>&1 || fail "$(cat "$T/place.chk")"
+  wait $APID || fail "place_target.hua did not end by itself"
+  cat >"$T/place.want" <<'EOW'
+pop true 50,60,500,400,0
+main untouched true
+main true 200,150,420,330,0
+pop still 50,60,500,400,0
+pop max true 20,30,600,450,0
+user closed true false
+program closed false
+main after 200,150,420,330,0
+done
+EOW
+  cmp -s "$T/place.out" "$T/place.want" || { fail "place_target.hua printed (diff: expected < > got)"; diff "$T/place.want" "$T/place.out"; }
+else fail "place does not build: $(cat "$T/cc.out" "$T/build.out")"; fi
 # no display: ui.open answers false and says why on stderr
 env -u DISPLAY "$T/app" >"$T/nd.out" 2>"$T/nd.err"
 [ "$(cat "$T/nd.out")" = "open false" ] || fail "without DISPLAY the program printed: $(cat "$T/nd.out")"

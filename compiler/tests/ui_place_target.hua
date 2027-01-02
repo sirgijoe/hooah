@@ -1,0 +1,119 @@
+// ui_place_target.hua: u.place and u.geometry act on the window u.target chose (0 = main), checked with the fake window.
+// A new second window starts at 100,100 with the size it was opened with. After the targeted window was closed,
+// u.place moves nothing and answers false until u.target names a window again.
+// Run on any OS: ./hua.sh test compiler/tests/ui_place_target.hua
+use ui
+
+rule _g(u ui.Ui) Text
+    u.geometry().join(",")
+end
+
+rule _targeted() Text
+    u = ui.fake([0, 0, 800, 600])
+    w = u.win_open("w", 320, 240)
+    defer u.win_close(w)
+    t = u.target(w)
+    before = _g(u)
+    p = u.place(5, 6, 400, 300, false)
+    after = _g(u)
+    t0 = u.target(0)
+    f"{t}|{before}|{p}|{after}|{t0}|{_g(u)}"
+end
+
+>> _targeted() == "true|100,100,320,240,0|true|5,6,400,300,0|true|100,100,800,600,0"
+
+rule _back_to_main() Text
+    u = ui.fake([0, 0, 800, 600])
+    w = u.win_open("w", 320, 240)
+    defer u.win_close(w)
+    u.target(w)
+    u.place(5, 6, 400, 300, false)
+    u.target(0)
+    p = u.place(7, 8, 500, 350, false)
+    main = _g(u)
+    u.target(w)
+    f"{p}|{main}|{_g(u)}"
+end
+
+>> _back_to_main() == "true|7,8,500,350,0|5,6,400,300,0"
+
+rule _closed() Text
+    u = ui.fake([0, 0, 800, 600])
+    w = u.win_open("w", 320, 240)
+    u.target(w)
+    u.win_close(w)
+    p1 = u.place(5, 6, 400, 300, false)
+    t = u.target(w)
+    p2 = u.place(5, 6, 400, 300, true)
+    main = _g(u)
+    t0 = u.target(0)
+    p3 = u.place(7, 8, 500, 350, false)
+    f"{p1}|{t}|{p2}|{main}|{t0}|{p3}|{_g(u)}"
+end
+
+>> _closed() == "false|false|false|100,100,800,600,0|true|true|7,8,500,350,0"
+
+// closing a window that is not the target changes nothing for the target
+rule _closed_other() Text
+    u = ui.fake([0, 0, 800, 600])
+    w = u.win_open("w", 320, 240)
+    u.win_close(w)
+    p = u.place(7, 8, 500, 350, false)
+    f"{p}|{_g(u)}"
+end
+
+>> _closed_other() == "true|7,8,500,350,0"
+
+rule _maximized() Text
+    u = ui.fake([0, 0, 800, 600])
+    w = u.win_open("w", 320, 240)
+    defer u.win_close(w)
+    u.target(w)
+    p = u.place(5, 6, 400, 300, true)
+    pop = _g(u)
+    u.target(0)
+    f"{p}|{pop}|{_g(u)}"
+end
+
+>> _maximized() == "true|5,6,400,300,1|100,100,800,600,0"
+
+// each second window has its own rectangle; a reused slot starts fresh
+rule _several() Text
+    u = ui.fake([0, 0, 800, 600])
+    a = u.win_open("a", 320, 240)
+    b = u.win_open("b", 330, 250)
+    defer u.win_close(b)
+    u.target(a)
+    u.place(5, 6, 400, 300, true)
+    u.target(b)
+    gb = _g(u)
+    u.win_close(a)
+    c = u.win_open("c", 340, 260)
+    defer u.win_close(c)
+    u.target(c)
+    f"{gb}|{_g(u)}"
+end
+
+>> _several() == "100,100,330,250,0|100,100,340,260,0"
+
+// two fakes keep their own second windows
+rule _two_fakes() Text
+    u = ui.fake([0, 0, 800, 600])
+    a = u.win_open("a", 320, 240)
+    defer u.win_close(a)
+    u.target(a)
+    u.place(5, 6, 400, 300, false)
+    v = ui.fake([0, 0, 800, 600])
+    b = v.win_open("b", 330, 250)
+    defer v.win_close(b)
+    v.target(b)
+    gv = _g(v)
+    u.target(a)
+    f"{gv}|{_g(u)}"
+end
+
+>> _two_fakes() == "100,100,330,250,0|5,6,400,300,0"
+
+rule main(sys)
+    sys.print("ui place target: the examples above use the fake window; no window was opened")
+end

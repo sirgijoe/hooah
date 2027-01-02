@@ -130,6 +130,7 @@ probe compiler/tests/ui_resize_probe.hua
 pass	compiler/tests/ui_text_api.hua	12 examples: 12 passed
 probe compiler/tests/ui_text_probe.hua
 probe compiler/tests/ui_win2_probe.hua
+pass	compiler/tests/ui_place_target.hua	7 examples: 7 passed
 pass	compiler/tests/ui_window_api.hua	14 examples: 14 passed
 probe compiler/tests/ui_window_probe.hua
 probe compiler/tests/win_unicode_probe.hua
@@ -2824,6 +2825,7 @@ support	compiler/tests/plugins/native_threads_abi1/plugins/cdemo/cdemo.hua
 support	compiler/tests/plugins/native_threads_abi1/plugins/cdemo/cdemo_raw.hua
 probe	compiler/tests/ui_real/pixels.hua
 probe	compiler/tests/ui_real/many_windows.hua
+pass	compiler/tests/ui_real/place_target.hua	1 examples: 1 passed
 # local sockets; the real ones in compiler/tests/local_socks/run.sh
 pass	compiler/tests/local_socks/fake.hua	7 examples: 7 passed
 pass	compiler/tests/local_socks/real.hua	1 examples: 1 passed
