@@ -10,7 +10,7 @@ bad() { echo "FAIL check_changed: $1: $(tr '\n' '|' <"$T/o")"; fail=1; }
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; *) WIN=0 ;; esac
 R="$T/r"
 mkdir -p "$R/tools" "$R/compiler/src" "$R/compiler/runtime" "$R/compiler/tests" "$R/plugins/foo"
-cp tools/check_changed.sh tools/run_suites.sh tools/run_winsuites.ps1 "$R/tools/"
+cp tools/check_changed.sh tools/run_suites.sh tools/run_winsuites.ps1 tools/skips.txt "$R/tools/"
 # the Windows list is inside run_winsuites.ps1, so the stand-in suites borrow names from it
 for s in sha cell mcp_parity mcp_confine; do
   mkdir -p "$R/compiler/tests/$s"
