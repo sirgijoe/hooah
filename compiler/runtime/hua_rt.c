@@ -24606,7 +24606,7 @@ typedef struct {
 
 #ifdef __APPLE__
 /* ---- macOS: the proxy and certificate settings of the system, through CoreFoundation, CFNetwork and Security, opened at run time.
-   UNTESTED-MAC: written without a Mac at hand. */
+   UNTESTED-MAC: the proxy settings. */
 #include <dlfcn.h>
 typedef const void* McRef;
 typedef struct {
@@ -24625,7 +24625,7 @@ typedef struct {
     int (*anchors)(McRef*);
     int (*trusted)(int, McRef*);
     int (*settings)(McRef, int, McRef*);
-    McRef (*der)(McRef, McRef);
+    McRef (*der)(McRef);
     McRef (*policy_props)(McRef);
     const McRef* oid_key;
     const McRef* ssl_oid;
@@ -24737,10 +24737,11 @@ static int mc_says(const McApi* a, McRef cert, int domain) {
     return says;
 }
 
-static void mc_pem(const McApi* a, McRef cert, SB* out) {
+/* 0: the system does not give the certificate's bytes */
+static int mc_pem(const McApi* a, McRef cert, SB* out) {
     static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    McRef d = a->der(NULL, cert);
-    if (!d) return;
+    McRef d = a->der(cert);
+    if (!d) return 0;
     const uint8_t* p = a->bytes(d);
     size_t n = (size_t)a->len(d);
     sb_str(out, "-----BEGIN CERTIFICATE-----\n");
@@ -24752,6 +24753,7 @@ static void mc_pem(const McApi* a, McRef cert, SB* out) {
     }
     sb_str(out, "-----END CERTIFICATE-----\n");
     a->release(d);
+    return 1;
 }
 
 /* The system's roots plus those the user or an administrator added, less those either of them denied (the user's word goes before the
@@ -24771,8 +24773,7 @@ static int hc_mac_roots(SB* out) {
             int says = mc_says(a, cert, 0);
             if (!says) says = mc_says(a, cert, 1);
             if (says < 0 || (l > 0 && says == 0)) continue;
-            mc_pem(a, cert, out);
-            added++;
+            added += mc_pem(a, cert, out);
         }
     }
     for (int l = 0; l < 3; l++) if (lists[l]) a->release(lists[l]);
