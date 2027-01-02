@@ -8,7 +8,7 @@
 #            the bundled compiler hidden, 4 processors, and TEMP given as a short 8.3 path (GitHub's is C:\Users\RUNNER~1\...).
 #            The path-sensitive suites run a second time with a long TEMP path, and a few extra checks follow (see $extra).
 #   Linux    tools/gate in its three parts and tools/proof/sanitize.sh, each on 4 processors of WSL.
-#   Mac      tools/gate, and the suites once more at background priority, where this Mac is slower than GitHub's (-SkipMacSlow: not).
+#   Mac      tools/gate, and the suites once more at background priority, where this Mac is slower than GitHub's, the timed ones also under load (-SkipMacSlow: not).
 #            With GitHub's PATH order, and without `timeout`, which their Macs do not have.
 # A suite that leaves a part out because something is missing here fails, when GitHub's runners test that part (tools/skips.txt).
 # The Mac is named by -Mac or the environment variable HUA_PREPUSH_MAC (user@host); HUA_PREPUSH_MAC_KEYALIAS, if set, is
@@ -261,12 +261,21 @@ function Start-Mac {
 }
 # GitHub's Macs have 3 processors that other jobs may share, and tests that wait or time something fail there first. So the suites
 # also run with `taskpolicy -b`: macOS then gives them its slow processors and slow disk access (4 to 7 times slower), and the gate
-# beside them keeps the fast ones. In a copy and a TMPDIR of its own.
+# beside them keeps the fast ones. In a copy and a TMPDIR of its own. Slowing alone did not show the timing failures GitHub's Macs
+# had; busy loops (also at background priority) did: the versions of these suites that failed there fail here with this many loops.
+$macLoad = "12:events 12:perf 24:impact_project"
 function Start-MacSlow {
     Start-MacScript "mac-slow" (@(Get-PosixStart "`$HOME/$MacDir/mac-slow$Tag.bundle" "`$HOME/$MacDir/prepush-slow$Tag") + $macEnv + @(
             'TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/hua-slow.XXXXXX") || exit 1; export TMPDIR; trap ''rm -rf "$TMPDIR"'' EXIT',
             'sh ./bootstrap.sh >build.log 2>&1 || { echo "SUITES: FAIL (bootstrap)"; tail -n 5 build.log; exit 1; }',
-            "taskpolicy -b sh tools/run_suites.sh -j $MacJ main", 'echo "suites exit: $?"'))
+            "taskpolicy -b sh tools/run_suites.sh -j $MacJ main", 'echo "suites exit: $?"',
+            'L=""; trap ''kill $L 2>/dev/null; rm -rf "$TMPDIR"'' EXIT; loaded=0',
+            "for x in $macLoad; do",
+            '  n=${x%%:*}; s=${x#*:}; grep -E "^main +[^ ]+ +$s " tools/suites.txt >build/loaded.txt || { echo "loaded: no suite $s"; loaded=1; }',
+            '  while [ $n -gt 0 ]; do taskpolicy -b perl -e "alarm 900; 1 while 1" & L="$L $!"; n=$((n-1)); done',
+            '  HUA_SUITES_FILE=build/loaded.txt taskpolicy -b sh tools/run_suites.sh main >build/loaded.log 2>&1 || loaded=1',
+            '  sed "s/^SUITES: /loaded, ${x%%:*} loops: /" build/loaded.log; kill $L; wait 2>/dev/null; L=""',
+            'done', 'echo "loaded exit: $loaded"'))
 }
 function Get-LogLines($name) { @(Get-Content -LiteralPath (Join-Path $logs "$name.log") -ErrorAction SilentlyContinue | ForEach-Object { $_ -replace "`0", "" }) }
 function Get-Seconds($job) { try { [int]($job.Process.ExitTime - $job.Process.StartTime).TotalSeconds } catch { 0 } }   # a time never costs a result
@@ -275,7 +284,8 @@ function Wait-MacSlow($job) {
     $out = Get-LogLines $job.Name
     $line = "$($out | Where-Object { $_ -match '^SUITES: ' } | Select-Object -Last 1)"
     $out | Where-Object { $_ -cmatch 'FAILED' } | ForEach-Object { Write-Output "    mac-slow: $_" }
-    Add-Result "Mac suites, slowed" (($out -contains "suites exit: 0") -and $line -match '^SUITES: PASS') (Get-Seconds $job) $(if ($line) { $line } else { "no result; see build\prepush\mac-slow.log and .err" })
+    $out | Where-Object { $_ -match '^loaded, ' } | ForEach-Object { Write-Output "    mac-slow: $_" }
+    Add-Result "Mac suites, slowed" (($out -contains "suites exit: 0") -and ($out -contains "loaded exit: 0") -and $line -match '^SUITES: PASS') (Get-Seconds $job) $(if ($line) { $line } else { "no result; see build\prepush\mac-slow.log and .err" })
 }
 function Wait-Posix($job, $title) {
     $job.Process.WaitForExit()

@@ -145,12 +145,12 @@ rule steps(out io.Out, u ui.Ui, clock time.Clock)
             end
         end
         s = took.sorted
-        // the 2 ms allowance is on top of ms, or of the upper quartile of the plain sleeps on a machine that wakes late
+        // 2 ms on top of ms; 10 ms on a machine that wakes plain sleeps late too (their upper quartile over 1 ms): a busy Mac at
+        // background priority was 2 to 3 ms late in a plain sleep and 5 to 7 ms in u.step
         sleeps = plain.sorted
         limit = ms * 1000 + 2000
-        late = sleeps[sleeps.len * 3 div 4] + 2000
-        if late > limit
-            limit = late
+        if sleeps.len > 7 and sleeps[sleeps.len * 3 div 4] > ms * 1000 + 1000
+            limit = ms * 1000 + 10000
         end
         good = s.len > 7 and s[0] >= ms * 1000 and s[s.len div 2] <= limit
         say(out, good, f"u.step({ms}) takes that long (us: {s}; plain sleep: {plain.sorted})")
