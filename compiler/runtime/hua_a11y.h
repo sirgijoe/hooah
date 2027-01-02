@@ -76,10 +76,12 @@ static int a11y_state_of(HuaVal v) {
     }
     return out;
 }
+/* malloc, not xmalloc: a11y_free uses free, and an example that faults would free it again from its own list */
 static char* a11y_dup(HuaVal v) {
     const char* s = v.tag == HUA_TEXT && v.as.t ? v.as.t : "";
     size_t n = strlen(s) + 1;
-    char* d = (char*)xmalloc(n);
+    char* d = (char*)malloc(n);
+    if (!d) hua_fault("R809", "out of memory");
     memcpy(d, s, n);
     return d;
 }
