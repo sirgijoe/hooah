@@ -44,6 +44,7 @@
 #define QUIET_MS 40         /* after the first news, wait until it is quiet this long .. */
 #define SETTLE_MS 400       /* .. but no longer than this, so a busy folder still answers */
 #define BUCKETS 4096
+#define MAX_WAIT_MS ((int64_t)1 << 50)   /* a longer wait is no limit: added to the clock it would overflow */
 
 typedef struct Node {
     struct Node* parent;
@@ -806,7 +807,9 @@ int32_t hp_watch_open(HpCall* c, const char* path, int32_t writable, void** out)
 
 int32_t hp_watch_wait(HpCall* c, void* h, int64_t ms) {
     Watch* w = (Watch*)h;
-    int64_t end = now_ms() + ms;
+    int64_t end;
+    if (ms > MAX_WAIT_MS) ms = -1;
+    end = now_ms() + ms;
     for (;;) {
         int64_t left = ms < 0 ? -1 : end - now_ms(), until;
         int r;

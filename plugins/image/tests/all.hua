@@ -499,6 +499,12 @@ end
 >> _res(Bytes("not an image at all")) == "Unsupported"
 >> _res(Bytes("<svg></svg>")) == "Unsupported"
 
+// empty IDAT chunks: before the data (this was a null pointer plus 0 in stb), twice, after it, and with no data at all
+>> _resf("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAAAElEQVQ1rwYeAAAACklEQVR4nGOoBwAAgQCA05RTSgAAAABJRU5ErkJggg==") == "ok 1x1"
+>> _resf("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAAAElEQVQ1rwYeAAAAAElEQVQ1rwYeAAAACklEQVR4nGOoBwAAgQCA05RTSgAAAABJRU5ErkJggg==") == "ok 1x1"
+>> _resf("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGOoBwAAgQCA05RTSgAAAABJREFUNa8GHgAAAABJRU5ErkJggg==") == "ok 1x1"
+>> _resf("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAAAElEQVQ1rwYeAAAAAElFTkSuQmCC") == "BadData"
+
 // ---- decode: JPEG (baseline, progressive, grey, odd sizes, all within 3 of Pillow's own decode of the same file)
 >> _jpg(imgdata.F_QUAD_444_JPG, imgdata.REF_QUAD_444_JPG) == "ok 32x32"
 >> _jpg(imgdata.F_QUAD_420_JPG, imgdata.REF_QUAD_420_JPG) == "ok 32x32"

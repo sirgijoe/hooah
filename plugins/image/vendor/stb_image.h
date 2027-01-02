@@ -5180,6 +5180,8 @@ static int stbi__parse_png_file(stbi__png *z, int scan, int req_comp)
             }
             if (c.length > (1u << 30)) return stbi__err("IDAT size limit", "IDAT section larger than 2^30 bytes");
             if ((int)(ioff + c.length) < (int)ioff) return 0;
+            // hp-image patch 3: an empty IDAT before any data added 0 to a null pointer (undefined behaviour, flagged by UBSan).
+            if (c.length == 0) break;
             if (ioff + c.length > idata_limit) {
                stbi__uint32 idata_limit_old = idata_limit;
                stbi_uc *p;

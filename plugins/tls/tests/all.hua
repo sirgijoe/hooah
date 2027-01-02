@@ -25,6 +25,12 @@ rule _pem(name Text) Bytes
         "rogue.key" => _b(fixtures.ROGUE_KEY)
         "default" => tls.default_options().roots
         "garbage" => Bytes("this is not a certificate")
+        "ec_wrongkey" => _b(fixtures.EC_CERT)
+        "ec_wrongkey.key" => _b(fixtures.ROGUE_KEY)
+        "rsa_wrongkey" => _b(fixtures.RSA_CERT)
+        "rsa_wrongkey.key" => _b(fixtures.EC_KEY)
+        "ec_rsakey" => _b(fixtures.EC_CERT)
+        "ec_rsakey.key" => _b(fixtures.RSA_KEY)
         _ => Bytes("")
     end
 end
@@ -116,6 +122,18 @@ end
 >> hs("example.test", "rsa", "default", false) == "BadCert"
 >> hs("example.test", "expired", "default", false) == "BadCert"
 >> hs("example.test", "ec", "default", true) == "ok"
+
+// a name written with its root dot is the same name; only one dot
+>> hs("example.test.", "ec", "ca", false) == "ok"
+>> hs("localhost.", "rsa", "ca", false) == "ok"
+>> hs("other.test.", "ec", "ca", false) == "BadCert"
+>> hs("example.test..", "ec", "ca", false) == "client start"
+>> hs(".", "ec", "ca", false) == "client start"
+
+// a server is not made with a key that is not the certificate's
+>> hs("example.test", "ec_wrongkey", "ca", false) == "server start"
+>> hs("example.test", "rsa_wrongkey", "ca", false) == "server start"
+>> hs("example.test", "ec_rsakey", "ca", false) == "server start"
 
 // ---- moving data
 rule _blob(n Int) Bytes

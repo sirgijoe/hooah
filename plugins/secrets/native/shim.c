@@ -258,8 +258,12 @@ static int32_t real_open(HpCall* c) {
 static int32_t linux_fail(HpCall* c, GErr* e) {
     int64_t code = E_NONE;
     char m[400];
+    const char* why = e->message ? e->message : "no reason given";
+    size_t n = strlen(why);
     if (e->domain == L.error_quark()) code = e->code == 2 ? E_REFUSED : 1000 + e->code;   /* 2: the item is locked */
-    snprintf(m, sizeof m, code == E_NONE ? "no Secret Service answers: %.300s" : "the Secret Service said: %.300s", e->message ? e->message : "no reason given");
+    /* a long message (a translated one) is cut between two characters: half a character is not text */
+    if (n > 300) for (n = 300; n > 0 && ((unsigned char)why[n] & 0xc0) == 0x80; ) n--;
+    snprintf(m, sizeof m, "%s: %.*s", code == E_NONE ? "no Secret Service answers" : "the Secret Service said", (int)n, why);
     L.error_free(e);
     return fail(c, code, m);
 }

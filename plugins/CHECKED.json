@@ -3,7 +3,7 @@
   "plugins": {
     "audio": {
       "version": "0.1.0",
-      "manifest": "sha256:eba785f6eb315852a1afd99a7bc9dca0abeae0e28d13a1af8fecf86b769c4fc5"
+      "manifest": "sha256:01fa74d947d2a82a7a1c1a3f04de6d2f4faf62f05004f6cf1aafb0590c5156a5"
     },
     "bignum": {
       "version": "0.1.0",
@@ -39,7 +39,7 @@
     },
     "image": {
       "version": "0.1.0",
-      "manifest": "sha256:27a616ada918c1afd4b142298adddb02e20c73cb54bbbfa192389a921dc108b6"
+      "manifest": "sha256:af0aae8b5d4748d28081988a3237c3b59a34b88595e4d1d82cd4ee71416a5bcc"
     },
     "ini": {
       "version": "0.1.0",
@@ -99,7 +99,7 @@
     },
     "secrets": {
       "version": "0.2.0",
-      "manifest": "sha256:88959160cab89a7fa1d8d20092e9732696e2582ca31aad86dc88446844046271"
+      "manifest": "sha256:d8afbae1c6967d3523b718c9495d6ec8ecd3ad3643cf767afdaed1b5b10520cf"
     },
     "semver": {
       "version": "0.1.0",
@@ -123,7 +123,7 @@
     },
     "sysinfo": {
       "version": "0.1.0",
-      "manifest": "sha256:4ba76dcd2769b5453ae3eb7e9cfc330f4fbbb18a351f80921f4373fcc3901884"
+      "manifest": "sha256:97b87273b70c92f6ffc42c440835a8055267d254cf30f043dbd3d71e7ef67253"
     },
     "tar": {
       "version": "0.1.0",
@@ -135,7 +135,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:e2c6d73f7b10fceb5f0326bf0e92b85b34d7e443c8c2959dd32d40bfd20c85eb"
+      "manifest": "sha256:bc1aa905e0b6afe3ad12568b5b43a860ebeb4b4867e9e44fe258abe3c37d6905"
     },
     "toml": {
       "version": "0.1.0",
@@ -159,7 +159,7 @@
     },
     "watch": {
       "version": "0.1.0",
-      "manifest": "sha256:0440bab048ea8e6a9e4ecf0219375815f75ccc339327a8f4f71e3d17809199f1"
+      "manifest": "sha256:6e95d10026b718171ba65138f2fc77eb9a97dfce17584e88c8bd497b52eb86d5"
     },
     "websocket": {
       "version": "0.1.0",

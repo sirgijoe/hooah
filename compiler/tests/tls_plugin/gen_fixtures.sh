@@ -12,7 +12,7 @@ mkca() {  # mkca <name>
 mkleaf() {  # mkleaf <name> <ca> <keytype ec|rsa> <days or "expired"> [subjectAltName]
   if [ "$3" = rsa ]; then openssl genrsa -out $1.key 2048 2>/dev/null; else openssl ecparam -name prime256v1 -genkey -noout -out $1.key 2>/dev/null; fi
   openssl req -new -key $1.key -subj "/CN=example.test" -out $1.csr 2>/dev/null
-  printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' "${5:-DNS:example.test,DNS:localhost,IP:127.0.0.1}" > $1.ext
+  printf 'subjectAltName=%s\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=%s\n' "${5:-DNS:example.test,DNS:localhost,IP:127.0.0.1}" "${6:-serverAuth}" > $1.ext
   if [ "$4" = expired ]; then
     mkdir -p ca_$1; : > ca_$1/index.txt; echo 01 > ca_$1/serial
     printf '[ca]\ndefault_ca=c\n[c]\ndatabase=ca_%s/index.txt\nnew_certs_dir=ca_%s\nserial=ca_%s/serial\ndefault_md=sha256\npolicy=p\ncopy_extensions=none\n[p]\ncommonName=supplied\n' $1 $1 $1 > ca_$1/cnf
@@ -23,3 +23,4 @@ mkleaf() {  # mkleaf <name> <ca> <keytype ec|rsa> <days or "expired"> [subjectAl
 }
 mkca ca; mkca other
 mkleaf ec ca ec 36500; mkleaf rsa ca rsa 36500; mkleaf expired ca ec expired; mkleaf rogue other ec 36500; mkleaf named ca ec 36500 DNS:only.example; mkleaf wild ca ec 36500 'DNS:*.example.test'
+mkleaf clientonly ca ec 36500 '' clientAuth

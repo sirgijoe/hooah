@@ -1,6 +1,7 @@
 /* fake_libsecret.c: a stand-in for libsecret-1.so.0, for run.sh on a system without one. It has the functions the shim loads, with
    libsecret's signatures, and keeps items in memory. STUB says how it behaves: ok, locked (items are there but stay locked),
-   lockederr (the same, reported as an error), noservice (every call fails as when no service answers). It frees what it is told
+   lockederr (the same, reported as an error), noservice (every call fails as when no service answers), long (the same, with a long
+   translated message: STUB_MSG). It frees what it is told
    to free and nothing else, so a leak checker sees a shim that forgets one. It does not prove that the real library agrees. */
 #include <stdarg.h>
 #include <stddef.h>
@@ -15,10 +16,10 @@ static Item* first = NULL;
 
 static int is(const char* m) { const char* e = getenv("STUB"); return !strcmp(e ? e : "ok", m); }
 static int failed(GErr** e) {
-    if (!is("noservice") && !is("lockederr")) return 0;
+    if (!is("noservice") && !is("lockederr") && !is("long")) return 0;
     *e = malloc(sizeof(GErr));
-    (*e)->domain = is("noservice") ? 7 : 42; (*e)->code = 2;
-    (*e)->message = strdup(is("noservice") ? "The name org.freedesktop.secrets was not provided by any .service files" : "locked");
+    (*e)->domain = is("lockederr") ? 42 : 7; (*e)->code = 2;
+    (*e)->message = strdup(is("long") ? getenv("STUB_MSG") : is("noservice") ? "The name org.freedesktop.secrets was not provided by any .service files" : "locked");
     return 1;
 }
 static Item** find(va_list v) {

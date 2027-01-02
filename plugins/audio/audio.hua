@@ -4,6 +4,8 @@
 // Samples are always 16-bit signed little-endian, interleaved by frame: for stereo the bytes are L0 lo, L0 hi, R0 lo, R0 hi, L1 lo, ...
 // One frame is one sample per channel, so `samples.len == frames * channels * 2`. 8-bit, 24-bit, 32-bit and float WAV, and every
 // MP3, FLAC and Vorbis file, are converted to this when decoded (24-bit drops its low 8 bits).
+// With more than two channels the order in a frame is the same for every format: left, right, centre, low frequency, back, side
+// (Ogg Vorbis files are put into that order).
 use audio_raw
 
 // What went wrong. BadData: not a valid file of its kind, cut short, or an Audio whose fields disagree. TooBig: more frames than the limit

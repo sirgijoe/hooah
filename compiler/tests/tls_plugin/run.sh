@@ -52,7 +52,7 @@ serve() {   # serve <name> <cert> <key>: starts a server, sets PORT_<name>
   nextport; p=$PORT; (cd "$FX" && exec openssl s_server -accept "$p" -cert "$2" -key "$3" -WWW -quiet >"$T/srv.$1.log" 2>&1) &
   PIDS="$PIDS $!"; waitport "$p" || bad "openssl s_server for $1 did not start"; eval "PORT_$1=$p"
 }
-serve ec ec.pem ec.key; serve rsa rsa.pem rsa.key; serve named named.pem named.key; serve expired expired.pem expired.key; serve rogue rogue.pem rogue.key
+serve ec ec.pem ec.key; serve rsa rsa.pem rsa.key; serve named named.pem named.key; serve expired expired.pem expired.key; serve rogue rogue.pem rogue.key; serve clientonly clientonly.pem clientonly.key
 run() { timeout 60 "$T/rn" "$@" 2>&1; }   # run <scenario> <host> <port> <roots> [path]
 expect() {  # expect <label> <wanted substring> <output>
   case "$3" in *"$2"*) ;; *) bad "$1: wanted \"$2\", got: $(echo "$3" | head -3)";; esac
@@ -73,6 +73,7 @@ o=$(run get 127.0.0.1 "$PORT_named" "$FX/ca.pem"); expect "wrong host name" "Bad
 case "$o" in *"get ok"*) bad "a wrong host name was accepted";; esac
 o=$(run get localhost "$PORT_expired" "$FX/ca.pem"); expect "expired certificate" "BadCert" "$o"; expect "expired certificate says why" "expired" "$o"
 o=$(run get localhost "$PORT_rogue" "$FX/ca.pem"); expect "untrusted certificate" "BadCert" "$o"
+o=$(run get localhost "$PORT_clientonly" "$FX/ca.pem"); expect "a certificate for clients only" "BadCert" "$o"; expect "a certificate for clients only says why" "extendedKeyUsage" "$o"
 o=$(run get localhost "$PORT_ec" "$FX/other.pem"); expect "right server, other CA trusted" "BadCert" "$o"
 o=$(run get localhost "$PORT_ec" "$FX/empty.pem"); expect "no roots at all" "connect failed" "$o"
 case "$o" in *"get ok"*) bad "an empty root list accepted a server";; esac

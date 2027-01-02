@@ -663,3 +663,24 @@ rule _fuzz_ogg_done() Bool
     true
 end
 
+
+// Ogg Vorbis has its own channel order (left, centre, right, ...): the decoded samples are in the order WAV and FLAC use (left, right,
+// centre, low frequency, back, side). Channel k of the fixtures has amplitude k tenths; this gives each channel's peak in tenths.
+rule _peaks(b Bytes) [Int]
+    a = _dec(b)
+    out = [Int]()
+    each c from 0..a.channels
+        top = 0
+        each f from 0..a.frames
+            top = top.max(_s(a, f, c).abs)
+        end
+        out.add((top * 10 + 16384) div 32768)
+    end
+    out
+end
+
+>> _peaks(fixtures.ogg_order3()) == [1, 2, 3]
+>> _peaks(fixtures.ogg_order5()) == [1, 2, 3, 4, 5]
+>> _peaks(fixtures.ogg_order6()) == [1, 2, 3, 4, 5, 6]
+>> _peaks(fixtures.ogg_order7()) == [1, 2, 3, 4, 5, 6, 7]
+>> _peaks(fixtures.ogg_order8()) == [1, 2, 3, 4, 5, 6, 7, 8]

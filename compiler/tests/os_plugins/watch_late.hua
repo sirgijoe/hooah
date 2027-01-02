@@ -1,0 +1,20 @@
+// A wait with a limit too large to add to the clock is no limit, not one that has passed already: watch_late <folder> (Linux and macOS)
+use watch
+
+rule _path(e watch.Event) Text
+    watch.path_of(e)
+end
+
+rule main(sys) fails Text
+    w = watch.open(sys.files, sys.args[0]).or_err("cannot watch")?
+    each ms from [9223372036854775807, 9223372036854000000, 1125899906842625]
+        child = sys.proc.start("sh", ["-c", "sleep 1.5; echo x > \"$0/late\"", sys.args[0]], ".")
+        defer sys.proc.close(child)
+        late = watch.wait(w, ms).or([watch.Event]())
+        sys.print(f"huge limit: {late.map(_path).unique.join(" ")}")
+        _ = sys.proc.wait(child)
+        sys.files.remove(path.join(sys.args[0], "late")).or_err("cannot remove")?
+        while not watch.wait(w, 200).or([watch.Event]()).is_empty
+        end
+    end
+end

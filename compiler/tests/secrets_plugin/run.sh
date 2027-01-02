@@ -56,6 +56,14 @@ if [ "$(uname)" = Linux ] && [ -n "$CCB" ]; then
       LD_LIBRARY_PATH="$T/lib" STUB=$m "$1" $S each >"$T/o" 2>"$T/e" || bad "$2: $m: exit code: $(head -12 "$T/e")"
       cmp -s "$T/w" "$T/o" || bad "$2: $m printed: $(cat "$T/o" "$T/e")"
     done
+    # a long message is cut between two characters, never inside one (e\303\251, euro, U+1F600 at every offset around the cut)
+    for ch in '\303\251' '\342\202\254' '\360\237\230\200'; do
+      for pad in '' x xx xxx; do
+        m=$pad$(i=0; while [ $i -lt 200 ]; do printf "$ch"; i=$((i + 1)); done)
+        LD_LIBRARY_PATH="$T/lib" STUB=long STUB_MSG="$m" "$1" $S each >"$T/o" 2>"$T/e" || bad "$2: long message: exit code: $(head -12 "$T/e")"
+        [ "$(grep -c '^set: NotAvailable: no Secret Service answers: ' "$T/o")" = 1 ] && iconv -f utf-8 -t utf-8 "$T/o" >/dev/null 2>&1 || bad "$2: long message ($pad) printed: $(head -2 "$T/o" | cut -c1-80)"
+      done
+    done
     LD_LIBRARY_PATH="$T/old" "$1" $S each >"$T/o" 2>&1
     grep -q '^NotAvailable: .* older than 0.19$' "$T/o" || bad "$2: an old library: $(cat "$T/o")"
   }

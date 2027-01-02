@@ -313,11 +313,26 @@ static void posix_facts(Facts* f) {
 }
 #endif
 
-/* a text of the system that is not plain ASCII and not UTF-8 would fail the whole call */
+#ifndef _WIN32
+/* the bytes of the UTF-8 character at s; 0 when there is none (the 0 at the end of the text stops the reading) */
+static size_t utf8_len(const unsigned char* s) {
+    unsigned b = s[0];
+    size_t k = b >= 0xc2 && b < 0xe0 ? 2 : b >= 0xe0 && b < 0xf0 ? 3 : b >= 0xf0 && b < 0xf5 ? 4 : 0, j;
+    for (j = 1; j < k; j++) if ((s[j] & 0xc0) != 0x80) return 0;
+    if ((b == 0xe0 && s[1] < 0xa0) || (b == 0xed && s[1] > 0x9f) || (b == 0xf0 && s[1] < 0x90) || (b == 0xf4 && s[1] > 0x8f)) return 0;
+    return k;
+}
+#endif
+
+/* a text of the system that is not UTF-8 would fail the whole call: such a byte, and a control byte, becomes `?` */
 static void push_plain(HpCall* c, char* s) {
 #ifndef _WIN32
-    char* p;
-    for (p = s; *p; p++) if ((unsigned char)*p < 32 || (unsigned char)*p > 126) *p = '?';
+    unsigned char* p = (unsigned char*)s;
+    while (*p) {
+        size_t k = utf8_len(p);
+        if (k) p += k;
+        else { if (*p < 32 || *p > 126) *p = '?'; p++; }
+    }
 #endif
     hp_push_text(c, s, -1);
 }

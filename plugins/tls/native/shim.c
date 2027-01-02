@@ -121,6 +121,20 @@ static void note_err(Session* s, int rc) {
 static int32_t lib_fail(HpCall* c, Session* s, int rc) {
     if (rc == MBEDTLS_ERR_SSL_ALLOC_FAILED || rc == MBEDTLS_ERR_X509_ALLOC_FAILED) return fail(c, E_MEM, "out of memory");
     note_err(s, rc);
+    /* the server's certificate may not be used for this (key usage, extended key usage) or cannot be read (an unknown signature or
+       critical extension): the library has its own codes for these, but for the caller it is a certificate that did not verify */
+    if (!s->server && s->state == ST_HAND) {
+        uint32_t flags = mbedtls_ssl_get_verify_result(&s->ssl);
+        int usage = rc == MBEDTLS_ERR_SSL_BAD_CERTIFICATE && flags != 0 && flags != 0xFFFFFFFFu;
+        int unread = (rc != MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && -rc >= 0x2000 && -rc < 0x3000) || (-rc >= 0x60 && -rc <= 0x6C);
+        if (usage) rc = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+        else if (unread) {
+            char why[200];
+            snprintf(why, sizeof why, "certificate verification failed: the server's certificate cannot be used: %.120s", s->err);
+            s->state = ST_FAILED;
+            return fail(c, E_CERT, why);
+        }
+    }
     if (rc == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
         char v[220];
         s->verify = mbedtls_ssl_get_verify_result(&s->ssl);
@@ -152,7 +166,6 @@ static int finish_setup(HpCall* c, Session* s) {
    insecure: 1 = do not verify at all (tests only) */
 int32_t hp_tls_new_client(HpCall* c, const char* host, int64_t hn, const uint8_t* roots, int64_t rn, int32_t insecure, void** out) {
     Session* s;
-    (void)hn;
     if (init_psa()) return fail(c, E_MEM, "cannot start the crypto library");
     s = make();
     if (!s) return fail(c, E_MEM, "out of memory");
@@ -172,7 +185,17 @@ int32_t hp_tls_new_client(HpCall* c, const char* host, int64_t hn, const uint8_t
         mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_NONE);
     }
     if (finish_setup(c, s)) { hp_tls_Session_close(s); return 1; }
-    if (hn > 0 && mbedtls_ssl_set_hostname(&s->ssl, host) != 0) { hp_tls_Session_close(s); return fail(c, E_ARG, "the host name is not valid for TLS"); }
+    if (hn > 0) {
+        /* "example.com." (with the root's dot) is the name example.com: certificates and SNI (RFC 6066) have it without the dot */
+        char* name = (char*)malloc((size_t)hn + 1);
+        int64_t len = host[hn - 1] == '.' ? hn - 1 : hn;
+        int bad;
+        if (!name) { hp_tls_Session_close(s); return fail(c, E_MEM, "out of memory"); }
+        memcpy(name, host, (size_t)len); name[len] = 0;
+        bad = len == 0 || name[len - 1] == '.' || mbedtls_ssl_set_hostname(&s->ssl, name) != 0;
+        free(name);
+        if (bad) { hp_tls_Session_close(s); return fail(c, E_ARG, "the host name is not valid for TLS"); }
+    }
     *out = s;
     return 0;
 }
@@ -194,6 +217,7 @@ int32_t hp_tls_new_server(HpCall* c, const uint8_t* cert, int64_t cn, const uint
     mbedtls_platform_zeroize(p2, (size_t)kn + 1);   /* the private key text does not stay in freed memory */
     free(p1); free(p2);
     if (rc != 0) { hp_tls_Session_close(s); return fail(c, E_ARG, "the certificate or the private key is not valid PEM"); }
+    if (mbedtls_pk_check_pair(&s->own.pk, &s->key) != 0) { hp_tls_Session_close(s); return fail(c, E_ARG, "the private key does not fit the certificate"); }
     rc = mbedtls_ssl_conf_own_cert(&s->conf, &s->own, &s->key);
     if (rc != 0) { hp_tls_Session_close(s); return fail(c, E_ARG, "the private key does not fit the certificate"); }
     mbedtls_ssl_conf_authmode(&s->conf, MBEDTLS_SSL_VERIFY_NONE);

@@ -177,6 +177,19 @@ static int wav_cut_short(const uint8_t* p, int64_t n) {
     return 0;
 }
 
+/* Vorbis has its own order of channels (left, centre, right, ...); WAV, FLAC and MP3 use left, right, centre, low frequency, back, side.
+   Puts decoded Vorbis frames into that order. Row ch: for each place in the result, the Vorbis channel that goes there. */
+static void vorbis_to_wav_order(int16_t* s, int64_t frames, int64_t ch) {
+    static const uint8_t from[MAX_CHANNELS + 1][MAX_CHANNELS] = {
+        [3] = {0, 2, 1}, [5] = {0, 2, 1, 3, 4}, [6] = {0, 2, 1, 5, 3, 4}, [7] = {0, 2, 1, 6, 5, 3, 4}, [8] = {0, 2, 1, 7, 5, 6, 3, 4}};
+    if (ch != 3 && (ch < 5 || ch > MAX_CHANNELS)) return;   /* 1, 2 and 4 channels are in the same order */
+    for (int64_t f = 0; f < frames; f++, s += ch) {
+        int16_t v[MAX_CHANNELS];
+        memcpy(v, s, (size_t)ch * sizeof *s);
+        for (int64_t k = 0; k < ch; k++) s[k] = v[from[ch][k]];
+    }
+}
+
 int32_t hp_audio_decode(HpCall* c, const uint8_t* p, int64_t n, int64_t max_frames, void** out) {
     Dec d; memset(&d, 0, sizeof d);
     Sink s; memset(&s, 0, sizeof s);
@@ -247,6 +260,7 @@ int32_t hp_audio_decode(HpCall* c, const uint8_t* p, int64_t n, int64_t max_fram
     if (declared > 0 && s.frames < declared) { free(s.buf); return fail(c, E_BAD, "the data ends before the frames its header promises"); }
     if (s.frames == 0 && !(declared == 0 && kind == F_WAV)) { free(s.buf); return fail(c, E_BAD, "the file holds no audio"); }
     if (ogg_err == VORBIS_outofmem) { free(s.buf); return fail(c, E_BIG, "out of memory"); }
+    if (kind == F_OGG) vorbis_to_wav_order(s.buf, s.frames, ch);
     return finish(c, &s, rate, out);
 }
 

@@ -30,6 +30,10 @@ for seed in 1 2 3; do
   r=$("$T/watch_random" "$T/r$seed" $seed 20 2>&1); [ "$r" = ok ] || bad "watch_random: $r"
 done
 
+mkdir "$T/late"; build watch_late
+r=$("$T/watch_late" "$T/late" 2>&1)
+[ "$r" = "$(printf 'huge limit: late\nhuge limit: late\nhuge limit: late')" ] || bad "watch_late: $r"
+
 # tar: archives of this system's tar are taken apart, and it takes apart ours; links are named and not made, a name that leads out is refused
 build tar_real
 if command -v tar >/dev/null 2>&1; then
@@ -125,6 +129,12 @@ if [ "$(uname)" = Linux ]; then
       printf 'Model: \t\t NVIDIA GeForce RTX 4070\nIRQ:   \t\t 1\n' >"$G/proc/driver/nvidia/gpus/0000:01:00.0/information"
       gpus "gpus=3;gpu=Intel Corporation Raptor Lake-S GT1: unknown;gpu=NVIDIA GeForce RTX 4070: unknown;gpu=Advanced Micro Devices, Inc. [AMD/ATI] Navi 31 [Radeon RX 7900 XT]: 25753026560;"
       card 5582:00:00.0 0x030200 0x1414 0x008e; gpus "gpus=unknown;"
+      # a name with characters outside ASCII is kept; a byte that is not UTF-8 (Latin-1) and a control byte become `?`
+      rm -rf "$G"; card 0000:01:00.0 0x030000 0x10de 0x2786; mkdir -p "$G/proc/driver/nvidia/gpus/0000:01:00.0"
+      N="$G/proc/driver/nvidia/gpus/0000:01:00.0/information"
+      printf 'Model: Soci\303\251t\303\251 \342\204\242 \360\237\230\200\n' >"$N"; gpus "$(printf 'gpus=1;gpu=Soci\303\251t\303\251 \342\204\242 \360\237\230\200: unknown;')"
+      printf 'Model: a\351b\001c\303\n' >"$N"; gpus "gpus=1;gpu=a?b?c?: unknown;"
+      printf 'Model: \300\257\355\240\200\364\220\200\200\n' >"$N"; gpus "gpus=1;gpu=?????????: unknown;"
     fi
     san sysinfo sysinfo_real && { "$T/sysinfo_real.san" hua.sh >"$T/o" 2>"$T/e" && [ ! -s "$T/e" ] || bad "sysinfo_real under the sanitizers: $(head -8 "$T/e")"; }
   else echo "note os_plugins: sanitizers not available here; skipped"; fi

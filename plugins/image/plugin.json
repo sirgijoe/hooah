@@ -19,10 +19,10 @@
     "FM-image.md": "sha256:e0e236036739ab1fb630a2d751b70b48418d10814a00fa06050cf5934e6ff155",
     "native/shim.c": "sha256:e6fb75a1ebadc318aced5e1d7d525bb0ab90b0266b1d862d86403b5c276c5e10",
     "native/AUDIT.txt": "sha256:4f640b675d873c111579fefdebf82a9a28a83f77e12d13cc9f64e43c3f498c55",
-    "vendor/stb_image.h": "sha256:e255148a5e233403fc30a9c097559f4f5a8419146c63ac14d0ab692f572340ec",
+    "vendor/stb_image.h": "sha256:ff70f45bfe4ef0c653685ed6d325036db29935eab783d34c8a1b54f88b9b6b0f",
     "vendor/stb_image_write.h": "sha256:29a909e0613de5fc214532b4c2d026c3e14fe11f10e8f5f4ba2275c22956b842",
-    "vendor/SOURCE.txt": "sha256:cb2228794baf13c505e7976d6a843a2da1108259f18f88c0fb40d2f8b345a216",
-    "vendor/stb_image.patch": "sha256:2e618ac4dfe752c4a50ef09b0e595c636ad6d03dc12439589af9462484d9e7b5",
+    "vendor/SOURCE.txt": "sha256:9e9ed1d20d503a0455b5ba19362158a13dd3db9fa2c4254555a9cef986089ef5",
+    "vendor/stb_image.patch": "sha256:5c2d0870a4d1d8501ba0ae528110da5298be53adf549eff2a47317b2103493e2",
     "vendor/stb_image_write.patch": "sha256:e5994bfc1adff5b9b9099f41e4b9529fed1415cb0b0b8901028f4fb2290c71cc"
   }
 }
