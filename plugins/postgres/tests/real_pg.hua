@@ -40,7 +40,7 @@ rule open(n net.Net, rng rand.Source, a Env) postgres.Db fails postgres.Error
     o = postgres.with_timeout(o, 20000)
     mode = a.tls
     if mode == "off"
-        o = postgres.with_tls(o, postgres.TlsOff)
+        o = postgres.allow_plain_password(postgres.with_tls(o, postgres.TlsOff))
     else if mode == "prefer"
         o = postgres.with_tls(o, postgres.TlsPrefer)
     else
@@ -73,7 +73,8 @@ rule rec_login(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
 end
 
 rule rec_login_fail(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
-    when postgres.connect(n, rng, a.host, a.port, postgres.with_tls(postgres.with_password(postgres.options(a.user, a.database), a.password), postgres.TlsOff))
+    o = postgres.with_tls(postgres.with_password(postgres.options(a.user, a.database), a.password), postgres.TlsOff)
+    when postgres.connect(n, rng, a.host, a.port, postgres.allow_plain_password(o))
         Pass(db) => return Fail(bad("the login should have been refused"))
         Fail(e) =>
             want(postgres.sqlstate(e) == a.extra, f"wanted SQLSTATE {a.extra}, got {txt(e)}")?
@@ -408,6 +409,19 @@ rule many_calls(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
     Pass(f"500 round trips ok on PostgreSQL {ver}")
 end
 
+// a server that wants the password in clear or as md5 over plain text does not get it
+rule not_sent(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
+    o = postgres.with_tls(postgres.with_password(postgres.options(a.user, a.database), a.password), postgres.TlsOff)
+    when postgres.connect(n, rng, a.host, a.port, o)
+        Pass(_) => return Fail(bad("the password went out without TLS"))
+        Fail(e) =>
+            when e
+                postgres.PgAuth(w) => return Pass(f"not sent: {w}")
+                _ => return Fail(bad(f"wanted PgAuth, got {txt(e)}"))
+            end
+    end
+end
+
 // the first message of a TLS-required connect to a server without TLS: PgTls
 rule tls_refused(n net.Net, rng rand.Source, a Env) Text fails postgres.Error
     when postgres.connect(n, rng, a.host, a.port, postgres.with_password(postgres.options(a.user, a.database), a.password))
@@ -445,6 +459,8 @@ end
 rule dispatch(n net.Net, name Text, rng rand.Source, a Env) Text fails postgres.Error
     if name == "login" or name == "login_real"
         return rec_login(n, rng, a)
+    else if name == "not_sent"
+        return not_sent(n, rng, a)
     else if name == "login_fail"
         return rec_login_fail(n, rng, a)
     else if name == "types"

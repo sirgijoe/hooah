@@ -34,6 +34,8 @@ t PASS login u_md5 md5pw off - postgres
 t PASS login u_scram scrampw off - postgres
 t PASS login_real u_scram scrampw off - postgres
 t PASS login u_clear clearpw off - postgres
+t "not sent" not_sent u_md5 md5pw off - postgres
+t "not sent" not_sent u_clear clearpw off - postgres
 t "refused with 28P01" login_fail u_md5 wrong off - postgres 28P01
 t "refused with 28P01" login_fail u_scram wrong off - postgres 28P01
 t "refused with 28P01" login_fail u_clear wrong off - postgres 28P01

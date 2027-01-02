@@ -35,6 +35,7 @@ data Options
     timeout_ms Int
     max_message Int
     max_rows Int
+    plain_password Bool
 end
 
 // The fields of an ErrorResponse or NoticeResponse. `code` is the SQLSTATE ("23505"); `severity` is ERROR, FATAL, WARNING, NOTICE and so
@@ -145,35 +146,43 @@ MAX_NOTICES = 10000
 >> options("app", "shop").password == ""
 >> options("app", "shop").tls_mode == TlsRequire
 rule options(user Text, database Text) Options
-    Options(user, database, "", "", TlsRequire, tls.default_options().roots, false, 30000, 67108864, 5000000)
+    Options(user, database, "", "", TlsRequire, tls.default_options().roots, false, 30000, 67108864, 5000000, false)
 end
 
 >> with_password(options("a", "b"), "pw").password == "pw"
 rule with_password(o Options, password Text) Options
-    Options(o.user, o.database, password, o.application, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+    Options(o.user, o.database, password, o.application, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows, o.plain_password)
 end
 
 // `application_name` the server shows in its activity view.
 >> with_application(options("a", "b"), "shop").application == "shop"
 rule with_application(o Options, name Text) Options
-    Options(o.user, o.database, o.password, name, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+    Options(o.user, o.database, o.password, name, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows, o.plain_password)
 end
 
 >> with_tls(options("a", "b"), TlsOff).tls_mode == TlsOff
 rule with_tls(o Options, mode TlsMode) Options
-    Options(o.user, o.database, o.password, o.application, mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+    Options(o.user, o.database, o.password, o.application, mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows, o.plain_password)
 end
 
 // Trust these certificates (PEM text) instead of the bundled roots, for example a private CA or the server's own certificate.
 >> with_roots(options("a", "b"), Bytes("pem")).roots == Bytes("pem")
 rule with_roots(o Options, pem Bytes) Options
-    Options(o.user, o.database, o.password, o.application, o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_message, o.max_rows)
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, pem, o.insecure, o.timeout_ms, o.max_message, o.max_rows, o.plain_password)
 end
 
 // Turn the certificate and host name checks OFF (TLS still encrypts). Only for a throwaway test server.
 >> insecure_for_tests(options("a", "b")).insecure
 rule insecure_for_tests(o Options) Options
-    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, true, o.timeout_ms, o.max_message, o.max_rows)
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, true, o.timeout_ms, o.max_message, o.max_rows, o.plain_password)
+end
+
+// Let the password (or its md5 form, which is as good as the password) go over a connection without TLS when the server asks for it. Only
+// for a server on this machine or a network you trust; SCRAM and trust logins do not need it.
+>> allow_plain_password(options("a", "b")).plain_password
+>> not options("a", "b").plain_password
+rule allow_plain_password(o Options) Options
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, o.insecure, o.timeout_ms, o.max_message, o.max_rows, true)
 end
 
 // How long one wait for the server may take, in ms (not a limit on a whole call); 0 or less = no limit.
@@ -184,14 +193,14 @@ rule with_timeout(o Options, ms Int) Options
     if wait <= 0
         wait = -1
     end
-    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, o.insecure, wait, o.max_message, o.max_rows)
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, o.insecure, wait, o.max_message, o.max_rows, o.plain_password)
 end
 
 // Limits: the longest message the server may send (bytes) and the most rows one result may hold.
 >> with_limits(options("a", "b"), 1000, 5).max_rows == 5
 >> with_limits(options("a", "b"), 1000, 5).max_message == 1000
 rule with_limits(o Options, max_message Int, max_rows Int) Options
-    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_message, max_rows)
+    Options(o.user, o.database, o.password, o.application, o.tls_mode, o.roots, o.insecure, o.timeout_ms, max_message, max_rows, o.plain_password)
 end
 
 // ---- bytes ---------------------------------------------------------------------------------------------------
@@ -959,6 +968,17 @@ rule _first(text Text, nonce Text) postgres_auth.ServerFirst fails Error
     end
 end
 
+// Whether the password may be sent as the server asks: there is one, and nobody on the way can read it.
+rule _may_send(db Db, o Options) Nothing fails Error
+    if o.password == ""
+        return Fail(PgAuth("the server asks for a password and none was given"))
+    end
+    if db.conn.is_absent and not o.plain_password
+        return Fail(PgAuth("the server asks for the password over a connection without TLS, and it was not sent (see `allow_plain_password`)"))
+    end
+    Pass(Nothing)
+end
+
 // Send the startup message and answer the login (trust, cleartext, md5, SCRAM-SHA-256) up to ReadyForQuery.
 rule login(n net.Net, rng rand.Source, db Db, o Options) Db fails Error
     _send(n, db, _startup_message(o))?
@@ -989,17 +1009,13 @@ rule login(n net.Net, rng rand.Source, db Db, o Options) Db fails Error
                 end
                 authed = true
             else if code == 3
-                if o.password == ""
-                    return Fail(PgAuth("the server asks for a password and none was given"))
-                end
+                _may_send(db, o)?
                 _send(n, db, _frame(112, pw.concat(_b1(0))))?
             else if code == 5
                 if body.len != 8
                     return Fail(PgProtocol("an md5 authentication message does not hold a 4 byte salt"))
                 end
-                if o.password == ""
-                    return Fail(PgAuth("the server asks for a password and none was given"))
-                end
+                _may_send(db, o)?
                 answer = postgres_auth.md5_password(o.user, o.password, body[4..8])
                 _send(n, db, _frame(112, _cstr(answer)))?
             else if code == 10

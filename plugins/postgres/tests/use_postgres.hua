@@ -1,6 +1,6 @@
 // An ordinary program using the postgres plugin: a tiny notes tool. Run it against a real server:
 //   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh run plugins/postgres/tests/use_postgres.hua -- 127.0.0.1 5432 app secret appdb
-// (the connection is plain text here, `postgres.with_tls(o, postgres.TlsOff)`: drop that line for a server with TLS). The examples below run the
+// (the connection is plain text here, `postgres.with_tls(o, postgres.TlsOff)`: drop that line for a server with TLS; one that asks for an md5 or clear password also needs `allow_plain_password`). The examples below run the
 // same rules against a recorded conversation on net.fake() instead (HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/postgres/tests/use_postgres.hua).
 use postgres
 use fixtures

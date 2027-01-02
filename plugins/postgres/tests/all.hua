@@ -61,7 +61,7 @@ rule yes(b Bool) Text
 end
 
 rule opts(user Text, pw Text, database Text) postgres.Options
-    postgres.with_tls(postgres.with_password(postgres.options(user, database), pw), postgres.TlsOff)
+    postgres.allow_plain_password(postgres.with_tls(postgres.with_password(postgres.options(user, database), pw), postgres.TlsOff))
 end
 
 rule dummy() postgres.Db
@@ -194,6 +194,35 @@ end
 >> sc_refused(fixtures.FAIL_MD5_0_S, fixtures.FAIL_MD5_0_C, "u_md5", "", "postgres")["text"] == "login failed: the server asks for a password and none was given"
 >> sc_refused(fixtures.FAIL_SCRAM_0_S, fixtures.FAIL_SCRAM_0_C, "u_scram", "", "postgres")["text"] == "login failed: the server asks for a password and none was given"
 >> sc_refused(fixtures.FAIL_CLEAR_0_S, fixtures.FAIL_CLEAR_0_C, "u_clear", "", "postgres")["text"] == "login failed: the server asks for a password and none was given"
+
+// ---- a password without TLS -----------------------------------------------------------------------------------
+
+// the server (`s0`, after the "N" of a server without TLS when TLS is preferred) asks for the password in clear or as md5: nothing of it is sent
+rule sc_not_sent(s0 Text, user Text, pw Text, mode postgres.TlsMode) Text
+    k = link()
+    if mode == postgres.TlsPrefer
+        feed(k, fixtures.PREFER_N_0_S)
+    end
+    feed(k, s0)
+    o = postgres.with_tls(postgres.with_password(postgres.options(user, "postgres"), pw), mode)
+    said = "logged in"
+    when postgres.attach(k.n, rand.fake(7), k.cli, "pg", o)
+        Fail(e) => said = postgres.error_text(e)
+        Pass(_) => said = "logged in"
+    end
+    all = postgres.from_hex(sent(k)).or(Bytes(""))
+    // a password message starts with `p`; the startup message before it holds none
+    f"{said.split(",")[0]} {postgres.to_hex(all).contains("70000000")}"
+end
+
+NOT_SENT = "login failed: the server asks for the password over a connection without TLS false"
+
+>> sc_not_sent(fixtures.LOGIN_CLEAR_0_S, "u_clear", "clearpw", postgres.TlsOff) == NOT_SENT
+>> sc_not_sent(fixtures.LOGIN_CLEAR_0_S, "u_clear", "clearpw", postgres.TlsPrefer) == NOT_SENT
+>> sc_not_sent(fixtures.LOGIN_MD5_0_S, "u_md5", "md5pw", postgres.TlsOff) == NOT_SENT
+>> sc_not_sent(fixtures.LOGIN_MD5_0_S, "u_md5", "md5pw", postgres.TlsPrefer) == NOT_SENT
+>> sc_not_sent(fixtures.LOGIN_SCRAM_0_S, "u_scram", "scrampw", postgres.TlsOff) == "logged in true"
+>> sc_not_sent(fixtures.LOGIN_TRUST_0_S, "u_trust", "x", postgres.TlsPrefer) == "logged in false"
 
 // ---- TLS preferred, server says no ----------------------------------------------------------------------------
 

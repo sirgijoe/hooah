@@ -1401,11 +1401,11 @@ pass	plugins/websocket/tests/loopback.hua	136 examples: 136 passed
 pass	plugins/websocket/tests/fuzz.hua	24 examples: 24 passed
 pass	plugins/smtp/tests/starttls.hua	7 examples: 7 passed
 # postgres plugin (G2)
-pass	plugins/postgres/tests/all.hua	351 examples: 351 passed
-pass	plugins/postgres/tests/hostile.hua	340 examples: 340 passed
-pass	plugins/postgres/tests/fuzz.hua	233 examples: 233 passed
-pass	plugins/postgres/tests/tls_upgrade.hua	215 examples: 215 passed
-pass	plugins/postgres/tests/use_postgres.hua	202 examples: 202 passed
+pass	plugins/postgres/tests/all.hua	359 examples: 359 passed
+pass	plugins/postgres/tests/hostile.hua	342 examples: 342 passed
+pass	plugins/postgres/tests/fuzz.hua	235 examples: 235 passed
+pass	plugins/postgres/tests/tls_upgrade.hua	217 examples: 217 passed
+pass	plugins/postgres/tests/use_postgres.hua	204 examples: 204 passed
 support	plugins/postgres/tests/fixtures.hua
 support	plugins/postgres/tests/tls_certs.hua
 probe	plugins/postgres/tests/real_pg.hua

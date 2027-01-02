@@ -10,6 +10,7 @@ Not released: there is no tag or published release for this work yet.
 - A `when` over `event.Event` needs an arm for the new `Signal(name)` (or `_`): after `w.catch`, the event loop hands on SIGHUP, SIGUSR1 and SIGUSR2.
 - A native plugin whose C code asks the system for random bytes lists `random` in `needs`, and `hua trust` says so. The shipped `tls` now needs `["net", "random"]` and `sqlite` `["fs", "random"]`. A Hooah plugin cannot list it; it takes a `rand.Source` (`rand`).
 - `httpd`: `start`, `new_server` and `serve` take a clock, and the plugin needs `clock`. A whole request has 5 minutes and a whole answer 10 (`Limits.request_ms`, `reply_ms`; 0 is off).
+- `postgres`: a password the server asks for in clear or as md5 goes out only over TLS; `allow_plain_password(o)` lets it go without, for a server on the same machine. SCRAM and trust logins are as before.
 - `proc.Runner.run(cmd)` is now `run_shell(cmd)`; the error for `.run` names `.run_shell` and `.run_args`.
 - `u.clip_get()` now returns `Text?` (`Hold("")` when the clipboard is empty, `Absent` when it cannot be read: another program keeps it, or it holds no text).
 - A value whose type the compiler does not know is a compile error where it is used, and large rules reach the recursion limit earlier (both described below).

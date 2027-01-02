@@ -99,7 +99,7 @@ rule link() Link
 end
 
 rule opts(pw Text) postgres.Options
-    postgres.with_limits(postgres.with_tls(postgres.with_password(postgres.options("u", "d"), pw), postgres.TlsOff), 5000000, 2000)
+    postgres.allow_plain_password(postgres.with_limits(postgres.with_tls(postgres.with_password(postgres.options("u", "d"), pw), postgres.TlsOff), 5000000, 2000))
 end
 
 // what the client concluded, reduced to a category

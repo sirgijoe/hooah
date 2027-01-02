@@ -298,7 +298,7 @@ end
 rule login_with(pre Bytes, pw Text) Text
     k = link()
     feed(k, pre)
-    o = postgres.with_tls(postgres.with_password(postgres.options("u", "d"), pw), postgres.TlsOff)
+    o = postgres.allow_plain_password(postgres.with_tls(postgres.with_password(postgres.options("u", "d"), pw), postgres.TlsOff))
     when postgres.attach(k.n, rand.fake(7), k.cli, "pg", o)
         Pass(db) => return f"ok pid {db.pid} secret {db.secret} params {db.params.len}"
         Fail(e) => return postgres.error_text(e)

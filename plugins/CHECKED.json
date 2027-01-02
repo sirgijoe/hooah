@@ -95,7 +95,7 @@
     },
     "postgres": {
       "version": "0.1.0",
-      "manifest": "sha256:a36590cf3b7dfe2348a065f2394858c4fc98227de0e1180f444807c917c3a50f"
+      "manifest": "sha256:bb5105dc3a8c861abfc51d7ee4754ee349b26d219f63e262ae83e3273ab29b78"
     },
     "redis": {
       "version": "0.1.0",
