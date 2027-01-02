@@ -12,7 +12,7 @@ trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 bad=0
 fail() { echo "FAIL ui_keys: $1"; bad=1; : >"$T/bad"; }      # play runs in a pipe, so its failures are kept in a file
 libs="-lm"; [ "$(uname)" = Linux ] && libs="-lm -ldl -lpthread"
-"$CC" -std=gnu11 -O1 -w -I "$ROOT/compiler/runtime" "$ROOT/compiler/tests/ui_px_logic.c" "$ROOT/compiler/runtime/hua_rt.c" $libs -o "$T/logic" && "$T/logic" || fail "ui_px_logic"
+"$CC" -std=gnu11 -O1 -w -DHUA_PX_TEST -I "$ROOT/compiler/runtime" "$ROOT/compiler/tests/ui_px_logic.c" "$ROOT/compiler/runtime/hua_rt.c" $libs -o "$T/logic" && "$T/logic" || fail "ui_px_logic"
 [ "$(uname)" = Linux ] || { [ $bad -eq 0 ] && echo "ok   ui_keys (rules only: the real window needs a person, see BY-HAND.txt)"; exit $bad; }
 for p in Xvfb setxkbmap xkbcomp; do command -v $p >/dev/null 2>&1 || { echo "SKIP ui_keys: $p is not installed"; exit $bad; }; done
 "$CC" -O1 "$D/x_keys.c" -o "$T/x_keys" -lX11 -ldl >"$T/cc.out" 2>&1 || { echo "SKIP ui_keys: cannot build x_keys.c: $(head -1 "$T/cc.out")"; exit $bad; }

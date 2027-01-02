@@ -674,6 +674,45 @@ rule _emit_ui_call(ctx EmitCtx, mname Text, args [Int]) Text
     if mname == "tick" and args.len == 1
         return f"(hua_ui_tick(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
     end
+    if mname == "ask_close" and args.len == 1
+        return f"(hua_ui_ask_close(({_emit_expr(ctx, args[0])}).as.b), hua_nothing())"
+    end
+    if mname == "close" and args.len == 0
+        return "(hua_ui_close(), hua_nothing())"
+    end
+    if mname == "fake_close" and args.len == 1
+        return f"(hua_ui_fake_close(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+    end
+    if mname == "fake_dpi" and args.len == 1
+        return f"(hua_ui_fake_dpi(({_emit_expr(ctx, args[0])}).as.i), hua_nothing())"
+    end
+    if mname == "cursor" and args.len == 1
+        return f"hua_ui_cursor({_emit_expr(ctx, args[0])})"
+    end
+    if mname == "grab" and args.len == 1
+        return f"hua_ui_grab(({_emit_expr(ctx, args[0])}).as.b)"
+    end
+    if mname == "relative" and args.len == 1
+        return f"hua_ui_relative(({_emit_expr(ctx, args[0])}).as.b)"
+    end
+    if mname == "fake_pointer" and args.len == 0
+        return "hua_ui_fake_pointer()"
+    end
+    if mname == "clip_set_image" and args.len == 3
+        return f"hua_ui_clip_set_image(({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i, {_emit_expr(ctx, args[2])})"
+    end
+    if mname == "clip_get_image" and args.len == 0
+        return "hua_ui_clip_get_image()"
+    end
+    if mname == "clip_image_size" and args.len == 0
+        return "hua_ui_clip_image_size()"
+    end
+    if mname == "clip_set_files" and args.len == 1
+        return f"hua_ui_clip_set_files({_emit_expr(ctx, args[0])})"
+    end
+    if mname == "clip_get_files" and args.len == 0
+        return "hua_ui_clip_get_files()"
+    end
     ""
 end
 
@@ -5787,7 +5826,7 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                         ui_code = _emit_ui_call(ctx, mname, args)
                         if ui_code != ""
                             // Drawing and window calls take the receiver too: each ui.fake has its own pixels and windows.
-                            if mname in ["clear", "rect", "box", "line", "clip", "unclip", "glyph", "draw_text", "draw_image", "fake_pixel", "win_open", "win_close", "target", "control", "controls_done", "fake_controls", "ime_at", "fake_ime"]
+                            if mname in ["clear", "rect", "box", "line", "clip", "unclip", "glyph", "draw_text", "draw_image", "fake_pixel", "win_open", "win_close", "target", "control", "controls_done", "fake_controls", "ime_at", "fake_ime", "close", "fake_close", "grab", "relative"]
                                 head = f"hua_ui_{mname}("
                                 parts = ui_code.split(head)
                                 sep = ", "

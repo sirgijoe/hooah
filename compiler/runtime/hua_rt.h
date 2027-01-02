@@ -1128,6 +1128,34 @@ void hua_ui_on_draw_image(HuaVal ui, int64_t x, int64_t y, int64_t w, int64_t h,
 HuaVal hua_ui_on_fake_pixel(HuaVal ui, int64_t x, int64_t y);
 HuaVal hua_ui_on_win_open(HuaVal ui, HuaVal title, int64_t w, int64_t h);
 void hua_ui_on_win_close(HuaVal ui, int64_t id);
+void hua_ui_ask_close(bool on);
+void hua_ui_close(void);
+void hua_ui_on_close(HuaVal ui);
+void hua_ui_fake_close(int64_t id);
+void hua_ui_on_fake_close(HuaVal ui, int64_t id);
+void hua_ui_fake_dpi(int64_t dpi);
+HuaVal hua_ui_cursor(HuaVal shape);
+HuaVal hua_ui_grab(bool on);
+HuaVal hua_ui_relative(bool on);
+HuaVal hua_ui_on_grab(HuaVal ui, bool on);
+HuaVal hua_ui_on_relative(HuaVal ui, bool on);
+HuaVal hua_ui_fake_pointer(void);
+HuaVal hua_ui_clip_set_image(int64_t w, int64_t h, HuaVal pixels);
+HuaVal hua_ui_clip_get_image(void);
+HuaVal hua_ui_clip_image_size(void);
+HuaVal hua_ui_clip_set_files(HuaVal paths);
+HuaVal hua_ui_clip_get_files(void);
+int hua_px_dpi_percent(int dpi);
+int hua_px_xft_percent(const char* resources);
+void hua_px_rel_push(int win, int dx, int dy, int mods);
+#if defined(_WIN32) || defined(HUA_PX_TEST)
+uint8_t* hua_px_dib_encode(const uint8_t* rgba, int w, int h, size_t* len);
+uint8_t* hua_px_dib_decode(const uint8_t* dib, size_t n, int* w, int* h);
+#endif
+#if !defined(_WIN32) && !defined(__APPLE__)
+uint8_t* hua_px_png_encode(const uint8_t* rgba, int w, int h, size_t* len);
+uint8_t* hua_px_png_decode(const uint8_t* png, size_t n, int* w, int* h);
+#endif
 HuaVal hua_ui_on_target(HuaVal ui, int64_t id);
 HuaVal hua_ui_geometry(void);
 HuaVal hua_ui_place(int64_t x, int64_t y, int64_t w, int64_t h, bool maximized);

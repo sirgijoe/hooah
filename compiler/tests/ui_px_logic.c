@@ -1,8 +1,10 @@
 /* ui_px_logic.c: checks the window event ring, the screen clamp rule and the sizing hit test (P3-21) without a window (the window code itself is Windows-only).
-   Build and run from the repo root:  cc -std=gnu11 -I compiler/runtime compiler/tests/ui_px_logic.c compiler/runtime/hua_rt.c -lm -o build/ui_px_logic && build/ui_px_logic
+   Also the dpi percent, relative motion, and the clipboard pictures (Windows DIB; on Linux PNG).
+   Build and run from the repo root:  cc -std=gnu11 -DHUA_PX_TEST -I compiler/runtime compiler/tests/ui_px_logic.c compiler/runtime/hua_rt.c -lm -o build/ui_px_logic && build/ui_px_logic
    Prints "ui_px_logic ok". Rules: events come out in the order they went in; an event of 1099 bytes fits and one of 1100 is
    dropped whole (never cut); a full ring drops the newest; the clamp keeps a reachable rectangle and centres an unreachable one. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "hua_rt.h"
 static int bad = 0;
@@ -26,6 +28,44 @@ int main(void) {
     int n = 0, ordered = 1;
     while (hua_px_event_pop(out, sizeof(out))) { char e[32]; snprintf(e, sizeof(e), "drop:%d", n); if (strcmp(e, out)) ordered = 0; n++; }
     expect(n, 511, "all 511 came out"); expect(ordered, 1, "in order");
+    /* the display scale */
+    expect(hua_px_dpi_percent(96), 100, "96 dpi"); expect(hua_px_dpi_percent(120), 125, "120 dpi");
+    expect(hua_px_dpi_percent(144), 150, "144 dpi"); expect(hua_px_dpi_percent(192), 200, "192 dpi");
+    expect(hua_px_dpi_percent(0), 100, "no dpi"); expect(hua_px_dpi_percent(100000), 400, "absurd dpi");
+    expect(hua_px_xft_percent("Xft.antialias:\t1\nXft.dpi:\t168\n"), 175, "Xft.dpi line");
+    expect(hua_px_xft_percent("Other.Xft.dpi:\t168\n"), 100, "another name");
+    expect(hua_px_xft_percent(""), 100, "no resources");
+    /* relative motion adds up while it is the newest event */
+    hua_px_rel_push(0, 3, -2, 0); hua_px_rel_push(0, 4, 5, 0); hua_px_rel_push(2, 1, 1, 0); hua_px_rel_push(0, 1, 0, 0);
+    expect(hua_px_event_pop(out, sizeof(out)) && strcmp(out, "rel:7,3") == 0, 1, "two moves, one event");
+    expect(hua_px_event_pop(out, sizeof(out)) && strcmp(out, "w2:rel:1,1") == 0, 1, "another window's own");
+    expect(hua_px_event_pop(out, sizeof(out)) && strcmp(out, "rel:1,0") == 0, 1, "order kept");
+    /* the Windows clipboard picture */
+    uint8_t pic[3 * 2 * 4], *back;
+    for (int i = 0; i < (int)sizeof(pic); i++) pic[i] = (uint8_t)(i * 11 + 3);
+    size_t len = 0;
+    int pw = 0, ph = 0;
+    uint8_t* dib = hua_px_dib_encode(pic, 3, 2, &len);
+    expect((long long)len, 124 + 24, "dib length");
+    back = hua_px_dib_decode(dib, len, &pw, &ph);
+    expect(back && pw == 3 && ph == 2 && memcmp(back, pic, sizeof(pic)) == 0, 1, "dib there and back");
+    free(back);
+    expect(hua_px_dib_decode(dib, len - 1, &pw, &ph) == NULL, 1, "dib cut short");
+    free(dib);
+    /* a 24 bit one with a 40 byte header: 1 x 2, rows bottom up, padded to 4 bytes */
+    uint8_t old[48] = { 40, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0 };
+    memcpy(old + 40, "\x01\x02\x03\x00\x04\x05\x06\x00", 8);
+    back = hua_px_dib_decode(old, sizeof(old), &pw, &ph);
+    expect(back && pw == 1 && ph == 2 && memcmp(back, "\x06\x05\x04\xff\x03\x02\x01\xff", 8) == 0, 1, "24 bit dib");
+    free(back);
+#if !defined(_WIN32) && !defined(__APPLE__)
+    uint8_t* png = hua_px_png_encode(pic, 3, 2, &len);
+    back = png ? hua_px_png_decode(png, len, &pw, &ph) : NULL;
+    expect(back && pw == 3 && ph == 2 && memcmp(back, pic, sizeof(pic)) == 0, 1, "png there and back");
+    free(back);
+    expect(png && hua_px_png_decode(png, len / 2, &pw, &ph) == NULL, 1, "png cut short");
+    free(png);
+#endif
     int64_t scr[8] = { 0, 0, 1920, 1040, 1920, 0, 1280, 1024 };
     int64_t r[4] = { 5000, 5000, 800, 600 };
     hua_px_fit_rect(r, scr, 8);

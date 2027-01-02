@@ -8829,6 +8829,144 @@ void hua_px_set_fake_mods(int mods) { g_px_fake_mods = mods & 7; }
 int64_t hua_ui_mods(void) { return g_px_cur_mods; }
 void hua_ui_fake_mods(int64_t mods) { g_px_fake_mods = (int)(mods & 7); }
 
+/* ---- the pointer, a close the program may refuse, and the display scale. The ids are window ids (0 = the main window). */
+static int g_px_cursor = 0;                /* index into px_cursor_names */
+static int g_px_grab = -1;                 /* the window the pointer is held inside, -1 = none */
+static int g_px_rel = -1;                  /* the window that gets rel:dx,dy instead of positions, -1 = none */
+static int g_px_ask_close = 0;             /* a close button sends close_request and closes nothing */
+static int g_px_scaled = 0;                /* u.resizable() was called: the program gets scale: events */
+static int g_px_scale_last = 0;
+static const char* const px_cursor_names[] = { "arrow", "text", "hand", "cross", "wait", "move", "size_h", "size_v", "no", "none" };
+#define PX_CURSORS 10
+#define PX_CUR_NONE 9
+
+int hua_px_dpi_percent(int dpi) { return dpi < 48 ? 100 : dpi >= 384 ? 400 : (dpi * 100) / 96; }
+
+/* the percent of the "Xft.dpi:" line of an X resource string; 100 without one */
+int hua_px_xft_percent(const char* rm) {
+    const char* p = rm;
+    while (p && (p = strstr(p, "Xft.dpi:")) != NULL && p != rm && p[-1] != '\n') p += 8;
+    if (!p) return 100;
+    p += 8;
+    while (*p == ' ' || *p == '\t') p++;
+    return hua_px_dpi_percent(atoi(p));
+}
+
+static void px_scale_note(int pc) {
+    if (!g_px_scaled || pc == g_px_scale_last) return;
+    char ev[24];
+    g_px_scale_last = pc;
+    snprintf(ev, sizeof(ev), "scale:%d", pc);
+    hua_px_event_push_m(ev, g_px_fake_mods);
+}
+
+/* relative motion is added to a rel: that is still the newest event, so a fast pointer cannot fill the ring */
+void hua_px_rel_push(int win, int dx, int dy, int mods) {
+    char pre[24], ev[64];
+    if (win <= 0) snprintf(pre, sizeof(pre), "rel:");
+    else snprintf(pre, sizeof(pre), "w%d:rel:", win);
+    size_t pl = strlen(pre);
+    px_lock();
+    if (g_px_head != g_px_tail) {
+        int last = (g_px_tail + PX_EV_SLOTS - 1) % PX_EV_SLOTS, ox = 0, oy = 0;
+        if (strncmp(g_px_ev[last], pre, pl) == 0 && g_px_evm[last] == (mods & 7) && sscanf(g_px_ev[last] + pl, "%d,%d", &ox, &oy) == 2) {
+            dx += ox; dy += oy;
+            g_px_tail = last;
+        }
+    }
+    snprintf(ev, sizeof(ev), "%s%d,%d", pre, dx, dy);
+    hua_px_event_push_m(ev, mods);
+    px_unlock();
+}
+
+static void px_pointer_forget(int id) {
+    if (g_px_grab == id) g_px_grab = -1;
+    if (g_px_rel == id) g_px_rel = -1;
+}
+
+/* ---- clipboard pictures and file lists. A file list is "path\0path\0\0". */
+static bool px_abs_path(const char* p, bool any) {
+    bool unix_abs = p[0] == '/';
+    bool win_abs = (p[0] == '\\' && p[1] == '\\') || (((p[0] | 32) >= 'a' && (p[0] | 32) <= 'z') && p[1] == ':' && (p[2] == '\\' || p[2] == '/'));
+#ifdef _WIN32
+    return any ? unix_abs || win_abs || p[0] == '\\' : win_abs;
+#else
+    return any ? unix_abs || win_abs || p[0] == '\\' : unix_abs;
+#endif
+}
+
+static size_t px_files_len(const char* l) {
+    size_t n = 0;
+    while (l[n]) n += strlen(l + n) + 1;
+    return n + 1;
+}
+
+#if defined(_WIN32) || defined(HUA_PX_TEST)
+/* The clipboard picture of Windows (a DIB): written with a BITMAPV5HEADER (32 bit with alpha, rows bottom up), read in the
+   24 and 32 bit forms. pixels are RGBA, rows from the top. */
+static uint32_t px_le32(const uint8_t* p) { return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
+static void px_put32(uint8_t* p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+
+uint8_t* hua_px_dib_encode(const uint8_t* rgba, int w, int h, size_t* len) {
+    size_t bytes = (size_t)w * (size_t)h * 4;
+    uint8_t* d = (uint8_t*)calloc(1, 124 + bytes);
+    if (!d) return NULL;
+    px_put32(d, 124); px_put32(d + 4, (uint32_t)w); px_put32(d + 8, (uint32_t)h);
+    d[12] = 1; d[14] = 32;
+    px_put32(d + 16, 3 /* BI_BITFIELDS */); px_put32(d + 20, (uint32_t)bytes);
+    px_put32(d + 40, 0x00FF0000u); px_put32(d + 44, 0x0000FF00u); px_put32(d + 48, 0x000000FFu); px_put32(d + 52, 0xFF000000u);
+    px_put32(d + 56, 0x73524742u /* sRGB */); px_put32(d + 108, 4);
+    for (int y = 0; y < h; y++) {
+        const uint8_t* in = rgba + (size_t)(h - 1 - y) * (size_t)w * 4;
+        uint8_t* out = d + 124 + (size_t)y * (size_t)w * 4;
+        for (int x = 0; x < w; x++, in += 4, out += 4) { out[0] = in[2]; out[1] = in[1]; out[2] = in[0]; out[3] = in[3]; }
+    }
+    *len = 124 + bytes;
+    return d;
+}
+
+static uint8_t px_channel(uint32_t v, uint32_t mask) {
+    if (!mask) return 0;
+    while (!(mask & 1)) { mask >>= 1; v >>= 1; }
+    return (uint8_t)(((uint64_t)(v & mask) * 255) / mask);
+}
+
+uint8_t* hua_px_dib_decode(const uint8_t* d, size_t n, int* wo, int* ho) {
+    if (n < 40) return NULL;
+    uint32_t hs = px_le32(d), comp = px_le32(d + 16), used = px_le32(d + 32);
+    int32_t w = (int32_t)px_le32(d + 4), h = (int32_t)px_le32(d + 8);
+    int bpp = d[14] | (d[15] << 8), up = h > 0;
+    if (h < 0) h = h == INT32_MIN ? 0 : -h;
+    if (hs < 40 || hs > n || w < 1 || h < 1 || w > 16384 || h > 16384 || (bpp != 24 && bpp != 32) || (comp != 0 && comp != 3) || used > 256) return NULL;
+    size_t off = (size_t)hs + (comp == 3 && hs == 40 ? 12 : 0) + (size_t)used * 4;
+    size_t row = (((size_t)w * (size_t)bpp + 31) / 32) * 4;
+    if (off > n || (n - off) / row < (size_t)h) return NULL;
+    uint32_t rm = 0x00FF0000u, gm = 0x0000FF00u, bm = 0x000000FFu, am = 0;
+    if (comp == 3) {
+        if (n < 52) return NULL;
+        rm = px_le32(d + 40); gm = px_le32(d + 44); bm = px_le32(d + 48);
+        if (hs >= 56) am = px_le32(d + 52);
+    }
+    uint8_t* out = (uint8_t*)malloc((size_t)w * (size_t)h * 4);
+    if (!out) return NULL;
+    int any_alpha = 0;
+    for (int y = 0; y < h; y++) {
+        const uint8_t* in = d + off + (size_t)(up ? h - 1 - y : y) * row;
+        uint8_t* o = out + (size_t)y * (size_t)w * 4;
+        for (int x = 0; x < w; x++, o += 4, in += bpp / 8) {
+            if (bpp == 24) { o[0] = in[2]; o[1] = in[1]; o[2] = in[0]; o[3] = 255; continue; }
+            uint32_t v = px_le32(in);
+            o[0] = px_channel(v, rm); o[1] = px_channel(v, gm); o[2] = px_channel(v, bm);
+            o[3] = am ? px_channel(v, am) : (uint8_t)(v >> 24);
+            any_alpha |= o[3];
+        }
+    }
+    if (bpp == 32 && !any_alpha) for (size_t i = 0; i < (size_t)w * (size_t)h; i++) out[i * 4 + 3] = 255;   /* the byte was unused */
+    *wo = w; *ho = h;
+    return out;
+}
+#endif
+
 /* A left press is a double-click when the one before it was within max_ms and within max_dx/max_dy (both inclusive).
    After a double the next press starts over (so a third press is a single one), and a press that is not a double
    becomes the first press of the next pair. A clock that went backwards never makes a double. */
@@ -9120,6 +9258,16 @@ static int64_t g_px_fgeo[5] = { 100, 100, 800, 600, 0 };
 static int64_t g_px_fscr[64];
 static int64_t g_px_fscr_n = 0;
 static char* g_px_fclip = NULL;
+static int g_px_fkind = 0;                 /* what the fake clipboard holds: 0 text, 1 a picture, 2 files */
+static uint8_t* g_px_fdata = NULL;         /* the picture's pixels, or the file list */
+static int g_px_fw = 0, g_px_fh = 0;
+static int g_px_img_w = 0, g_px_img_h = 0; /* of the picture clip_get_image handed out last */
+
+static void px_fclip_drop(int kind) {
+    free(g_px_fclip); g_px_fclip = NULL;
+    free(g_px_fdata); g_px_fdata = NULL;
+    g_px_fkind = kind;
+}
 
 static void px_fb_reset(void);
 static void px_win_reset_all(void);
@@ -9135,8 +9283,10 @@ void hua_ui_fake(HuaVal screens) {
         }
     }
     g_px_fgeo[0] = 100; g_px_fgeo[1] = 100; g_px_fgeo[2] = 800; g_px_fgeo[3] = 600; g_px_fgeo[4] = 0;
-    free(g_px_fclip);
-    g_px_fclip = NULL;
+    px_fclip_drop(0);
+    g_px_img_w = g_px_img_h = 0;
+    g_px_cursor = 0; g_px_grab = g_px_rel = -1;
+    g_px_ask_close = g_px_scaled = g_px_scale_last = 0;
     g_px_head = g_px_tail = 0;
     g_px_cur_mods = 0;
     g_px_fake_mods = 0;
@@ -9159,6 +9309,19 @@ void hua_ui_fake_event(HuaVal ev) {
     const char* e = ev.tag == HUA_TEXT && ev.as.t ? ev.as.t : "";
     static char why[120];
     if (g_px_fake && hua_px_key_refused(e, g_px_fake_mods, why, sizeof(why))) hua_fault("R814", why);
+    if (g_px_fake) {
+        const char* p = e;
+        int win = 0;
+        if (p[0] == 'w' && p[1] >= '0' && p[1] <= '9') {
+            const char* q = p + 1;
+            int v = 0;
+            while (*q >= '0' && *q <= '9') v = v < 100000 ? v * 10 + (*q++ - '0') : (q++, v);
+            if (*q == ':') { win = v; p = q + 1; }
+        }
+        if (strncmp(p, "rel:", 4) == 0 && g_px_rel != win) hua_fault("R814", "ui.fake: a window sends rel: only after relative(true)");
+        if ((strncmp(p, "move:", 5) == 0 || strncmp(p, "drag:", 5) == 0) && g_px_rel == win) hua_fault("R814", "ui.fake: with relative(true) a window sends rel:, not positions");
+        if (strcmp(p, "close_request") == 0 && !g_px_ask_close) hua_fault("R814", "ui.fake: a window sends close_request only after ask_close(true)");
+    }
     hua_px_event_push(e);
 }
 
@@ -9946,6 +10109,13 @@ static void px_real_win_close(int slot);
 typedef struct A11yWin A11yWin;
 static A11yWin* g_a11y = NULL;
 static void a11y_drop(int id);     /* id < 0: every window */
+static bool be_main_open(void);
+static void be_close_main(void);
+static void be_pointer_apply(void);
+static bool be_image_set(const uint8_t* rgba, int w, int h);
+static uint8_t* be_image_get(int* w, int* h);          /* NULL: no picture, or it cannot be read */
+static bool be_files_set(const char* list);
+static char* be_files_get(void);                       /* NULL: it cannot be read; "" (one 0): no files */
 
 static int px_wslot(int id) {
     if (id <= 0) return -1;
@@ -9954,7 +10124,7 @@ static int px_wslot(int id) {
 }
 
 static int px_wid_at(int slot) { return slot >= 0 && slot < g_px_wid_n ? g_px_wid[slot].id : 0; }
-static void px_wid_clear(int slot) { if (slot >= 0 && slot < g_px_wid_n) g_px_wid[slot].id = 0; }
+static void px_wid_clear(int slot) { if (slot >= 0 && slot < g_px_wid_n) { px_pointer_forget(g_px_wid[slot].id); g_px_wid[slot].id = 0; } }
 
 /* a free slot, -1 when there is no memory for more */
 static int px_wid_free(void) {
@@ -10012,6 +10182,7 @@ void hua_ui_win_close(int64_t id64) {
     int id = (int)id64, slot = px_wslot(id);
     if (slot < 0) return;
     if (g_px_tgt == id) { px_target_select(0); g_px_tgt_closed = true; }
+    px_pointer_forget(id);
     if (!g_px_fake) px_real_win_close(slot);
     a11y_drop(id);
     free(g_px_wid[slot].fb);
@@ -10030,6 +10201,267 @@ HuaVal hua_ui_target(int64_t id) {
 /* the place of the targeted window in g_sw (0 = the main one), and its fake rectangle */
 static int px_tgt_idx(void) { return g_px_tgt ? px_wslot(g_px_tgt) + 1 : 0; }
 static int64_t* px_fake_geo(void) { return g_px_tgt ? g_px_wid[px_wslot(g_px_tgt)].geo : g_px_fgeo; }
+/* ---- closing, the pointer and the scale */
+void hua_ui_ask_close(bool on) { g_px_ask_close = on; }
+
+static void px_fake_close_main(void) {
+    for (int i = 0; i < g_px_wid_n; i++) if (g_px_wid[i].id) hua_ui_win_close(g_px_wid[i].id);
+    px_pointer_forget(0);
+    g_px_tgt_closed = false;
+    hua_px_event_push_m("quit", g_px_fake_mods);
+}
+
+void hua_ui_close(void) {
+    if (g_px_fake) px_fake_close_main();
+    else if (be_main_open()) be_close_main();
+}
+
+/* the user's close button of window id, on the fake */
+void hua_ui_fake_close(int64_t id) {
+    if (!g_px_fake || id < 0 || id > 1000000 || (id > 0 && px_wslot((int)id) < 0)) return;
+    if (g_px_ask_close) px_push_win((int)id, "close_request", g_px_fake_mods);
+    else if (id == 0) px_fake_close_main();
+    else {
+        px_push_win((int)id, "close", g_px_fake_mods);
+        hua_ui_win_close(id);
+    }
+}
+
+void hua_ui_fake_dpi(int64_t dpi) {
+    if (g_px_fake) px_scale_note(hua_px_dpi_percent(dpi < 0 ? 0 : dpi > 100000 ? 100000 : (int)dpi));
+}
+
+HuaVal hua_ui_cursor(HuaVal shape) {
+    const char* n = shape.tag == HUA_TEXT && shape.as.t ? shape.as.t : "";
+    for (int i = 0; i < PX_CURSORS; i++) {
+        if (strcmp(n, px_cursor_names[i]) != 0) continue;
+        g_px_cursor = i;
+        if (g_px_fake) return hua_bool(true);
+        if (!be_main_open()) return hua_bool(false);
+        be_pointer_apply();
+        return hua_bool(true);
+    }
+    return hua_bool(false);
+}
+
+/* grab and relative are for the window drawn to (u.target) */
+static HuaVal px_pointer_mode(int* mode, bool on) {
+    if (!on) *mode = -1;
+    else if (!g_px_fake && !be_main_open()) return hua_bool(false);
+    else *mode = g_px_tgt;
+    if (!g_px_fake) be_pointer_apply();
+    return hua_bool(true);
+}
+HuaVal hua_ui_grab(bool on) { return px_pointer_mode(&g_px_grab, on); }
+HuaVal hua_ui_relative(bool on) { return px_pointer_mode(&g_px_rel, on); }
+
+HuaVal hua_ui_fake_pointer(void) {
+    char b[48];
+    snprintf(b, sizeof(b), "%s%s%s", px_cursor_names[g_px_cursor], g_px_grab >= 0 ? ",grab" : "", g_px_rel >= 0 ? ",relative" : "");
+    return hua_text(b);
+}
+
+/* ---- pictures and files on the clipboard */
+HuaVal hua_ui_clip_set_image(int64_t w, int64_t h, HuaVal pixels) {
+    if (w < 1 || h < 1 || w > 16384 || h > 16384 || pixels.tag != HUA_BYTES || !pixels.as.y || (int64_t)pixels.as.y->len < w * h * 4) return hua_bool(false);
+    if (!g_px_fake) return hua_bool(be_image_set(pixels.as.y->data, (int)w, (int)h));
+    uint8_t* c = (uint8_t*)malloc((size_t)(w * h * 4));
+    if (!c) return hua_bool(false);
+    memcpy(c, pixels.as.y->data, (size_t)(w * h * 4));
+    px_fclip_drop(1);
+    g_px_fdata = c; g_px_fw = (int)w; g_px_fh = (int)h;
+    return hua_bool(true);
+}
+
+HuaVal hua_ui_clip_get_image(void) {
+    g_px_img_w = g_px_img_h = 0;
+    if (g_px_fake) {
+        if (g_px_fkind != 1) return hua_absent();
+        g_px_img_w = g_px_fw; g_px_img_h = g_px_fh;
+        return hua_hold(hua_bytes_n(g_px_fdata, (size_t)g_px_fw * (size_t)g_px_fh * 4));
+    }
+    int w = 0, h = 0;
+    uint8_t* p = be_image_get(&w, &h);
+    if (!p) return hua_absent();
+    g_px_img_w = w; g_px_img_h = h;
+    HuaVal out = hua_hold(hua_bytes_n(p, (size_t)w * (size_t)h * 4));
+    free(p);
+    return out;
+}
+
+HuaVal hua_ui_clip_image_size(void) {
+    int64_t v[2] = { g_px_img_w, g_px_img_h };
+    return px_int_list(v, g_px_img_w ? 2 : 0);
+}
+
+HuaVal hua_ui_clip_set_files(HuaVal paths) {
+    if (paths.tag != HUA_LIST || paths.as.l->len < 1) return hua_bool(false);
+    size_t n = 1;
+    for (int64_t i = 0; i < paths.as.l->len; i++) {
+        HuaVal v = paths.as.l->items[i];
+        if (v.tag != HUA_TEXT || !v.as.t || !px_abs_path(v.as.t, g_px_fake)) return hua_bool(false);
+        n += strlen(v.as.t) + 1;
+    }
+    char* list = (char*)malloc(n);
+    if (!list) return hua_bool(false);
+    size_t at = 0;
+    for (int64_t i = 0; i < paths.as.l->len; i++) {
+        size_t k = strlen(paths.as.l->items[i].as.t) + 1;
+        memcpy(list + at, paths.as.l->items[i].as.t, k);
+        at += k;
+    }
+    list[at] = 0;
+    if (g_px_fake) {
+        px_fclip_drop(2);
+        g_px_fdata = (uint8_t*)list;
+        return hua_bool(true);
+    }
+    bool ok = be_files_set(list);
+    free(list);
+    return hua_bool(ok);
+}
+
+HuaVal hua_ui_clip_get_files(void) {
+    char* got = NULL;
+    const char* l = g_px_fkind == 2 ? (const char*)g_px_fdata : "";
+    if (!g_px_fake) {
+        got = be_files_get();
+        if (!got) return hua_absent();
+        l = got;
+    }
+    HuaVal out = hua_list_new();
+    for (; *l; l += strlen(l) + 1) hua_list_add(&out, hua_text(l));
+    free(got);
+    return hua_hold(out);
+}
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+/* The clipboard picture of X11 (image/png). Written: 8 bit RGBA. Read: every colour type and depth, not interlaced. */
+static int z_inflate_ex(const uint8_t* in, size_t inlen, uint8_t* out, size_t outlen, size_t* produced, size_t* used);
+
+static uint32_t px_crc(const uint8_t* p, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
+    }
+    return c ^ 0xFFFFFFFFu;
+}
+static void px_be32(uint8_t* p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+static uint32_t px_rd32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+
+/* length, name, data, checksum; the data is already at out + 8 */
+static size_t px_chunk(uint8_t* out, const char* name, size_t n) {
+    px_be32(out, (uint32_t)n);
+    memcpy(out + 4, name, 4);
+    px_be32(out + 8 + n, px_crc(out + 4, n + 4));
+    return n + 12;
+}
+
+uint8_t* hua_px_png_encode(const uint8_t* rgba, int w, int h, size_t* len) {
+    size_t line = (size_t)w * 4, raw = (line + 1) * (size_t)h;
+    uint8_t* f = (uint8_t*)malloc(raw);
+    if (!f) return NULL;
+    for (int y = 0; y < h; y++) {                       /* filter "up": equal rows become zeros */
+        uint8_t* o = f + (size_t)y * (line + 1);
+        const uint8_t* in = rgba + (size_t)y * line;
+        *o++ = 2;
+        for (size_t i = 0; i < line; i++) o[i] = (uint8_t)(in[i] - (y ? in[i - line] : 0));
+    }
+    HuaVal plain = hua_bytes_n(f, raw);
+    free(f);
+    HuaVal z = hua_gzip_pack_zlib(plain);
+    size_t zn = (size_t)z.as.y->len;
+    uint8_t* out = (uint8_t*)malloc(8 + 25 + zn + 12 + 12);
+    if (out) {
+        memcpy(out, "\x89PNG\r\n\x1a\n", 8);
+        uint8_t* p = out + 8;
+        px_be32(p + 8, (uint32_t)w); px_be32(p + 12, (uint32_t)h);
+        memcpy(p + 16, "\x08\x06\x00\x00\x00", 5);
+        p += px_chunk(p, "IHDR", 13);
+        memcpy(p + 8, z.as.y->data, zn);
+        p += px_chunk(p, "IDAT", zn);
+        p += px_chunk(p, "IEND", 0);
+        *len = (size_t)(p - out);
+    }
+    hua_drop(plain);
+    hua_drop(z);
+    return out;
+}
+
+static int px_paeth(int a, int b, int c) {
+    int p = a + b - c, pa = abs(p - a), pb = abs(p - b), pc = abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+}
+
+uint8_t* hua_px_png_decode(const uint8_t* d, size_t n, int* wo, int* ho) {
+    if (n < 33 || memcmp(d, "\x89PNG\r\n\x1a\n", 8) != 0 || px_rd32(d + 8) != 13 || memcmp(d + 12, "IHDR", 4) != 0) return NULL;
+    uint32_t w = px_rd32(d + 16), h = px_rd32(d + 20);
+    int depth = d[24], ct = d[25];
+    int chans = ct == 0 || ct == 3 ? 1 : ct == 2 ? 3 : ct == 4 ? 2 : ct == 6 ? 4 : 0;
+    if (w < 1 || h < 1 || w > 16384 || h > 16384 || !chans || d[28] != 0) return NULL;
+    if (depth != 8 && !(depth == 16 && ct != 3) && !((depth == 1 || depth == 2 || depth == 4) && (ct == 0 || ct == 3))) return NULL;
+    uint8_t *idat = (uint8_t*)malloc(n), *raw = NULL, *out = NULL;
+    const uint8_t *pal = NULL, *trns = NULL;
+    size_t in = 0, paln = 0, trnsn = 0;
+    if (!idat) return NULL;
+    for (size_t at = 8; at + 12 <= n;) {
+        size_t k = px_rd32(d + at);
+        if (k > n - at - 12) break;
+        const uint8_t* body = d + at + 8;
+        if (memcmp(d + at + 4, "IDAT", 4) == 0) { memcpy(idat + in, body, k); in += k; }
+        else if (memcmp(d + at + 4, "PLTE", 4) == 0) { pal = body; paln = k / 3; }
+        else if (memcmp(d + at + 4, "tRNS", 4) == 0) { trns = body; trnsn = k; }
+        else if (memcmp(d + at + 4, "IEND", 4) == 0) break;
+        at += k + 12;
+    }
+    size_t line = ((size_t)w * (size_t)(chans * depth) + 7) / 8, need = (line + 1) * (size_t)h, got = 0, used = 0;
+    size_t bpp = (size_t)(chans * depth + 7) / 8;
+    if (in < 6 || (ct == 3 && !pal) || (idat[0] & 0x0F) != 8 || (idat[1] & 0x20)) goto done;
+    raw = (uint8_t*)malloc(need);
+    if (!raw || z_inflate_ex(idat + 2, in - 2, raw, need, &got, &used) != 0 || got != need) goto done;
+    for (uint32_t y = 0; y < h; y++) {                  /* undo the row filters */
+        uint8_t* r = raw + (size_t)y * (line + 1) + 1;
+        const uint8_t* up = y ? r - (line + 1) : NULL;
+        int f = r[-1];
+        if (f > 4) goto done;
+        for (size_t i = 0; i < line; i++) {
+            int a = i >= bpp ? r[i - bpp] : 0, b = up ? up[i] : 0, c = up && i >= bpp ? up[i - bpp] : 0;
+            r[i] = (uint8_t)(r[i] + (f == 1 ? a : f == 2 ? b : f == 3 ? (a + b) / 2 : f == 4 ? px_paeth(a, b, c) : 0));
+        }
+    }
+    out = (uint8_t*)malloc((size_t)w * (size_t)h * 4);
+    if (!out) goto done;
+    for (uint32_t y = 0; y < h; y++) {
+        const uint8_t* r = raw + (size_t)y * (line + 1) + 1;
+        uint8_t* o = out + (size_t)y * (size_t)w * 4;
+        for (uint32_t x = 0; x < w; x++, o += 4) {
+            int v[4] = { 0, 0, 0, 0 };
+            for (int c = 0; c < chans; c++) {
+                size_t s = (size_t)x * (size_t)chans + (size_t)c;
+                if (depth == 8) v[c] = r[s];
+                else if (depth == 16) v[c] = r[s * 2];
+                else v[c] = (r[s * (size_t)depth / 8] >> (8 - depth - (int)(s * (size_t)depth % 8))) & ((1 << depth) - 1);
+            }
+            if (ct == 3) {
+                size_t i = (size_t)v[0];
+                if (i >= paln) i = 0;
+                o[0] = pal[i * 3]; o[1] = pal[i * 3 + 1]; o[2] = pal[i * 3 + 2];
+                o[3] = i < trnsn ? trns[i] : 255;
+                continue;
+            }
+            if (depth < 8) v[0] = v[0] * 255 / ((1 << depth) - 1);
+            if (ct == 0 || ct == 4) { o[0] = o[1] = o[2] = (uint8_t)v[0]; o[3] = ct == 4 ? (uint8_t)v[1] : 255; }
+            else { o[0] = (uint8_t)v[0]; o[1] = (uint8_t)v[1]; o[2] = (uint8_t)v[2]; o[3] = ct == 6 ? (uint8_t)v[3] : 255; }
+        }
+    }
+    *wo = (int)w; *ho = (int)h;
+done:
+    free(idat);
+    free(raw);
+    return out;
+}
+#endif
 
 /* ---- one set of pixels, windows and clip per ui.fake (B80). The globals above belong to g_px_owner; another fake's call
    parks them in its PxFake and loads that one's. sys.ui after ui.fake draws where the newest fake does. */
@@ -10144,6 +10576,10 @@ HuaVal hua_ui_on_fake_pixel(HuaVal ui, int64_t x, int64_t y) { px_use(ui); retur
 HuaVal hua_ui_on_win_open(HuaVal ui, HuaVal title, int64_t w, int64_t h) { px_use(ui); return hua_ui_win_open(title, w, h); }
 void hua_ui_on_win_close(HuaVal ui, int64_t id) { px_use(ui); hua_ui_win_close(id); }
 HuaVal hua_ui_on_target(HuaVal ui, int64_t id) { px_use(ui); return hua_ui_target(id); }
+void hua_ui_on_close(HuaVal ui) { px_use(ui); hua_ui_close(); }
+void hua_ui_on_fake_close(HuaVal ui, int64_t id) { px_use(ui); hua_ui_fake_close(id); }
+HuaVal hua_ui_on_grab(HuaVal ui, bool on) { px_use(ui); return hua_ui_grab(on); }
+HuaVal hua_ui_on_relative(HuaVal ui, bool on) { px_use(ui); return hua_ui_relative(on); }
 
 /* the main screen's work area first, then the others (Windows lists them; elsewhere unknown = empty) */
 static int64_t px_real_screens(int64_t* out, int64_t cap);
@@ -10828,7 +11264,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
             if (g_ui_resizable) {
                 char buf[32];
                 RECT* sug = (RECT*)lp;
-                snprintf(buf, sizeof(buf), "scale:%d", (int)((LOWORD(wp) * 100) / 96));
+                snprintf(buf, sizeof(buf), "scale:%d", hua_px_dpi_percent(LOWORD(wp)));
                 ui_push_event(buf);
                 if (sug) SetWindowPos(hwnd, NULL, sug->left, sug->top, sug->right - sug->left, sug->bottom - sug->top, SWP_NOZORDER | SWP_NOACTIVATE);
             }
@@ -10844,6 +11280,7 @@ static LRESULT CALLBACK ui_wndproc_main(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         case WM_ERASEBKGND:
             return 1;
         case WM_CLOSE:
+            if (g_px_ask_close) { ui_push_event("close_request"); return 0; }
             px_win_note(0, hwnd);
             hua_px_keys_release(0, ui_mods_live());
             DestroyWindow(hwnd);     /* its WM_DESTROY says quit, once */
@@ -10959,7 +11396,17 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
         }
         case WM_ERASEBKGND:
             return 1;
+        case 0x02E0: { /* WM_DPICHANGED */
+            if (g_ui_resizable) {
+                RECT* sug = (RECT*)lp;
+                snprintf(buf, sizeof(buf), "scale:%d", hua_px_dpi_percent(LOWORD(wp)));
+                ui_push_w(id, buf);
+                if (sug) SetWindowPos(hwnd, NULL, sug->left, sug->top, sug->right - sug->left, sug->bottom - sug->top, SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            return 0;
+        }
         case WM_CLOSE:
+            if (g_px_ask_close) { ui_push_w(id, "close_request"); return 0; }
             hua_px_keys_release(id, ui_mods_live());
             ui_push_w(id, "close");
             g_wt[slot + 1].hw = NULL;
@@ -10973,6 +11420,195 @@ static LRESULT ui_win2_proc(int slot, int id, HWND hwnd, UINT msg, WPARAM wp, LP
 }
 
 static bool a11y_win_message(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT* out);
+/* ---- the pointer (Windows part), on the window thread. The cursor is set on WM_SETCURSOR; a held pointer is clipped to
+   the window while it is in front; in relative mode it is put back in the middle after every move. */
+#define WM_HUA_PTR (WM_APP + 57)
+static HWND g_clip_hwnd = NULL;
+
+static HCURSOR win_cursor(int id) {
+    static const WORD ids[PX_CURSORS - 1] = { 32512, 32513, 32649, 32515, 32514, 32646, 32644, 32645, 32648 };   /* IDC_* */
+    if (g_px_rel == id || g_px_cursor == PX_CUR_NONE) return NULL;
+    return LoadCursorW(NULL, MAKEINTRESOURCEW(ids[g_px_cursor]));
+}
+
+static void win_clip_apply(int id, HWND hwnd) {
+    RECT r;
+    if ((g_px_grab == id || g_px_rel == id) && GetForegroundWindow() == hwnd && !IsIconic(hwnd) && GetClientRect(hwnd, &r)) {
+        MapWindowPoints(hwnd, NULL, (POINT*)&r, 2);
+        ClipCursor(&r);
+        g_clip_hwnd = hwnd;
+    } else if (g_clip_hwnd == hwnd) {
+        ClipCursor(NULL);
+        g_clip_hwnd = NULL;
+    }
+}
+
+static void win_center(HWND hwnd, POINT* c) {
+    RECT r = { 0, 0, 0, 0 };
+    GetClientRect(hwnd, &r);
+    c->x = r.right / 2; c->y = r.bottom / 2;
+}
+
+static bool ui_pointer_msg(int id, HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, LRESULT* out) {
+    (void)wp;
+    switch (msg) {
+        case WM_SETCURSOR:
+            if (LOWORD(lp) != HTCLIENT || (g_px_cursor == 0 && g_px_rel != id)) return false;
+            SetCursor(win_cursor(id));
+            *out = TRUE;
+            return true;
+        case WM_MOUSEMOVE: {
+            if (g_px_rel != id) return false;
+            POINT c;
+            win_center(hwnd, &c);
+            int dx = (int)(short)LOWORD(lp) - (int)c.x, dy = (int)(short)HIWORD(lp) - (int)c.y;
+            if ((dx || dy) && GetForegroundWindow() == hwnd) {
+                hua_px_rel_push(id, dx, dy, ui_mods_live());
+                ClientToScreen(hwnd, &c);
+                SetCursorPos(c.x, c.y);
+            }
+            *out = 0;
+            return true;
+        }
+        case WM_SETFOCUS: case WM_KILLFOCUS: case WM_SIZE: case WM_MOVE:
+            PostMessageW(hwnd, WM_HUA_PTR, 0, 0);     /* after the window has settled */
+            return false;
+        case WM_HUA_PTR:
+            win_clip_apply(id, hwnd);
+            if (g_px_rel == id && GetForegroundWindow() == hwnd) {      /* so that the first move is no jump */
+                POINT c;
+                win_center(hwnd, &c);
+                ClientToScreen(hwnd, &c);
+                SetCursorPos(c.x, c.y);
+            }
+            *out = 0;
+            return true;
+        case WM_DESTROY:
+            if (g_clip_hwnd == hwnd) { ClipCursor(NULL); g_clip_hwnd = NULL; }
+            return false;
+        default:
+            return false;
+    }
+}
+
+static LRESULT win_do_pointer(void* arg) {
+    (void)arg;
+    for (int i = 0; i < g_wt_n; i++) {
+        HWND h = win_of(i);
+        if (!h) continue;
+        int id = i == 0 ? 0 : g_wt[i].id;
+        win_clip_apply(id, h);
+        POINT p;
+        if (g_px_rel == id && GetForegroundWindow() == h) {
+            win_center(h, &p);
+            ClientToScreen(h, &p);
+            SetCursorPos(p.x, p.y);
+        } else if (GetCursorPos(&p)) SetCursorPos(p.x, p.y);     /* makes the window set its cursor again */
+    }
+    return 0;
+}
+static void be_pointer_apply(void) { if (g_px_helper) win_call(win_do_pointer, NULL); }
+static bool be_main_open(void) { return g_sw[0].open; }
+
+static LRESULT win_do_close_main(void* arg) {
+    (void)arg;
+    if (g_ui_hwnd) {
+        px_win_note(0, g_ui_hwnd);
+        hua_px_keys_release(0, ui_mods_live());
+        DestroyWindow(g_ui_hwnd);
+        g_ui_hwnd = NULL;
+    }
+    return 0;
+}
+static void be_close_main(void) { win_call(win_do_close_main, NULL); }
+
+/* ---- pictures and files (Windows part) */
+static bool win_clip_put(UINT fmt, const void* data, size_t n) {
+    bool ok = false;
+    if (!OpenClipboard(g_ui_hwnd)) return false;
+    EmptyClipboard();
+    HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, n);
+    void* dst = hg ? GlobalLock(hg) : NULL;
+    if (dst) {
+        memcpy(dst, data, n);
+        GlobalUnlock(hg);
+        ok = SetClipboardData(fmt, hg) != NULL;
+    }
+    if (!ok && hg) GlobalFree(hg);
+    CloseClipboard();
+    return ok;
+}
+
+static bool win_clip_open(void) {
+    for (int tries = 0; tries < 5; tries++) {
+        if (OpenClipboard(g_ui_hwnd)) return true;
+        Sleep(10);
+    }
+    return false;
+}
+
+static bool be_image_set(const uint8_t* rgba, int w, int h) {
+    size_t n = 0;
+    uint8_t* d = hua_px_dib_encode(rgba, w, h, &n);
+    bool ok = d && win_clip_put(CF_DIBV5, d, n);
+    free(d);
+    return ok;
+}
+
+static uint8_t* be_image_get(int* w, int* h) {
+    uint8_t* out = NULL;
+    if (!win_clip_open()) return NULL;
+    HANDLE hg = IsClipboardFormatAvailable(CF_DIB) ? GetClipboardData(CF_DIBV5) : NULL;
+    const uint8_t* d = hg ? (const uint8_t*)GlobalLock(hg) : NULL;
+    if (d) {
+        out = hua_px_dib_decode(d, GlobalSize(hg), w, h);
+        GlobalUnlock(hg);
+    }
+    CloseClipboard();
+    return out;
+}
+
+static bool be_files_set(const char* list) {
+    size_t chars = 1;
+    for (const char* p = list; *p; p += strlen(p) + 1) chars += (size_t)MultiByteToWideChar(CP_UTF8, 0, p, -1, NULL, 0);
+    /* DROPFILES: the offset of the names, a point, two flags (the second: wide characters), then the names */
+    size_t bytes = 20 + chars * sizeof(wchar_t);
+    uint8_t* d = (uint8_t*)calloc(1, bytes);
+    if (!d) return false;
+    d[0] = 20; d[16] = 1;
+    wchar_t* out = (wchar_t*)(d + 20);
+    size_t at = 0;
+    for (const char* p = list; *p; p += strlen(p) + 1) at += (size_t)MultiByteToWideChar(CP_UTF8, 0, p, -1, out + at, (int)(chars - at));
+    bool ok = win_clip_put(CF_HDROP, d, bytes);
+    free(d);
+    return ok;
+}
+
+static char* be_files_get(void) {
+    if (!win_clip_open()) return NULL;
+    HDROP hd = (HDROP)GetClipboardData(CF_HDROP);
+    UINT cnt = hd ? DragQueryFileW(hd, 0xFFFFFFFFu, NULL, 0) : 0;
+    size_t n = 0, cap = 256;
+    char* out = (char*)malloc(cap);
+    for (UINT i = 0; out && i < cnt; i++) {
+        UINT need = DragQueryFileW(hd, i, NULL, 0);
+        wchar_t* w = need ? (wchar_t*)malloc(((size_t)need + 1) * sizeof(wchar_t)) : NULL;
+        if (!w) continue;
+        DragQueryFileW(hd, i, w, need + 1);
+        int k = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+        if (k > 1) {
+            while (n + (size_t)k + 1 > cap) cap *= 2;
+            char* more = (char*)realloc(out, cap);
+            if (!more) { free(out); out = NULL; }
+            else { out = more; WideCharToMultiByte(CP_UTF8, 0, w, -1, out + n, k, NULL, NULL); n += (size_t)k; }
+        }
+        free(w);
+    }
+    CloseClipboard();
+    if (out) out[n] = 0;
+    return out;
+}
+
 static LRESULT CALLBACK hua_ui_wndproc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     int slot = -1;
     LRESULT r;
@@ -10982,7 +11618,8 @@ static LRESULT CALLBACK hua_ui_wndproc2(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     if (slot < 0) r = win_def(hwnd, msg, wp, lp);
     else {
         int id = g_wt[slot + 1].id;
-        r = ui_key_msg(id, hwnd, msg, wp, lp) ? 0 : ui_win2_proc(slot, id, hwnd, msg, wp, lp);
+        if (!ui_pointer_msg(id, hwnd, msg, wp, lp, &r))
+            r = ui_key_msg(id, hwnd, msg, wp, lp) ? 0 : ui_win2_proc(slot, id, hwnd, msg, wp, lp);
         if (g_wt[slot + 1].mv.pend) px_news();        /* a position that falls due by itself: the program's wait must know */
     }
     px_unlock();
@@ -10993,7 +11630,9 @@ static LRESULT CALLBACK hua_ui_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     LRESULT a;
     if (a11y_win_message(hwnd, msg, wp, lp, &a)) return a;
     px_lock();
-    LRESULT r = ui_key_msg(0, hwnd, msg, wp, lp) ? 0 : ui_wndproc_main(hwnd, msg, wp, lp);
+    LRESULT r;
+    if (!ui_pointer_msg(0, hwnd, msg, wp, lp, &r))
+        r = ui_key_msg(0, hwnd, msg, wp, lp) ? 0 : ui_wndproc_main(hwnd, msg, wp, lp);
     if (g_px_mv.pend) px_news();
     px_unlock();
     return r;
@@ -11089,7 +11728,7 @@ static LRESULT win_do_open(void* arg) {
     return 1;
 }
 
-void hua_ui_resizable(void) { g_ui_resizable = 1; }
+void hua_ui_resizable(void) { g_ui_resizable = 1; g_px_scaled = 1; }
 
 static void ui_pump(void);
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
@@ -11158,6 +11797,7 @@ static void ui_pump(void) {
         if (gone) {
             if (i == 0) g_px_tgt_closed = false;
             else if (g_px_tgt && g_px_tgt == px_wid_at(i - 1)) g_px_tgt_closed = true;
+            if (i == 0) px_pointer_forget(0);
             if (i == 0 || g_px_tgt == px_wid_at(i - 1)) px_target_select(0);
             px_wid_clear(i - 1);                    /* the id is gone: ui.target(id) answers false from now on */
             sw_free_win(i);
@@ -11208,7 +11848,7 @@ HuaVal hua_ui_step(int64_t timeout_ms) {
 
 HuaVal hua_ui_copy(HuaVal txt) {
     if (g_px_fake) {
-        free(g_px_fclip);
+        px_fclip_drop(0);
         g_px_fclip = _strdup(txt.tag == HUA_TEXT && txt.as.t ? txt.as.t : "");
         return hua_bool(true);
     }
@@ -11239,7 +11879,7 @@ HuaVal hua_ui_copy(HuaVal txt) {
 /* the clipboard's text: Hold("") when the clipboard is empty, Absent when it cannot be read: another program keeps it, or what it
    holds is no text */
 HuaVal hua_ui_clip_get(void) {
-    if (g_px_fake) return hua_hold(hua_text(g_px_fclip ? g_px_fclip : ""));
+    if (g_px_fake) return g_px_fkind ? hua_absent() : hua_hold(hua_text(g_px_fclip ? g_px_fclip : ""));
     HuaVal out = hua_absent();
     for (int tries = 0; tries < 5; tries++) {
         if (OpenClipboard(g_ui_hwnd)) {
@@ -11362,6 +12002,7 @@ static void be_pump(int wait_ms);
 struct pollfd;
 static void be_wait(struct pollfd* pf, int n, int64_t us);   /* until the window has something, one of pf[0..n-1] is ready or `us` is up (-1: no limit); pf has room for one more */
 static bool be_clip_set(const char* utf8);
+static void sw_close_main(bool push_quit);
 static char* be_clip_get(void);               /* "" when the clipboard is empty, NULL when it cannot be read as text */
 static int64_t be_screens(int64_t* out, int64_t cap);
 static bool be_geometry(int idx, int64_t out[5]);      /* the outer rectangle in screen pixels and maximized (0 or 1) of window idx */
@@ -11481,6 +12122,7 @@ static void sw_note_geometry(int idx) {
 /* closing the main window closes every second window with it; the geometry stays known */
 static void sw_close_main(bool push_quit) {
     if (!g_sw[0].open) return;
+    px_pointer_forget(0);
     sw_note_geometry(0);
     px_target_select(0);
     g_px_tgt_closed = false;
@@ -11526,7 +12168,7 @@ static void px_real_win_close(int slot) {
 }
 
 /* ---- the window calls */
-void hua_ui_resizable(void) { g_sw_resizable = 1; }
+void hua_ui_resizable(void) { g_sw_resizable = 1; g_px_scaled = 1; }
 
 HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     if (g_px_fake) return hua_bool(false);          /* the fake window never opens a real one */
@@ -11554,7 +12196,8 @@ HuaVal hua_ui_open(HuaVal title, int64_t w, int64_t h) {
     s->open = true;
     if (g_sw_resizable) {
         char buf[32];
-        snprintf(buf, sizeof(buf), "scale:%d", be_scale());
+        g_px_scale_last = be_scale();
+        snprintf(buf, sizeof(buf), "scale:%d", g_px_scale_last);
         hua_px_event_push_m(buf, 0);
     }
     return hua_bool(true);
@@ -11566,6 +12209,8 @@ static HuaVal px_fake_step(void) {
     return hua_text("");
 }
 
+static bool be_main_open(void) { return g_sw[0].open; }
+static void be_close_main(void) { sw_close_main(true); be_pointer_apply(); }
 static bool ui_is_open(void) { return g_sw[0].open; }
 static void ui_pump(void) { if (g_sw[0].open) be_pump(0); }
 static int64_t ui_due_us(void) {
@@ -11904,7 +12549,7 @@ static void px_blit(int64_t x, int64_t y, int w, int h, const uint32_t* rgb) {
 HuaVal hua_ui_copy(HuaVal txt) {
     const char* t = txt.tag == HUA_TEXT && txt.as.t ? txt.as.t : "";
     if (g_px_fake) {
-        free(g_px_fclip);
+        px_fclip_drop(0);
         g_px_fclip = strdup(t);
         return hua_bool(true);
     }
@@ -11913,7 +12558,7 @@ HuaVal hua_ui_copy(HuaVal txt) {
 }
 
 HuaVal hua_ui_clip_get(void) {
-    if (g_px_fake) return hua_hold(hua_text(g_px_fclip ? g_px_fclip : ""));
+    if (g_px_fake) return g_px_fkind ? hua_absent() : hua_hold(hua_text(g_px_fclip ? g_px_fclip : ""));
     if (!be_start()) return hua_absent();
     char* t = be_clip_get();
     if (!t) return hua_absent();
@@ -11974,7 +12619,10 @@ typedef struct { int type; unsigned long serial; int send_event; void* display; 
 typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long owner, requestor, selection, target, property, time; } XSelReqE;
 typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long requestor, selection, target, property, time; } XSelE;
 typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window, selection, time; } XSelClrE;
-typedef union { int type; XAnyE any; XPtrE ptr; XCrossE cross; XExposeE expose; XConfigE cfg; XClientE client; XSelReqE sreq; XSelE sel; XSelClrE sclr; long pad[24]; } XEv;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window; int mode, detail; } XFocusE;
+typedef struct { int type; unsigned long serial; int send_event; void* display; unsigned long window, atom, time; int state; } XPropE;
+typedef struct { unsigned long pixel; unsigned short red, green, blue; char flags, pad; } XCol;
+typedef union { int type; XFocusE focus; XPropE prop; XAnyE any; XPtrE ptr; XCrossE cross; XExposeE expose; XConfigE cfg; XClientE client; XSelReqE sreq; XSelE sel; XSelClrE sclr; long pad[24]; } XEv;
 typedef struct { int width, height, xoffset, format; char* data; int byte_order, bitmap_unit, bitmap_bit_order, bitmap_pad, depth,
                  bytes_per_line, bits_per_pixel; unsigned long red_mask, green_mask, blue_mask; void* obdata; void* f[6]; } XImg;
 typedef struct { long flags; int x, y, width, height, min_width, min_height, max_width, max_height, width_inc, height_inc;
@@ -12019,12 +12667,21 @@ static struct {
     int (*SendEvent)(void*, unsigned long, int, long, XEv*);
     int (*DeleteProperty)(void*, unsigned long, unsigned long);
     int (*TranslateCoordinates)(void*, unsigned long, unsigned long, int, int, int*, int*, unsigned long*);
-    char* (*ResourceManagerString)(void*);
     void (*SetWMNormalHints)(void*, unsigned long, XSizeH*);
     long (*MaxRequestSize)(void*);
     void* (*SetErrorHandler)(int (*)(void*, void*));
     int (*SetDetectableAutoRepeat)(void*, int, int*);
     int (*RefreshKeyboardMapping)(XEv*);
+    long (*ExtendedMaxRequestSize)(void*);
+    unsigned long (*CreateFontCursor)(void*, unsigned);
+    int (*DefineCursor)(void*, unsigned long, unsigned long);
+    int (*UndefineCursor)(void*, unsigned long);
+    unsigned long (*CreateBitmapFromData)(void*, unsigned long, const char*, unsigned, unsigned);
+    unsigned long (*CreatePixmapCursor)(void*, unsigned long, unsigned long, XCol*, XCol*, unsigned, unsigned);
+    int (*FreePixmap)(void*, unsigned long);
+    int (*GrabPointer)(void*, unsigned long, int, unsigned, int, int, unsigned long, unsigned long, unsigned long);
+    int (*UngrabPointer)(void*, unsigned long);
+    int (*WarpPointer)(void*, unsigned long, unsigned long, int, int, unsigned, unsigned, int, int);
 } X;
 
 static void* g_xdpy = NULL;
@@ -12039,7 +12696,13 @@ static unsigned long A_XDNDAWARE, A_XDNDENTER, A_XDNDPOSITION, A_XDNDSTATUS, A_X
 static unsigned long g_x_dnd_src = 0, g_x_dnd_win = 0;   /* the window dragging, and ours under it */
 static bool g_x_dnd_files = false;                       /* the drag offers text/uri-list */
 static bool g_x_dnd_dropped = false;                     /* dropped: its data has been asked for */
-static char* g_x_clip = NULL;                 /* the text this program offers as the clipboard */
+static char* g_x_clip = NULL;                 /* what this program offers as the clipboard: text, a PNG or a file list */
+static size_t g_x_clip_len = 0;
+static int g_x_clip_kind = 0;                 /* 0 text, 1 PNG, 2 files */
+static unsigned long A_PNG, A_GNOME;
+static bool g_x_prop_new = false;             /* the next piece of an INCR transfer has arrived */
+static bool g_x_held = false, g_x_away = false;   /* the pointer grab is on; the window lost the keyboard */
+static int g_x_lx = 0, g_x_ly = 0;            /* relative mode: where the pointer was last */
 static int g_x_sel = 0;                       /* 0 = waiting, 1 = the answer is in the property, 2 = refused */
 static bool g_x_geo_dirty = false;            /* some window's geo_dirty is set */
 
@@ -12072,9 +12735,13 @@ static bool be_start(void) {
     XSYM(LookupString, "XLookupString"); XSYM(ChangeProperty, "XChangeProperty"); XSYM(GetWindowProperty, "XGetWindowProperty");
     XSYM(Free, "XFree"); XSYM(MoveResizeWindow, "XMoveResizeWindow"); XSYM(SetSelectionOwner, "XSetSelectionOwner");
     XSYM(GetSelectionOwner, "XGetSelectionOwner"); XSYM(ConvertSelection, "XConvertSelection"); XSYM(SendEvent, "XSendEvent");
-    XSYM(DeleteProperty, "XDeleteProperty"); XSYM(TranslateCoordinates, "XTranslateCoordinates"); XSYM(ResourceManagerString, "XResourceManagerString");
+    XSYM(DeleteProperty, "XDeleteProperty"); XSYM(TranslateCoordinates, "XTranslateCoordinates");
     XSYM(SetWMNormalHints, "XSetWMNormalHints"); XSYM(MaxRequestSize, "XMaxRequestSize"); XSYM(SetErrorHandler, "XSetErrorHandler");
     XSYM(RefreshKeyboardMapping, "XRefreshKeyboardMapping");
+    XSYM(CreateFontCursor, "XCreateFontCursor"); XSYM(DefineCursor, "XDefineCursor"); XSYM(UndefineCursor, "XUndefineCursor");
+    XSYM(CreateBitmapFromData, "XCreateBitmapFromData"); XSYM(CreatePixmapCursor, "XCreatePixmapCursor"); XSYM(FreePixmap, "XFreePixmap");
+    XSYM(GrabPointer, "XGrabPointer"); XSYM(UngrabPointer, "XUngrabPointer"); XSYM(WarpPointer, "XWarpPointer");
+    *(void**)(void*)&X.ExtendedMaxRequestSize = dlsym(h, "XExtendedMaxRequestSize");              /* optional */
     X.SetDetectableAutoRepeat = (int (*)(void*, int, int*))dlsym(h, "XkbSetDetectableAutoRepeat");   /* optional */
     *(void**)(void*)&X.KeycodeToKeysym = dlsym(h, "XkbKeycodeToKeysym");                          /* optional */
     goto syms_ok;
@@ -12123,6 +12790,10 @@ syms_ok:
     A_XDNDTYPELIST = X.InternAtom(g_xdpy, "XdndTypeList", 0); A_XDNDCOPY = X.InternAtom(g_xdpy, "XdndActionCopy", 0);
     A_URILIST = X.InternAtom(g_xdpy, "text/uri-list", 0); A_HUADROP = X.InternAtom(g_xdpy, "HUA_DROP", 0);
     g_x_clipwin = X.CreateSimpleWindow(g_xdpy, g_x_root, -10, -10, 1, 1, 0, 0, 0);   /* never mapped: owns the clipboard and receives its answers */
+    A_PNG = X.InternAtom(g_xdpy, "image/png", 0);
+    A_GNOME = X.InternAtom(g_xdpy, "x-special/gnome-copied-files", 0);
+    X.SelectInput(g_xdpy, g_x_clipwin, 0x400000L);     /* PropertyChange: the pieces of a large clipboard */
+    X.SelectInput(g_xdpy, g_x_root, 0x400000L);        /* and of the root window: the screen's dpi */
     if (X.SetDetectableAutoRepeat) X.SetDetectableAutoRepeat(g_xdpy, 1, NULL);
     g_x_failed = false;
     return true;
@@ -12137,6 +12808,8 @@ static void a11y_lx_title(const char* title);
 static void a11y_lx_focus(int idx, bool in);
 static void a11y_lx_pump(void);
 static int a11y_lx_fd(void);
+static void x_cursor_set(int idx);
+
 static bool be_create(int idx, const char* title, int w, int h) {
     a11y_lx_title(title);
     SwWin* s = &g_sw[idx];
@@ -12156,6 +12829,7 @@ static bool be_create(int idx, const char* title, int w, int h) {
     else { hints.flags = 16; hints.min_width = 160; hints.min_height = 100; }
     X.SetWMNormalHints(g_xdpy, win, &hints);
     s->xwin = win;
+    if (g_px_cursor) x_cursor_set(idx);
     s->xgc = X.CreateGC(g_xdpy, win, 0, NULL);
     X.MapWindow(g_xdpy, win);
     X.Flush(g_xdpy);
@@ -12166,6 +12840,7 @@ static void be_destroy(int idx) {
     SwWin* s = &g_sw[idx];
     if (s->xgc) X.FreeGC(g_xdpy, s->xgc);
     if (s->xwin) X.DestroyWindow(g_xdpy, s->xwin);
+    g_x_held = false;          /* a grab ends with its window; one on another window is taken again */
     s->xgc = NULL;
     s->xwin = 0;
     X.Flush(g_xdpy);
@@ -12348,6 +13023,72 @@ static const char* x_key_name(XPtrE* e, unsigned long now, char one[4]) {
     return NULL;
 }
 
+/* a path list as text/uri-list, or (gnome) as file managers copy it */
+static char* x_uri_list(const char* l, bool gnome, size_t* len) {
+    static const char hex[] = "0123456789ABCDEF";
+    size_t cap = 8;
+    for (const char* p = l; *p; p += strlen(p) + 1) cap += strlen(p) * 3 + 12;
+    char* out = (char*)xmalloc(cap);
+    size_t n = 0;
+    if (gnome) { memcpy(out, "copy", 4); n = 4; }
+    for (const char* p = l; *p; p += strlen(p) + 1) {
+        if (gnome) out[n++] = '\n';
+        memcpy(out + n, "file://", 7); n += 7;
+        for (const unsigned char* c = (const unsigned char*)p; *c; c++) {
+            if ((*c < 128 && isalnum(*c)) || strchr("/-._~", *c)) out[n++] = (char)*c;
+            else { out[n++] = '%'; out[n++] = hex[*c >> 4]; out[n++] = hex[*c & 15]; }
+        }
+        if (!gnome) { out[n++] = '\r'; out[n++] = '\n'; }
+    }
+    *len = n;
+    return out;
+}
+
+static int x_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+/* one line of a text/uri-list as a path into out (room for n + 1): its length, 0 when it is not a file of this machine */
+static size_t x_uri_path(const char* u, size_t n, char* out) {
+    if (n < 6 || strncasecmp(u, "file:/", 6)) return 0;
+    const char* p = u + 5;
+    const char* end = u + n;
+    if (end - p >= 2 && p[1] == '/') {                    /* file://host/path */
+        const char* host = p + 2;
+        p = (const char*)memchr(host, '/', (size_t)(end - host));
+        if (!p) return 0;
+        size_t hl = (size_t)(p - host);
+        char me[256] = "";
+        if (hl && !(hl == 9 && !strncasecmp(host, "localhost", 9))) {
+            gethostname(me, sizeof(me) - 1);
+            if (strlen(me) != hl || strncasecmp(host, me, hl)) return 0;
+        }
+    }
+    size_t k = 0;
+    while (p < end) {
+        int hi, lo;
+        if (*p == '%' && end - p > 2 && (hi = x_hex(p[1])) >= 0 && (lo = x_hex(p[2])) >= 0) {
+            if (!hi && !lo) return 0;                     /* no path has a zero byte */
+            out[k++] = (char)(hi * 16 + lo);
+            p += 3;
+        } else out[k++] = *p++;
+    }
+    out[k] = 0;
+    return k;
+}
+
+/* the local paths of a uri list (other lines are skipped), as "path\0path\0\0" */
+static char* x_uri_paths(const char* u, size_t len) {
+    char* out = (char*)malloc(len + 2);
+    if (!out) return NULL;
+    size_t n = 0;
+    for (size_t i = 0, e; i < len; i = e + 1) {
+        for (e = i; e < len && u[e] != '\n' && u[e] != '\r'; e++) {}
+        size_t k = x_uri_path(u + i, e - i, out + n);
+        if (k) n += k + 1;
+    }
+    out[n] = 0;
+    return out;
+}
+
 static void x_selection_request(XSelReqE* rq) {
     XEv ans;
     memset(&ans, 0, sizeof(ans));
@@ -12358,10 +13099,22 @@ static void x_selection_request(XSelReqE* rq) {
     if (rq->selection == A_CLIPBOARD && g_x_clip) {
         if (rq->target == A_TARGETS) {
             unsigned long list[4] = { A_TARGETS, A_UTF8, XA_STRING_, A_TEXT };
-            X.ChangeProperty(g_xdpy, rq->requestor, prop, XA_ATOM_, 32, 0, (const unsigned char*)list, 4);
+            int n = 4;
+            if (g_x_clip_kind == 1) { list[1] = A_PNG; n = 2; }
+            if (g_x_clip_kind == 2) { list[1] = A_URILIST; list[2] = A_GNOME; n = 3; }
+            X.ChangeProperty(g_xdpy, rq->requestor, prop, XA_ATOM_, 32, 0, (const unsigned char*)list, n);
             ans.sel.property = prop;
-        } else if (rq->target == A_UTF8 || rq->target == A_TEXT || rq->target == XA_STRING_) {
-            X.ChangeProperty(g_xdpy, rq->requestor, prop, rq->target == XA_STRING_ ? XA_STRING_ : A_UTF8, 8, 0, (const unsigned char*)g_x_clip, (int)strlen(g_x_clip));
+        } else if (g_x_clip_kind == 0 && (rq->target == A_UTF8 || rq->target == A_TEXT || rq->target == XA_STRING_)) {
+            X.ChangeProperty(g_xdpy, rq->requestor, prop, rq->target == XA_STRING_ ? XA_STRING_ : A_UTF8, 8, 0, (const unsigned char*)g_x_clip, (int)g_x_clip_len);
+            ans.sel.property = prop;
+        } else if (g_x_clip_kind == 1 && rq->target == A_PNG) {
+            X.ChangeProperty(g_xdpy, rq->requestor, prop, A_PNG, 8, 0, (const unsigned char*)g_x_clip, (int)g_x_clip_len);
+            ans.sel.property = prop;
+        } else if (g_x_clip_kind == 2 && (rq->target == A_URILIST || rq->target == A_GNOME)) {
+            size_t n = 0;
+            char* u = x_uri_list(g_x_clip, rq->target == A_GNOME, &n);
+            X.ChangeProperty(g_xdpy, rq->requestor, prop, rq->target, 8, 0, (const unsigned char*)u, (int)n);
+            xfree(u);
             ans.sel.property = prop;
         }
     }
@@ -12387,39 +13140,14 @@ static void x_dnd_finish(bool taken) {
     g_x_dnd_dropped = false;
 }
 
-static int x_hex(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
-
 /* one line of a text/uri-list as "drop:<path>"; false when it is not a file of this machine */
 static bool x_drop_uri(int idx, const char* u, size_t n) {
-    if (n < 6 || strncasecmp(u, "file:/", 6)) return false;
-    const char* p = u + 5;
-    const char* end = u + n;
-    if (end - p >= 2 && p[1] == '/') {                    /* file://host/path */
-        const char* host = p + 2;
-        p = (const char*)memchr(host, '/', (size_t)(end - host));
-        if (!p) return false;
-        size_t hl = (size_t)(p - host);
-        char me[256] = "";
-        if (hl && !(hl == 9 && !strncasecmp(host, "localhost", 9))) {
-            gethostname(me, sizeof(me) - 1);
-            if (strlen(me) != hl || strncasecmp(host, me, hl)) return false;
-        }
-    }
-    char* ev = (char*)xmalloc((size_t)(end - p) + 32);
+    char* ev = (char*)xmalloc(n + 32);
     int pre = idx ? snprintf(ev, 24, "w%d:drop:", sw_id(idx)) : snprintf(ev, 24, "drop:");
-    size_t k = (size_t)pre;
-    while (p < end) {
-        int hi, lo;
-        if (*p == '%' && end - p > 2 && (hi = x_hex(p[1])) >= 0 && (lo = x_hex(p[2])) >= 0) {
-            if (!hi && !lo) { xfree(ev); return false; }  /* no path has a zero byte */
-            ev[k++] = (char)(hi * 16 + lo);
-            p += 3;
-        } else ev[k++] = *p++;
-    }
-    ev[k] = 0;
-    hua_px_event_push_m(ev, g_sw_mods);                  /* not sw_push: that cuts a second window's long event */
+    bool ok = x_uri_path(u, n, ev + pre) > 0;
+    if (ok) hua_px_event_push_m(ev, g_sw_mods);          /* not sw_push: that cuts a second window's long event */
     xfree(ev);
-    return true;
+    return ok;
 }
 
 /* the dropped list has arrived: one event per file */
@@ -12468,6 +13196,67 @@ static void x_dnd_message(XClientE* c) {
         X.Flush(g_xdpy);
     }
 }
+/* ---- the pointer (X11 part) */
+static unsigned long x_cursor(int shape) {             /* 0 = the window's inherited arrow */
+    static const unsigned glyph[PX_CURSORS - 1] = { 68, 152, 60, 34, 150, 52, 108, 116, 0 };   /* X11/cursorfont.h */
+    static unsigned long made[PX_CURSORS];
+    if (!made[shape]) {
+        if (shape == PX_CUR_NONE) {
+            static const char bit[1] = { 0 };
+            unsigned long pm = X.CreateBitmapFromData(g_xdpy, g_x_root, bit, 1, 1);
+            XCol c;
+            memset(&c, 0, sizeof(c));
+            made[shape] = X.CreatePixmapCursor(g_xdpy, pm, pm, &c, &c, 0, 0);
+            X.FreePixmap(g_xdpy, pm);
+        } else made[shape] = X.CreateFontCursor(g_xdpy, glyph[shape]);
+    }
+    return made[shape];
+}
+static int x_shape_of(int idx) { return g_px_rel == sw_id(idx) ? PX_CUR_NONE : g_px_cursor; }
+static void x_cursor_set(int idx) {
+    int c = x_shape_of(idx);
+    if (c) X.DefineCursor(g_xdpy, g_sw[idx].xwin, x_cursor(c));
+    else X.UndefineCursor(g_xdpy, g_sw[idx].xwin);
+}
+
+static int x_ptr_idx(void) {                           /* the window that holds or wants the pointer, -1 = none */
+    int id = g_px_rel >= 0 ? g_px_rel : g_px_grab;
+    for (int i = 0; id >= 0 && i < g_sw_n; i++) if (g_sw[i].open && sw_id(i) == id) return i;
+    return -1;
+}
+
+static void x_warp_center(int idx) {
+    X.WarpPointer(g_xdpy, 0, g_sw[idx].xwin, 0, 0, 0, 0, g_sw[idx].w / 2, g_sw[idx].h / 2);
+    X.Flush(g_xdpy);
+}
+
+/* takes the grab when it is wanted and not yet held; a window not yet on the screen refuses it, so the pump tries again */
+static void x_grab_try(void) {
+    int idx = x_ptr_idx();
+    if (idx < 0 || g_x_held || g_x_away) return;
+    int c = x_shape_of(idx);
+    g_x_held = X.GrabPointer(g_xdpy, g_sw[idx].xwin, 1, 0x4 | 0x8 | 0x10 | 0x20 | 0x40, 1, 1, g_sw[idx].xwin, c ? x_cursor(c) : 0, 0) == 0;
+    if (g_x_held && g_px_rel >= 0) {
+        x_warp_center(idx);
+        g_x_lx = g_sw[idx].w / 2; g_x_ly = g_sw[idx].h / 2;
+    }
+}
+
+static void x_ungrab(void) {
+    if (g_x_held) X.UngrabPointer(g_xdpy, 0);
+    g_x_held = false;
+}
+
+static void be_pointer_apply(void) {
+    if (!g_xdpy) return;
+    x_ungrab();
+    g_x_away = false;
+    for (int i = 0; i < g_sw_n; i++) if (g_sw[i].open) x_cursor_set(i);
+    x_grab_try();
+    X.Flush(g_xdpy);
+}
+
+static int x_scale_now(void);
 
 static void x_handle(XEv* ev) {
     int idx;
@@ -12488,13 +13277,19 @@ static void x_handle(XEv* ev) {
             idx = x_win_idx(ev->ptr.window);
             if (idx >= 0) { g_sw_mods = x_mods(ev->ptr.state); hua_px_key_up(sw_id(idx), (int)ev->ptr.detail, g_sw_mods); }
             return;
-        case 10:    /* FocusOut (the X event also comes when another program grabs the keyboard) */
-            idx = x_win_idx(ev->any.window);
-            if (idx >= 0) { hua_px_keys_release(sw_id(idx), g_sw_mods); a11y_lx_focus(idx, false); }
-            return;
         case 9:     /* FocusIn */
             idx = x_win_idx(ev->any.window);
-            if (idx >= 0) a11y_lx_focus(idx, true);
+            if (idx < 0) return;
+            a11y_lx_focus(idx, true);
+            if (g_x_away) { g_x_away = false; x_grab_try(); }
+            return;
+        case 10:    /* FocusOut (the X event also comes when another program grabs the keyboard) */
+            idx = x_win_idx(ev->any.window);
+            if (idx >= 0) {
+                hua_px_keys_release(sw_id(idx), g_sw_mods);
+                a11y_lx_focus(idx, false);
+                if (idx == x_ptr_idx() && ev->focus.mode == 0 && ev->focus.detail != 5 /* NotifyPointer */) { g_x_away = true; x_ungrab(); }
+            }
             return;
         case 4: {   /* ButtonPress */
             idx = x_win_idx(ev->ptr.window);
@@ -12513,7 +13308,17 @@ static void x_handle(XEv* ev) {
             return;
         case 6:     /* MotionNotify */
             idx = x_win_idx(ev->ptr.window);
-            if (idx >= 0) { g_sw_mods = x_mods(ev->ptr.state); sw_ev_move(idx, ev->ptr.x, ev->ptr.y, (ev->ptr.state & 0x100u) != 0, g_sw_mods); }
+            if (idx < 0) return;
+            g_sw_mods = x_mods(ev->ptr.state);
+            if (g_px_rel == sw_id(idx)) {
+                int x = ev->ptr.x, y = ev->ptr.y;
+                /* the move our own warp to the middle makes only sets where the next one starts from */
+                bool middle = x == g_sw[idx].w / 2 && y == g_sw[idx].h / 2;
+                if (!middle && g_x_held) hua_px_rel_push(g_px_rel, x - g_x_lx, y - g_x_ly, g_sw_mods);
+                g_x_lx = x; g_x_ly = y;
+                return;
+            }
+            sw_ev_move(idx, ev->ptr.x, ev->ptr.y, (ev->ptr.state & 0x100u) != 0, g_sw_mods);
             return;
         case 8:     /* LeaveNotify (not the ones a grab makes) */
             idx = x_win_idx(ev->cross.window);
@@ -12531,9 +13336,14 @@ static void x_handle(XEv* ev) {
             idx = x_win_idx(ev->client.window);
             if (idx >= 0 && ev->client.format == 32 && ev->client.message_type != A_PROTOCOLS) { x_dnd_message(&ev->client); return; }
             if (idx >= 0 && ev->client.message_type == A_PROTOCOLS && (unsigned long)ev->client.l[0] == A_DELETE) {
-                if (idx == 0) sw_close_main(true);
+                if (g_px_ask_close) sw_push(idx, "close_request", g_sw_mods);
+                else if (idx == 0) sw_close_main(true);
                 else sw_close_second(idx);
             }
+            return;
+        case 28:    /* PropertyNotify */
+            if (ev->prop.window == g_x_clipwin && ev->prop.atom == A_HUACLIP && ev->prop.state == 0) g_x_prop_new = true;
+            else if (ev->prop.window == g_x_root && ev->prop.atom == 23 /* RESOURCE_MANAGER */) px_scale_note(x_scale_now());
             return;
         case 30: x_selection_request(&ev->sreq); return;
         case 29: if (ev->sclr.selection == A_CLIPBOARD) { free(g_x_clip); g_x_clip = NULL; } return;
@@ -12579,16 +13389,23 @@ static void be_pump(int wait_ms) {
         X.NextEvent(g_xdpy, &ev);
         x_handle(&ev);
     }
+    x_grab_try();
+    if (g_x_held && g_px_rel >= 0) {
+        int i = x_ptr_idx();
+        if (i >= 0 && (g_x_lx != g_sw[i].w / 2 || g_x_ly != g_sw[i].h / 2)) x_warp_center(i);
+    } else if (g_x_held && x_ptr_idx() < 0) x_ungrab();
     if (!g_x_geo_dirty) return;
     g_x_geo_dirty = false;
     for (int i = 0; i < g_sw_n; i++) if (g_sw[i].geo_dirty) { g_sw[i].geo_dirty = false; sw_note_geometry(i); }
 }
 
-static bool be_clip_set(const char* t) {
-    if (!g_x_clipwin) return false;
-    if ((long)strlen(t) > X.MaxRequestSize(g_xdpy) * 4 - 1024) return false;      /* the INCR transfer of huge text is not supported */
+/* takes the clipboard; data is handed over (and freed when it is refused) */
+static bool x_clip_own(int kind, char* data, size_t len, size_t sent) {
+    long units = X.ExtendedMaxRequestSize ? X.ExtendedMaxRequestSize(g_xdpy) : 0;
+    if (units <= 0) units = X.MaxRequestSize(g_xdpy);
+    if (!g_x_clipwin || sent + 1024 > (size_t)units * 4) { free(data); return false; }   /* sending in pieces (INCR) is not supported */
     free(g_x_clip);
-    g_x_clip = strdup(t);
+    g_x_clip = data; g_x_clip_len = len; g_x_clip_kind = kind;
     X.SetSelectionOwner(g_xdpy, A_CLIPBOARD, g_x_clipwin, 0);
     X.Flush(g_xdpy);
     bool ok = X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == g_x_clipwin;
@@ -12596,42 +13413,121 @@ static bool be_clip_set(const char* t) {
     return ok;
 }
 
-static char* x_clip_ask(unsigned long target) {
+static bool be_clip_set(const char* t) { return x_clip_own(0, strdup(t), strlen(t), strlen(t)); }
+
+/* asks the clipboard's owner for one target: the bytes (a 0 after them), or NULL. *refused: it has no such thing */
+static char* x_clip_ask(unsigned long target, size_t* len, unsigned long* type_out, bool* refused) {
+    if (refused) *refused = false;
     X.DeleteProperty(g_xdpy, g_x_clipwin, A_HUACLIP);
     g_x_sel = 0;
     X.ConvertSelection(g_xdpy, A_CLIPBOARD, target, A_HUACLIP, g_x_clipwin, 0);
     X.Flush(g_xdpy);
     int64_t until = sw_now_ms() + 500;
     while (g_x_sel == 0 && sw_now_ms() < until) be_pump(10);
-    if (g_x_sel != 1) return NULL;
-    unsigned long type = 0, n = 0, after = 0;
-    int fmt = 0;
-    unsigned char* data = NULL;
+    if (g_x_sel != 1) { if (refused) *refused = g_x_sel == 2; return NULL; }
     char* res = NULL;
-    if (X.GetWindowProperty(g_xdpy, g_x_clipwin, A_HUACLIP, 0, 1L << 20, 1, X_ANYPROP, &type, &fmt, &n, &after, &data) == 0 && data) {
-        if (type != A_INCR && fmt == 8) {
-            if (type == XA_STRING_) {          /* Latin-1 to UTF-8 */
-                res = (char*)xmalloc(n * 2 + 1);
-                size_t k = 0;
-                for (unsigned long i = 0; i < n; i++) {
-                    unsigned char c = data[i];
-                    if (c < 0x80) res[k++] = (char)c; else { res[k++] = (char)(0xC0 | (c >> 6)); res[k++] = (char)(0x80 | (c & 0x3F)); }
-                }
-                res[k] = 0;
-            } else { res = (char*)xmalloc(n + 1); memcpy(res, data, n); res[n] = 0; }
-        }
+    size_t got = 0;
+    bool incr = false;
+    for (;;) {
+        unsigned long type = 0, n = 0, after = 0;
+        int fmt = 0;
+        unsigned char* data = NULL;
+        g_x_prop_new = false;                          /* reading deletes the property: the owner then sends the next piece */
+        if (X.GetWindowProperty(g_xdpy, g_x_clipwin, A_HUACLIP, 0, 1L << 26, 1, X_ANYPROP, &type, &fmt, &n, &after, &data) != 0 || !data) break;
+        X.Flush(g_xdpy);
+        if (type == A_INCR && !incr) incr = true;
+        else if (fmt == 8 && got + n <= (1UL << 28)) {
+            char* more = (char*)realloc(res, got + n + 1);
+            if (!more) { X.Free(data); break; }
+            res = more;
+            memcpy(res + got, data, n);
+            got += n;
+            res[got] = 0;
+            if (type_out) *type_out = type;
+            if (!incr || n == 0) { X.Free(data); *len = got; return res; }   /* an empty piece ends a transfer */
+        } else { X.Free(data); break; }
         X.Free(data);
+        until = sw_now_ms() + 2000;
+        while (!g_x_prop_new && sw_now_ms() < until) be_pump(10);
+        if (!g_x_prop_new) break;
     }
-    return res;
+    free(res);
+    return NULL;
 }
+
+static bool x_mine(void) { return g_x_clip && X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == g_x_clipwin; }
 
 static char* be_clip_get(void) {
     if (!g_x_clipwin) return NULL;
-    if (g_x_clip && X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == g_x_clipwin) { char* c = (char*)xmalloc(strlen(g_x_clip) + 1); strcpy(c, g_x_clip); return c; }
+    if (x_mine()) {
+        if (g_x_clip_kind != 0) return NULL;           /* no text */
+        char* c = (char*)xmalloc(g_x_clip_len + 1);
+        memcpy(c, g_x_clip, g_x_clip_len + 1);
+        return c;
+    }
     if (X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == 0) { char* c = (char*)xmalloc(1); *c = 0; return c; }
-    char* r = x_clip_ask(A_UTF8);
-    if (!r) r = x_clip_ask(XA_STRING_);
+    size_t n = 0;
+    unsigned long type = 0;
+    char* r = x_clip_ask(A_UTF8, &n, &type, NULL);
+    if (!r) r = x_clip_ask(XA_STRING_, &n, &type, NULL);
+    if (r && type == XA_STRING_) {                     /* Latin-1 to UTF-8 */
+        char* u = (char*)xmalloc(n * 2 + 1);
+        size_t k = 0;
+        for (size_t i = 0; i < n; i++) {
+            unsigned char c = (unsigned char)r[i];
+            if (c < 0x80) u[k++] = (char)c; else { u[k++] = (char)(0xC0 | (c >> 6)); u[k++] = (char)(0x80 | (c & 0x3F)); }
+        }
+        u[k] = 0;
+        free(r);
+        r = u;
+    }
     return r;
+}
+
+static bool be_image_set(const uint8_t* rgba, int w, int h) {
+    if (!be_start()) return false;
+    size_t n = 0;
+    uint8_t* png = hua_px_png_encode(rgba, w, h, &n);
+    return png && x_clip_own(1, (char*)png, n, n);
+}
+
+static uint8_t* be_image_get(int* w, int* h) {
+    if (!be_start() || !g_x_clipwin) return NULL;
+    if (x_mine()) return g_x_clip_kind == 1 ? hua_px_png_decode((const uint8_t*)g_x_clip, g_x_clip_len, w, h) : NULL;
+    if (X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == 0) return NULL;
+    size_t n = 0;
+    char* r = x_clip_ask(A_PNG, &n, NULL, NULL);
+    uint8_t* out = r ? hua_px_png_decode((const uint8_t*)r, n, w, h) : NULL;
+    free(r);
+    return out;
+}
+
+static bool be_files_set(const char* list) {
+    if (!be_start()) return false;
+    size_t n = px_files_len(list), uris = 0;
+    xfree(x_uri_list(list, false, &uris));
+    char* c = (char*)malloc(n);
+    if (!c) return false;
+    memcpy(c, list, n);
+    return x_clip_own(2, c, n, uris);
+}
+
+static char* be_files_get(void) {
+    if (!be_start() || !g_x_clipwin) return NULL;
+    if (x_mine() && g_x_clip_kind == 2) {
+        char* c = (char*)malloc(px_files_len(g_x_clip));
+        if (c) memcpy(c, g_x_clip, px_files_len(g_x_clip));
+        return c;
+    }
+    if (x_mine() || X.GetSelectionOwner(g_xdpy, A_CLIPBOARD) == 0) return (char*)calloc(1, 1);
+    size_t n = 0;
+    bool refused = false;
+    char* r = x_clip_ask(A_URILIST, &n, NULL, &refused);
+    if (!r && refused) r = x_clip_ask(A_GNOME, &n, NULL, &refused);
+    if (!r) return refused ? (char*)calloc(1, 1) : NULL;
+    char* out = x_uri_paths(r, n);
+    free(r);
+    return out;
 }
 
 typedef struct { int screen_number; short x_org, y_org, width, height; } XinScr;
@@ -12750,17 +13646,20 @@ static bool be_place(int idx, int64_t x, int64_t y, int64_t w, int64_t h, bool m
     return true;
 }
 
-static int be_scale(void) {
-    const char* rm = X.ResourceManagerString(g_xdpy);
-    const char* p = rm ? strstr(rm, "Xft.dpi:") : NULL;
-    if (!p) return 100;
-    p += 8;
-    while (*p == ' ' || *p == '\t') p++;
-    int dpi = atoi(p);
-    if (dpi < 48) return 100;
-    int pc = (dpi * 100) / 96;
-    return pc > 400 ? 400 : pc;
+/* the dpi the desktop has set now: the root window's resource string, which changes while the program runs */
+static int x_scale_now(void) {
+    unsigned long type = 0, n = 0, after = 0;
+    int fmt = 0;
+    unsigned char* data = NULL;
+    int pc = 100;
+    if (X.GetWindowProperty(g_xdpy, g_x_root, 23 /* RESOURCE_MANAGER */, 0, 1L << 20, 0, X_ANYPROP, &type, &fmt, &n, &after, &data) == 0 && data) {
+        if (fmt == 8) pc = hua_px_xft_percent((const char*)data);
+        X.Free(data);
+    }
+    return pc;
 }
+
+static int be_scale(void) { return x_scale_now(); }
 
 #elif defined(__APPLE__)
 /* ---------------------------------------------------------------- Cocoa backend (UNTESTED-MAC)
@@ -12852,12 +13751,136 @@ static bool be_start(void) {
     return true;
 }
 
+static id m_delegate(void);
+static double m_main_h(void);
+static void m_cursor_set(int idx);
+static bool m_pointer_move(int idx, id ev, int x, int y, int mods);
+static int m_key_win(void);
+
 static int m_win_idx(id w) {
     for (int i = 0; i < g_sw_n; i++) if (g_sw[i].open && g_sw[i].nat == w) return i;
     return -1;
 }
 
-static void m_take_drops(id win);
+static void m_fd_ready(void* f, unsigned long what, void* info);
+/* a window hands drags to its delegate too: the two methods a drop needs */
+static unsigned long m_drag_entered(id self, SEL cmd, id info) { (void)self; (void)cmd; (void)info; return 1; }   /* NSDragOperationCopy */
+
+static signed char m_drag_drop(id self, SEL cmd, id info) {
+    (void)self; (void)cmd;
+    id items = mo0(mo0(info, "draggingPasteboard"), "pasteboardItems");
+    long n = items ? ml0(items, "count") : 0, sent = 0;
+    for (long i = 0; i < n; i++) {
+        id s = mo1(mo_u(items, "objectAtIndex:", (unsigned long)i), "stringForType:", m_str("public.file-url"));
+        id url = s ? mo1(mc_cls("NSURL"), "URLWithString:", s) : NULL;      /* its path also resolves a file reference URL */
+        const char* p = url ? m_utf8(mo0(url, "path")) : NULL;
+        char ev[PX_EV_LEN];
+        if (p && snprintf(ev, sizeof(ev), "drop:%s", p) < (int)sizeof(ev)) { sw_push(0, ev, g_sw_mods); sent++; }
+    }
+    if (sent) m_fd_ready(NULL, 0, NULL);                        /* an empty event ends a ui.step that waits */
+    return sent > 0;
+}
+
+/* the close button asks the window's delegate first: one object of a class made here serves every window */
+static signed char m_should_close(id self, SEL cmd, id sender) {
+    (void)self; (void)cmd;
+    int idx = m_win_idx(sender);
+    if (idx < 0 || !g_px_ask_close) return 1;
+    sw_push(idx, "close_request", g_sw_mods);
+    return 0;
+}
+
+static id m_delegate(void) {
+    static id made = NULL;
+    static bool tried = false;
+    if (tried) return made;
+    tried = true;
+    void* objc = dlopen("/usr/lib/libobjc.A.dylib", 2);
+    void* (*pair)(void*, const char*, size_t) = NULL;
+    signed char (*add)(void*, SEL, void*, const char*) = NULL;
+    void (*reg)(void*) = NULL;
+    if (!objc) return NULL;
+    *(void**)(void*)&pair = dlsym(objc, "objc_allocateClassPair");
+    *(void**)(void*)&add = dlsym(objc, "class_addMethod");
+    *(void**)(void*)&reg = dlsym(objc, "objc_registerClassPair");
+    void* cls = pair && add && reg ? pair(mc_cls("NSObject"), "HuaWindowDelegate", 0) : NULL;
+    if (!cls) return NULL;
+    signed char (*f)(id, SEL, id) = m_should_close;
+    void* imp;
+    memcpy(&imp, &f, sizeof(imp));
+    add(cls, MS("windowShouldClose:"), imp, "c@:@");
+    unsigned long (*de)(id, SEL, id) = m_drag_entered;
+    signed char (*dd)(id, SEL, id) = m_drag_drop;
+    memcpy(&imp, &de, sizeof(imp));
+    add(cls, MS("draggingEntered:"), imp, "Q@:@");
+    memcpy(&imp, &dd, sizeof(imp));
+    add(cls, MS("performDragOperation:"), imp, "c@:@");
+    reg(cls);
+    made = mo0(mo0((id)cls, "alloc"), "init");
+    return made;
+}
+
+/* ---- the pointer (Cocoa part). The cursor is set again after each mouse event, as AppKit puts its own back. macOS cannot
+   clip the pointer: a held one is moved back when it leaves. In relative mode the pointer is cut off from the mouse. */
+static int (*cg_associate)(int);
+static int (*cg_warp)(MPt);
+static bool g_m_hidden = false, g_m_locked = false;
+static double g_m_dx = 0, g_m_dy = 0;
+
+static void m_cursor_set(int idx) {
+    static const char* const sel[PX_CURSORS - 1] = { "arrowCursor", "IBeamCursor", "pointingHandCursor", "crosshairCursor",
+        "arrowCursor" /* macOS has no public wait cursor */, "openHandCursor", "resizeLeftRightCursor", "resizeUpDownCursor", "operationNotAllowedCursor" };
+    bool hide = idx >= 0 && (g_px_cursor == PX_CUR_NONE || g_px_rel == sw_id(idx));
+    if (hide != g_m_hidden) { mv0(mc_cls("NSCursor"), hide ? "hide" : "unhide"); g_m_hidden = hide; }
+    if (!hide && g_px_cursor != PX_CUR_NONE) mv0(mo0(mc_cls("NSCursor"), sel[g_px_cursor]), "set");
+}
+
+static void m_warp_to(int idx, double x, double y) {       /* x, y in the window's content */
+    MRect f = mr0((id)g_sw[idx].nat, "frame");
+    MPt p = { f.o.x + x, m_main_h() - (f.o.y + (double)g_sw[idx].h) + y };
+    if (cg_warp) cg_warp(p);
+}
+
+static int m_key_win(void) {
+    for (int i = 0; i < g_sw_n; i++) if (g_sw[i].open && g_sw[i].nat && mb0((id)g_sw[i].nat, "isKeyWindow")) return i;
+    return -1;
+}
+
+static void be_pointer_apply(void) {
+    if (!g_mapp) return;
+    if (!cg_associate) {
+        void* cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", 2);
+        if (cg) {
+            *(void**)(void*)&cg_associate = dlsym(cg, "CGAssociateMouseAndMouseCursorPosition");
+            *(void**)(void*)&cg_warp = dlsym(cg, "CGWarpMouseCursorPosition");
+        }
+    }
+    int key = m_key_win();
+    bool lock = key >= 0 && g_px_rel == sw_id(key);
+    if (lock != g_m_locked && cg_associate) {
+        if (lock) m_warp_to(key, g_sw[key].w / 2.0, g_sw[key].h / 2.0);
+        cg_associate(lock ? 0 : 1);
+        g_m_locked = lock;
+        g_m_dx = g_m_dy = 0;
+    }
+    m_cursor_set(key);
+}
+
+/* a mouse move or drag in window idx: true when the program gets no position for it */
+static bool m_pointer_move(int idx, id ev, int x, int y, int mods) {
+    SwWin* s = &g_sw[idx];
+    if (g_px_rel == sw_id(idx)) {
+        g_m_dx += md0(ev, "deltaX"); g_m_dy += md0(ev, "deltaY");
+        int dx = (int)g_m_dx, dy = (int)g_m_dy;
+        if (g_m_locked && (dx || dy)) hua_px_rel_push(g_px_rel, dx, dy, mods);
+        g_m_dx -= dx; g_m_dy -= dy;
+        return true;
+    }
+    if (g_px_grab == sw_id(idx) && (x < 0 || y < 0 || x >= s->w || y >= s->h))
+        m_warp_to(idx, x < 0 ? 0 : x >= s->w ? s->w - 1 : x, y < 0 ? 0 : y >= s->h ? s->h - 1 : y);
+    return false;
+}
+
 static bool be_create(int idx, const char* title, int w, int h) {
     SwWin* s = &g_sw[idx];
     unsigned long style = 1 | 2 | 4 | (g_sw_resizable ? 8 : 0);     /* titled, closable, miniaturizable, resizable */
@@ -12866,6 +13889,7 @@ static bool be_create(int idx, const char* title, int w, int h) {
     win = ((id (*)(id, SEL, MRect, unsigned long, unsigned long, signed char))mc_msg)(win, MS("initWithContentRect:styleMask:backing:defer:"), r, style, 2, 0);
     if (!win) { snprintf(g_sw_err, sizeof(g_sw_err), "AppKit did not create a window"); return false; }
     mv_b(win, "setReleasedWhenClosed:", 0);
+    if (m_delegate()) mv1(win, "setDelegate:", m_delegate());
     mv1(win, "setTitle:", m_str(title));
     mv_b(win, "setAcceptsMouseMovedEvents:", 1);
     id view = mo0(win, "contentView");
@@ -12878,7 +13902,7 @@ static bool be_create(int idx, const char* title, int w, int h) {
     mv0(win, "center");
     s->nat = win;
     g_sw[idx].down = false;
-    if (idx == 0) m_take_drops(win);                   /* files can be dropped on the main window, as on Windows */
+    if (idx == 0 && m_delegate()) mv1(win, "registerForDraggedTypes:", mo1(mc_cls("NSArray"), "arrayWithObject:", m_str("public.file-url")));   /* drops on the main window, as on Windows */
     mv1(win, "makeKeyAndOrderFront:", NULL);
     return true;
 }
@@ -12999,8 +14023,8 @@ static bool m_handle(id ev) {
         case 1: if (inside) { g_sw[idx].down = true; sw_ev_press(idx, 1, x, y, mods); } return true;   /* left mouse down */
         case 3: if (inside) sw_ev_press(idx, 3, x, y, mods); return true;                        /* right mouse down */
         case 2: if (g_sw[idx].down) { g_sw[idx].down = false; sw_ev_release(idx, x, y, mods); } return true;   /* left mouse up */
-        case 5: if (inside) sw_ev_move(idx, x, y, false, mods); return true;                     /* mouse moved */
-        case 6: if (g_sw[idx].down) sw_ev_move(idx, x, y, true, mods); return true;               /* left mouse dragged */
+        case 5: if (!m_pointer_move(idx, ev, x, y, mods) && inside) sw_ev_move(idx, x, y, false, mods); return true;          /* mouse moved */
+        case 6: if (!m_pointer_move(idx, ev, x, y, mods) && g_sw[idx].down) sw_ev_move(idx, x, y, true, mods); return true;   /* left mouse dragged */
         case 9: sw_ev_leave(idx, mods); return true;                                             /* mouse exited */
         case 10: m_key(idx, ev, mods); return false;                                             /* key down: not passed on, so nothing beeps */
         case 11: hua_px_key_up(sw_id(idx), (int)mus0(ev, "keyCode"), mods); return false;        /* key up */
@@ -13046,12 +14070,15 @@ static void be_pump(int wait_ms) {
         id ev = ((id (*)(id, SEL, unsigned long, id, id, signed char))mc_msg)(g_mapp, MS("nextEventMatchingMask:untilDate:inMode:dequeue:"), ~0UL, until, mode, 1);
         if (!ev) break;
         first = false;
+        long type = ml0(ev, "type");
         bool pass = m_handle(ev);
         if (pass) mv1(g_mapp, "sendEvent:", ev);
+        if ((type == 5 || type == 6) && (g_px_cursor || g_px_rel >= 0 || g_m_hidden)) m_cursor_set(m_key_win());
         m_after();
         if (!g_sw[0].open) break;
     }
     m_after();
+    if (g_m_locked || g_m_hidden || g_px_rel >= 0) be_pointer_apply();     /* the keyboard went elsewhere or came back */
     mv0(pool, "release");
 }
 
@@ -13067,45 +14094,6 @@ static void m_fd_ready(void* f, unsigned long what, void* info) {
         MS("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"), 15, z, 0, 0.0, 0, NULL, 0, 0, 0);
     if (e) ((void (*)(id, SEL, id, signed char))mc_msg)(g_mapp, MS("postEvent:atStart:"), e, 1);
 }
-/* A window hands drags to its delegate. The delegate's class is made at run time, with the two methods a drop needs. */
-static unsigned long m_drag_entered(id self, SEL cmd, id info) { (void)self; (void)cmd; (void)info; return 1; }   /* NSDragOperationCopy */
-
-static signed char m_drag_drop(id self, SEL cmd, id info) {
-    (void)self; (void)cmd;
-    id items = mo0(mo0(info, "draggingPasteboard"), "pasteboardItems");
-    long n = items ? ml0(items, "count") : 0, sent = 0;
-    for (long i = 0; i < n; i++) {
-        id s = mo1(mo_u(items, "objectAtIndex:", (unsigned long)i), "stringForType:", m_str("public.file-url"));
-        id url = s ? mo1(mc_cls("NSURL"), "URLWithString:", s) : NULL;      /* its path also resolves a file reference URL */
-        const char* p = url ? m_utf8(mo0(url, "path")) : NULL;
-        char ev[PX_EV_LEN];
-        if (p && snprintf(ev, sizeof(ev), "drop:%s", p) < (int)sizeof(ev)) { sw_push(0, ev, g_sw_mods); sent++; }
-    }
-    if (sent) m_fd_ready(NULL, 0, NULL);                        /* an empty event ends a ui.step that waits */
-    return sent > 0;
-}
-
-static void m_take_drops(id win) {
-    static id taker = NULL;
-    if (!taker) {
-        void* objc = dlopen("/usr/lib/libobjc.A.dylib", 2);
-        void* (*make)(void*, const char*, size_t);
-        signed char (*method)(void*, SEL, void (*)(void), const char*);
-        void (*reg)(void*);
-        *(void**)(void*)&make = objc ? dlsym(objc, "objc_allocateClassPair") : NULL;
-        *(void**)(void*)&method = objc ? dlsym(objc, "class_addMethod") : NULL;
-        *(void**)(void*)&reg = objc ? dlsym(objc, "objc_registerClassPair") : NULL;
-        void* cls = make && method && reg ? make(mc_cls("NSObject"), "HuaDropTaker", 0) : NULL;
-        if (!cls) return;
-        method(cls, MS("draggingEntered:"), (void (*)(void))m_drag_entered, "Q@:@");
-        method(cls, MS("performDragOperation:"), (void (*)(void))m_drag_drop, "c@:@");
-        reg(cls);
-        taker = mo0(mo0((id)cls, "alloc"), "init");
-    }
-    mv1(win, "setDelegate:", taker);
-    mv1(win, "registerForDraggedTypes:", mo1(mc_cls("NSArray"), "arrayWithObject:", m_str("public.file-url")));
-}
-
 static int m_kq(void) {
     static int kq = -1;
     static bool tried = false;
@@ -13182,6 +14170,113 @@ static char* be_clip_get(void) {
     return c;
 }
 
+/* a new bitmap of w x h RGBA pixels whose alpha is not multiplied into the colours */
+static id m_bitmap(int w, int h) {
+    id rep = mo0(mc_cls("NSBitmapImageRep"), "alloc");
+    return ((id (*)(id, SEL, void*, long, long, long, long, signed char, signed char, id, unsigned long, long, long))mc_msg)(rep,
+        MS("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bitmapFormat:bytesPerRow:bitsPerPixel:"),
+        NULL, w, h, 8, 4, 1, 0, m_str("NSDeviceRGBColorSpace"), 2UL, (long)w * 4, 32L);
+}
+
+static bool be_image_set(const uint8_t* rgba, int w, int h) {
+    if (!be_start()) return false;
+    id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
+    bool ok = false;
+    id rep = m_bitmap(w, h);
+    unsigned char* px = rep ? ((unsigned char* (*)(id, SEL))mc_msg)(rep, MS("bitmapData")) : NULL;
+    if (px) {
+        memcpy(px, rgba, (size_t)w * (size_t)h * 4);
+        id png = ((id (*)(id, SEL, unsigned long, id))mc_msg)(rep, MS("representationUsingType:properties:"), 4UL, mo0(mc_cls("NSDictionary"), "dictionary"));
+        id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
+        if (png && pb) {
+            mo0(pb, "clearContents");
+            ok = ((signed char (*)(id, SEL, id, id))mc_msg)(pb, MS("setData:forType:"), png, m_str("public.png")) != 0;
+        }
+    }
+    if (rep) mv0(rep, "release");
+    mv0(pool, "release");
+    return ok;
+}
+
+static uint8_t* be_image_get(int* wo, int* ho) {
+    if (!be_start()) return NULL;
+    void* cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", 2);
+    void* (*make)(void*, size_t, size_t, size_t, size_t, void*, uint32_t) = NULL;
+    void (*draw)(void*, MRect, void*) = NULL;
+    void (*drop)(void*) = NULL;
+    if (!cg) return NULL;
+    *(void**)(void*)&make = dlsym(cg, "CGBitmapContextCreate");
+    *(void**)(void*)&draw = dlsym(cg, "CGContextDrawImage");
+    *(void**)(void*)&drop = dlsym(cg, "CGContextRelease");
+    if (!make || !draw || !drop) return NULL;
+    id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
+    uint8_t* out = NULL;
+    id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
+    id data = pb ? mo1(pb, "dataForType:", m_str("public.png")) : NULL;
+    if (!data && pb) data = mo1(pb, "dataForType:", m_str("public.tiff"));
+    id rep = data ? mo1(mc_cls("NSBitmapImageRep"), "imageRepWithData:", data) : NULL;
+    id img = rep ? mo0(rep, "CGImage") : NULL;
+    long w = rep ? ml0(rep, "pixelsWide") : 0, h = rep ? ml0(rep, "pixelsHigh") : 0;
+    if (img && w > 0 && h > 0 && w <= 16384 && h <= 16384) out = (uint8_t*)calloc((size_t)w * (size_t)h, 4);
+    void* ctx = out ? make(out, (size_t)w, (size_t)h, 8, (size_t)w * 4, g_mcs, 1 /* premultiplied, alpha last */) : NULL;
+    if (ctx) {
+        MRect r = { { 0, 0 }, { (double)w, (double)h } };
+        draw(ctx, r, img);
+        drop(ctx);
+        for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
+            uint8_t* p = out + i * 4;
+            if (p[3] && p[3] < 255) for (int c = 0; c < 3; c++) { int v = (p[c] * 255 + p[3] / 2) / p[3]; p[c] = (uint8_t)(v > 255 ? 255 : v); }
+        }
+        *wo = (int)w; *ho = (int)h;
+    } else { free(out); out = NULL; }
+    mv0(pool, "release");
+    return out;
+}
+
+static bool be_files_set(const char* list) {
+    if (!be_start()) return false;
+    id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
+    id urls = mo0(mc_cls("NSMutableArray"), "array");
+    for (const char* p = list; *p; p += strlen(p) + 1) {
+        id url = mo1(mc_cls("NSURL"), "fileURLWithPath:", m_str(p));
+        if (url) mv1(urls, "addObject:", url);
+    }
+    id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
+    bool ok = false;
+    if (pb && ml0(urls, "count") > 0) {
+        mo0(pb, "clearContents");
+        ok = ((signed char (*)(id, SEL, id))mc_msg)(pb, MS("writeObjects:"), urls) != 0;
+    }
+    mv0(pool, "release");
+    return ok;
+}
+
+static char* be_files_get(void) {
+    if (!be_start()) return NULL;
+    id pool = mo0(mo0(mc_cls("NSAutoreleasePool"), "alloc"), "init");
+    id pb = mo0(mc_cls("NSPasteboard"), "generalPasteboard");
+    size_t n = 0, cap = 256;
+    char* out = pb ? (char*)malloc(cap) : NULL;
+    id items = out ? mo0(pb, "pasteboardItems") : NULL;
+    long cnt = items ? ml0(items, "count") : 0;
+    for (long i = 0; out && i < cnt; i++) {
+        id s = mo1(mo_u(items, "objectAtIndex:", (unsigned long)i), "stringForType:", m_str("public.file-url"));
+        id url = s ? mo1(mc_cls("NSURL"), "URLWithString:", s) : NULL;
+        const char* path = url ? m_utf8(mo0(url, "path")) : NULL;
+        if (!path || !*path) continue;
+        size_t k = strlen(path) + 1;
+        while (n + k + 1 > cap) cap *= 2;
+        char* more = (char*)realloc(out, cap);
+        if (!more) { free(out); out = NULL; break; }
+        out = more;
+        memcpy(out + n, path, k);
+        n += k;
+    }
+    if (out) out[n] = 0;
+    mv0(pool, "release");
+    return out;
+}
+
 /* Cocoa's origin is the bottom-left of the main screen; ours is the top-left */
 static double m_main_h(void) {
     id screens = mo0(mc_cls("NSScreen"), "screens");
@@ -13239,6 +14334,11 @@ static int64_t be_screens(int64_t* out, int64_t cap) { (void)out; (void)cap; ret
 static bool be_geometry(int idx, int64_t out[5]) { (void)idx; (void)out; return false; }
 static bool be_place(int idx, int64_t x, int64_t y, int64_t w, int64_t h, bool maximized) { (void)idx; (void)x; (void)y; (void)w; (void)h; (void)maximized; return false; }
 static int be_scale(void) { return 100; }
+static void be_pointer_apply(void) {}
+static bool be_image_set(const uint8_t* rgba, int w, int h) { (void)rgba; (void)w; (void)h; return false; }
+static uint8_t* be_image_get(int* w, int* h) { (void)w; (void)h; return NULL; }
+static bool be_files_set(const char* list) { (void)list; return false; }
+static char* be_files_get(void) { return NULL; }
 #endif
 #endif
 

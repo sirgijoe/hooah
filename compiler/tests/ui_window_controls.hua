@@ -1,0 +1,169 @@
+// ui_window_controls.hua: refusing a close, display scale events, cursor shape, pointer grab, relative motion, and images and
+// files on the clipboard, all on the fake window (ui.fake). The real windows: compiler/tests/ui_real.
+use ui
+
+rule _fake() ui.Ui
+    ui.fake([0, 0, 1920, 1040])
+end
+
+// without ask_close a close just happens: the main window says quit, a second one w<id>:close
+rule _close_plain() Text
+    u = _fake()
+    id = u.win_open("a", 100, 100)
+    defer u.win_close(id)
+    u.fake_close(id)
+    e1 = u.step(0)
+    gone = not u.target(id)
+    u.fake_close(0)
+    f"{e1}|{gone}|{u.step(0)}"
+end
+
+>> _close_plain() == "w1:close|true|quit"
+
+// with ask_close the window stays until the program closes it
+rule _close_refused() Text
+    u = _fake()
+    u.ask_close(true)
+    id = u.win_open("a", 100, 100)
+    defer u.win_close(id)
+    u.fake_close(id)
+    e1 = u.step(0)
+    stays = u.target(id)
+    _ = u.target(0)
+    u.fake_close(0)
+    e2 = u.step(0)
+    e3 = u.step(0)
+    u.win_close(id)
+    gone = not u.target(id)
+    u.close()
+    f"{e1}|{stays}|{e2}|[{e3}]|{gone}|{u.step(0)}"
+end
+
+>> _close_refused() == "w1:close_request|true|close_request|[]|true|quit"
+
+// closing the main window takes the second ones with it; ask_close(false) goes back
+rule _close_all() Text
+    u = _fake()
+    u.ask_close(true)
+    u.ask_close(false)
+    id = u.win_open("a", 100, 100)
+    defer u.win_close(id)
+    u.fake_close(0)
+    u.fake_close(7)
+    e1 = u.step(0)
+    e2 = u.step(0)
+    f"{e1}|[{e2}]|{u.target(id)}"
+end
+
+>> _close_all() == "quit|[]|false"
+
+// a screen's DPI becomes the percent of scale:, sent only to a resizable window and only when it changes
+rule _scale() Text
+    u = _fake()
+    u.fake_dpi(144)
+    e0 = u.step(0)
+    u.resizable()
+    u.fake_dpi(120)
+    u.fake_dpi(120)
+    u.fake_dpi(168)
+    u.fake_dpi(96)
+    e1 = u.step(0)
+    e2 = u.step(0)
+    e3 = u.step(0)
+    f"[{e0}]|{e1}|{e2}|{e3}|[{u.step(0)}]"
+end
+
+>> _scale() == "[]|scale:125|scale:175|scale:100|[]"
+
+rule _pointer() Text
+    u = _fake()
+    a = u.fake_pointer()
+    ok = u.cursor("hand")
+    bad = u.cursor("banana")
+    b = u.fake_pointer()
+    _ = u.grab(true)
+    _ = u.relative(true)
+    c = u.fake_pointer()
+    u.fake_event("rel:3,-2")
+    e = u.step(0)
+    _ = u.relative(false)
+    _ = u.grab(false)
+    _ = u.cursor("none")
+    f"{a}|{ok}|{bad}|{b}|{c}|{e}|{u.fake_pointer()}"
+end
+
+>> _pointer() == "arrow|true|false|hand|hand,grab,relative|rel:3,-2|none"
+>> _fake().fake_pointer() == "arrow"
+
+rule _shapes() Int
+    u = _fake()
+    n = 0
+    each s from ["arrow", "text", "hand", "cross", "wait", "move", "size_h", "size_v", "no", "none"]
+        if u.cursor(s) and u.fake_pointer() == s
+            n += 1
+        end
+    end
+    n
+end
+
+>> _shapes() == 10
+
+rule _rgba() Bytes
+    Bytes([255, 0, 0, 255, 0, 255, 0, 128]).or(Bytes(""))
+end
+
+rule _image() Text
+    u = _fake()
+    none = u.clip_get_image() == Absent
+    ok = u.clip_set_image(2, 1, _rgba())
+    text = u.clip_get() == Absent
+    got = u.clip_get_image().or(Bytes(""))
+    size = u.clip_image_size()
+    same = got == _rgba()
+    _ = u.clip_set("x")
+    gone = u.clip_get_image() == Absent
+    f"{none}|{ok}|{text}|{same}|{size.join("x")}|{gone}|{u.clip_image_size().len}"
+end
+
+>> _image() == "true|true|true|true|2x1|true|0"
+
+// a wrong size is refused and the clipboard keeps what it had
+rule _image_bad() Text
+    u = _fake()
+    _ = u.clip_set("keep")
+    a = u.clip_set_image(2, 2, _rgba())
+    b = u.clip_set_image(0, 1, _rgba())
+    c = u.clip_set_image(-1, -1, _rgba())
+    f"{a}|{b}|{c}|{u.clip_get().or("")}"
+end
+
+>> _image_bad() == "false|false|false|keep"
+
+rule _files() Text
+    u = _fake()
+    empty = u.clip_get_files().or(["?"]).len
+    ok = u.clip_set_files(["/tmp/a b.txt", "C:\\x\\café.png"])
+    text = u.clip_get() == Absent
+    got = u.clip_get_files().or([Text]())
+    rel = u.clip_set_files(["a.txt"])
+    none = u.clip_set_files([Text]())
+    kept = u.clip_get_files().or([Text]()).len
+    _ = u.clip_set("t")
+    after = u.clip_get_files().or(["?"]).len
+    f"{empty}|{ok}|{text}|{got.join(";")}|{rel}|{none}|{kept}|{after}"
+end
+
+>> _files() == "0|true|true|/tmp/a b.txt;C:\\x\\café.png|false|false|2|0"
+
+// a new fake starts clean
+rule _clean() Text
+    u = _fake()
+    u.ask_close(true)
+    _ = u.grab(true)
+    _ = u.clip_set_files(["/a"])
+    v = _fake()
+    v.fake_close(0)
+    f"{v.step(0)}|{v.fake_pointer()}|[{v.clip_get().or("absent")}]"
+end
+
+>> _clean() == "quit|arrow|[]"

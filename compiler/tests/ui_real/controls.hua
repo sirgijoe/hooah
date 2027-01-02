@@ -1,0 +1,75 @@
+// ui_real/controls.hua: a close the program refuses, the scale, the cursor, the pointer grab, relative motion, and pictures
+// and files on the clipboard, in a real X11 window. Driven by controls.c through run.sh. It prints one line per event.
+use ui
+
+rule _rgba(w Int, h Int) Bytes
+    px = [Int]()
+    each i from 0..w * h
+        px.add(i % 251)
+        px.add(i * 7 % 241)
+        px.add(i * 13 % 239)
+        px.add(255 - i % 5)
+    end
+    Bytes(px).or(Bytes(""))
+end
+
+>> _rgba(1, 1).len == 4
+
+rule _react(out io.Out, u ui.Ui, ev Text)
+    if ev == "key:h"
+        ok = u.cursor("hand")
+        out.print(f"cursor {ok}")
+    else if ev == "key:g"
+        ok = u.grab(true)
+        out.print(f"grab {ok}")
+    else if ev == "key:u"
+        ok = u.grab(false)
+        out.print(f"ungrab {ok}")
+    else if ev == "key:r"
+        ok = u.relative(true)
+        out.print(f"relative {ok}")
+    else if ev == "key:s"
+        ok = u.relative(false)
+        out.print(f"absolute {ok}")
+    else if ev == "key:i"
+        ok = u.clip_set_image(40, 30, _rgba(40, 30))
+        out.print(f"image set {ok}")
+    else if ev == "key:j"
+        got = u.clip_get_image().or(Bytes(""))
+        same = got == _rgba(40, 30)
+        out.print(f"image {u.clip_image_size().join("x")} same {same} text {u.clip_get().or("absent")}")
+    else if ev == "key:f"
+        ok = u.clip_set_files(["/tmp/a b.txt", "/tmp/café 100%.png"])
+        out.print(f"files set {ok}")
+    else if ev == "key:l"
+        got = u.clip_get_files().or(["absent"])
+        out.print(f"files [{got.join(";")}]")
+    else if ev == "key:q"
+        u.close()
+        out.print("closed")
+    end
+end
+
+rule main(sys)
+    u = sys.ui
+    u.resizable()
+    u.ask_close(true)
+    if not u.open("hua ui controls", 320, 200)
+        sys.out.print("open false")
+        return
+    end
+    u.clear(1056816)
+    u.present()
+    sys.out.print("open true")
+    running = true
+    while running
+        ev = u.step(40)
+        if ev == "quit"
+            sys.out.print("quit")
+            running = false
+        else if ev != "" and not ev.contains("keyup:") and not ev.starts_with("text:") and ev != "leave"
+            sys.out.print(ev)
+            _react(sys.out, u, ev)
+        end
+    end
+end

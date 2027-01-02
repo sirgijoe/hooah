@@ -47,6 +47,12 @@ if "$ROOT/hua.sh" build "$D/many_windows.hua" -o "$T/many" >"$T/build.out" 2>&1;
   printf 'opened 12\nids 12, chosen 12\nclosed false, last true\nagain true\nclip true true true\n' >"$T/many.want"
   cmp -s "$T/many.txt" "$T/many.want" || fail "many_windows.hua: $(cat "$T/many.txt")"
 else fail "many_windows.hua does not build: $(cat "$T/build.out")"; fi
+# a refused close, the scale, cursor, grab, relative motion, pictures and files (controls.c drives controls.hua)
+if "$CC" -O1 "$D/controls.c" -o "$T/controls_c" -lX11 >"$T/cc.out" 2>&1 && "$ROOT/hua.sh" build "$D/controls.hua" -o "$T/controls" >"$T/build.out" 2>&1; then
+  timeout 100 env DISPLAY=":$N" "$T/controls" >"$T/controls.txt" 2>&1 & APID=$!
+  timeout 90 env DISPLAY=":$N" "$T/controls_c" "$T/controls.txt" >"$T/controls.res" 2>&1 || fail "$(cat "$T/controls.res")"
+  kill "$APID" 2>/dev/null; wait "$APID" 2>/dev/null
+else fail "controls does not build: $(cat "$T/cc.out" "$T/build.out")"; fi
 # the real window, driven from outside
 timeout 120 env DISPLAY=":$N" "$T/app" >"$T/out.txt" 2>"$T/err.txt" &
 APID=$!

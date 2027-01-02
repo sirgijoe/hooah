@@ -58,6 +58,18 @@ rule _chunk_arg(chunk Text, arg Text) Text
     if key == "core_brief:s" or key == "core_notes:s"
         return "\"1\""
     end
+    if key == "ui:on"
+        return "true"
+    end
+    if key == "ui:shape"
+        return "\"hand\""
+    end
+    if key == "ui:paths"
+        return "[\"/a\"]"
+    end
+    if key == "ui:dpi"
+        return "96"
+    end
     if key == "result:default"
         return "0"
     end
@@ -691,7 +703,9 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
         "open", "clip_set", "place", "target", "clip_get", "fake_pixel",
         "mods", "win_open", "geometry", "screens", "fit", "step", "clear",
         "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event",
-        "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text", "control", "controls_done", "fake_controls", "ime_at", "fake_ime"
+        "fake_mods", "draw_text", "draw_image", "win_close", "copy", "text", "control", "controls_done", "fake_controls", "ime_at", "fake_ime",
+        "ask_close", "close", "fake_close", "fake_dpi", "cursor", "grab", "relative", "fake_pointer",
+        "clip_set_image", "clip_get_image", "clip_image_size", "clip_set_files", "clip_get_files"
     ]
     std_mods = [
         "base64", "hex", "path", "time", "rand", "json", "csv", "regex", "http",
@@ -818,7 +832,7 @@ rule _completeness_check(chk Text, b_mods [Text], b_meths [Text], out io.Out) In
         end
     end
 
-    out.print(f"Completeness check (checker dispatch vs fm --builtins): {disp_mods.len} module call(s) ({variant_ctors} variant ctors, 31 ui stubs), {disp_meths.len} method name(s), {missing.len} missing from builtin_signatures()")
+    out.print(f"Completeness check (checker dispatch vs fm --builtins): {disp_mods.len} module call(s) ({variant_ctors} variant ctors, 44 ui stubs), {disp_meths.len} method name(s), {missing.len} missing from builtin_signatures()")
     each ms from missing
         out.print(f"  FAIL MISSING BUILTIN: {ms}")
     end

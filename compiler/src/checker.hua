@@ -3283,6 +3283,19 @@ rule _builtin_sig(kind Text, name Text) Text
         "ui.control" => return "T,T,T,T,I,I,I,I"
         "ui.controls_done" => return "-"
         "ui.fake_controls" => return "-"
+        "ui.ask_close" => return "B"
+        "ui.close" => return "-"
+        "ui.fake_close" => return "I"
+        "ui.fake_dpi" => return "I"
+        "ui.cursor" => return "T"
+        "ui.grab" => return "B"
+        "ui.relative" => return "B"
+        "ui.fake_pointer" => return "-"
+        "ui.clip_set_image" => return "I,I,Y"
+        "ui.clip_get_image" => return "-"
+        "ui.clip_image_size" => return "-"
+        "ui.clip_set_files" => return "TL"
+        "ui.clip_get_files" => return "-"
         "mod:ui.fake" => return "IL"
         "signal.requested" => return "-"
         "signal.reason" => return "-"
@@ -7946,7 +7959,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt == "StdMod:ui" and mname == "text"
                         prog.errors.add(f"line {ln}: `ui.text` was removed; use `u.draw_text(x, y, px, fg, bg, bold, txt)` on `sys.ui` or a `ui.Ui` parameter")
                         ty = "?"
-                    else if bt == "StdMod:ui" and mname in ["open", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close", "control", "controls_done", "fake_controls", "ime_at", "fake_ime"]
+                    else if bt == "StdMod:ui" and mname in ["open", "clip_set", "place", "target", "clip_get", "fake_pixel", "mods", "win_open", "geometry", "screens", "fit", "step", "clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close", "control", "controls_done", "fake_controls", "ime_at", "fake_ime", "ask_close", "close", "fake_close", "fake_dpi", "cursor", "grab", "relative", "fake_pointer", "clip_set_image", "clip_get_image", "clip_image_size", "clip_set_files", "clip_get_files"]
                         prog.errors.add(f"line {ln}: `ui.{mname}` is not a module function; windows and drawing need the capability: call it on `sys.ui` in `main`, or on a `ui.Ui` parameter (`u.{mname}(...)`)")
                         ty = "?"
                     else if bt.starts_with("StdMod:") and _std_mod_fns(bt.after("StdMod:")).len > 0 and not (mname in _std_mod_fns(bt.after("StdMod:")))
@@ -8119,17 +8132,21 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                     else if bt == "ui.Ui" and mname == "text"
                         prog.errors.add(f"line {ln}: `ui.Ui` has no `.text(..)`; use `.draw_text(x, y, px, fg, bg, bold, txt)`")
                         ty = "Nothing"
-                    else if bt == "ui.Ui" and mname in ["open", "clip_set", "place", "target"]
+                    else if bt == "ui.Ui" and mname in ["open", "clip_set", "place", "target", "cursor", "grab", "relative", "clip_set_image", "clip_set_files"]
                         ty = "Bool"
                     else if bt == "ui.Ui" and mname == "clip_get"
                         ty = "Text?"
-                    else if bt == "ui.Ui" and mname == "step"
+                    else if bt == "ui.Ui" and mname in ["step", "fake_pointer"]
                         ty = "Text"
+                    else if bt == "ui.Ui" and mname == "clip_get_image"
+                        ty = "Bytes?"
+                    else if bt == "ui.Ui" and mname == "clip_get_files"
+                        ty = "[Text]?"
                     else if bt == "ui.Ui" and mname in ["text_width", "text_fit", "fake_pixel", "mods", "win_open"]
                         ty = "Int"
-                    else if bt == "ui.Ui" and mname in ["geometry", "screens", "fit", "font_metrics", "fake_ime"]
+                    else if bt == "ui.Ui" and mname in ["geometry", "screens", "fit", "font_metrics", "fake_ime", "clip_image_size"]
                         ty = "[Int]"
-                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close", "control", "controls_done", "ime_at"]
+                    else if bt == "ui.Ui" and mname in ["clear", "rect", "box", "glyph", "line", "clip", "unclip", "resizable", "present", "tick", "fake_event", "fake_mods", "draw_text", "draw_image", "win_close", "control", "controls_done", "ime_at", "ask_close", "close", "fake_close", "fake_dpi"]
                         ty = "Nothing"
                     else if bt == "ui.Ui" and mname == "fake_controls"
                         ty = "[Text]"
@@ -15184,6 +15201,19 @@ rule builtin_signatures() [Text]
         "`u.place(x, y, w, h, maximized)` -> `Bool`",
         "`u.win_open(title, w, h)` -> `Int`",
         "`u.win_close(id)` -> `Nothing`",
+        "`u.ask_close(on)` -> `Nothing`",
+        "`u.close()` -> `Nothing`",
+        "`u.fake_close(id)` -> `Nothing`",
+        "`u.fake_dpi(dpi)` -> `Nothing`",
+        "`u.cursor(shape)` -> `Bool`",
+        "`u.grab(on)` -> `Bool`",
+        "`u.relative(on)` -> `Bool`",
+        "`u.fake_pointer()` -> `Text`",
+        "`u.clip_set_image(w, h, pixels)` -> `Bool`",
+        "`u.clip_get_image()` -> `Bytes?`",
+        "`u.clip_image_size()` -> `[Int]`",
+        "`u.clip_set_files(paths)` -> `Bool`",
+        "`u.clip_get_files()` -> `[Text]?`",
         "`u.target(id)` -> `Bool`",
         "`u.mods()` -> `Int`",
         "`u.tick(ms)` -> `Nothing`",
