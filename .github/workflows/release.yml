@@ -1,0 +1,98 @@
+name: Release
+
+# Started by hand only. The result is a DRAFT release: a person checks it and publishes it.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the leading v, for example 3.0.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Package (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh tools/package.sh "$VERSION"
+
+      - name: Package test (Linux, macOS)
+        if: runner.os != 'Windows'
+        run: sh compiler/tests/package/run.sh
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:VERSION -notmatch '^[0-9A-Za-z][0-9A-Za-z._-]*$') { throw "bad version" }
+          cmd /c .\bootstrap.cmd
+          if ($LASTEXITCODE -ne 0) { throw "bootstrap.cmd failed" }
+          $name = "hooah-$env:VERSION-windows-x86_64"
+          $stage = Join-Path $env:RUNNER_TEMP $name
+          $files = git ls-files -- hua.cmd hua.ps1 compiler/runtime plugins docs/FM.md tools/toolchain.ps1 tools/toolchain.lib.ps1 tools/toolchain.pin LICENSE NOTICE README.md SECURITY.md
+          foreach ($f in $files + "hua.exe" + "bin/hua.exe") {
+            $to = Join-Path $stage $f
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+            Copy-Item -LiteralPath $f -Destination $to
+          }
+          New-Item -ItemType Directory -Force -Path build/release | Out-Null
+          Compress-Archive -LiteralPath $stage -DestinationPath "build/release/$name.zip"
+          $sum = (Get-FileHash -LiteralPath "build/release/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          Set-Content -LiteralPath build/release/hooah-windows-x86_64.sha256 -Value "$sum  $name.zip" -Encoding ascii
+
+      - name: Install the package and run a hello program (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:HOOAH_BASE_URL = ([Uri](Resolve-Path build/release).Path).AbsoluteUri
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP "home"
+          New-Item -ItemType Directory -Force -Path $env:USERPROFILE | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed" }
+          Set-Location $env:USERPROFILE
+          Set-Content -LiteralPath hello.hua -Encoding ascii -Value "rule main(sys)", "    sys.print(`"hello`")", "end"
+          $out = & "$env:USERPROFILE\.hooah\hua.exe" run hello.hua
+          if ($LASTEXITCODE -ne 0 -or $out -ne "hello") { throw "hello failed: $out" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hooah-${{ matrix.os }}
+          path: |
+            build/release/hooah-*.tar.gz
+            build/release/hooah-*.zip
+            build/release/hooah-*.sha256
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: gh release create "v$VERSION" release/* --draft --target "$GITHUB_SHA" --title "Hooah $VERSION" --notes ""
