@@ -16,6 +16,8 @@ longest() { awk '{ c++ } /^}/ { if (c > m) m = c; c = 0 } END { print m + 0 }' "
 { printf 'rule rows() [[Int]]\n    [\n'; items 30000 '"[" i ", " i + 1 ", " i + 2 "]"'; printf '    ]\nend\n\nrule main(sys)\n    t = rows()\n    sys.print(f"{t.len} {t[29999]}")\nend\n'; } >"$T/nested.hua"
 { printf 'rule codes() {Int}\n    {\n'; items 30000 'i * 3'; printf '    }\nend\n\nrule main(sys)\n    c = codes()\n    sys.print(f"{c.len} {89997 in c} {4 in c}")\nend\n'; } >"$T/set.hua"
 { printf 'data Row\n    id Int\n    name Text\nend\n\nrule rows() [Row]\n    [\n'; items 100000 '"Row(" i ", \"r" i "\")"'; printf '    ]\nend\n\nrule main(sys)\n    t = rows()\n    sys.print(f"{t.len} {t[99999]}")\nend\n'; } >"$T/records.hua"
+# every kind of literal in one row of the generated table: a negative Int, a Float, a Bool, a Text with a quote, a backslash and a line end
+{ printf 'data Mix\n    n Int\n    x Float\n    on Bool\n    name Text\nend\n\nrule mix() [Mix]\n    [\n'; awk 'BEGIN { for (i = 0; i < 2000; i++) printf "Mix(-%d, %d.25, %s, \"q\\\"%d\\\\\\n\"),\n", i, i, (i % 2 ? "false" : "true"), i }'; printf '    ]\nend\n\nrule main(sys)\n    t = mix()\n    m = t[1999]\n    sys.print(f"{t.len} {m.n} {m.x} {m.on} {t[1998].on} {m.name.len} {m.name.trim}")\nend\n'; } >"$T/mixed.hua"
 # the items read variables (an Int, a Float, a Text, a list), call rules, and one leaves the rule
 cat >"$T/vars.hua" <<'EOF'
 rule twice(n Int) Int
@@ -49,13 +51,16 @@ rule main(sys)
 end
 EOF
 want_const="100000 4999950000 77777"; want_map="100000 99999 0"; want_nested="30000 [29999, 30000, 30001]"; want_set="30000 true false"; want_records='100000 Row(id: 99999, name: "r99999")'
+want_mixed='2000 -1999 1999.25 false true 8 q"1999\'
 want_vars='9007 z,3,y,3,2!,!,2 0.25 3 3001!,!,6000 0.25 3,5,x,3 Fail("negative")'
-for p in const map nested set records vars; do
+for p in const map nested set records mixed vars; do
   for v in typed boxed checked; do
     case $v in typed) set -- ;; boxed) set -- HUA_TYPED=0 ;; *) set -- HUA_VERIFY=1 ;; esac
     n=$((n+1)); env "$@" bin/hua build "$T/$p.hua" "$T/$p.c" >"$T/o" 2>&1 || bad "$p, $v: $(head -c 300 "$T/o")"
     l=$(longest "$T/$p.c"); [ "$l" -lt 4000 ] || bad "$p, $v: a C function of $l lines"
   done
+  # items that differ only in their literals are rows of data, not a statement each
+  if [ $p != vars ]; then n=$((n+1)); bin/hua build "$T/$p.hua" "$T/$p.c" >/dev/null 2>&1; grep -q 'static const struct' "$T/$p.c" || bad "$p: no table of literals"; fi
   eval "want=\$want_$p"
   n=$((n+1)); timeout 300 sh hua.sh build "$T/$p.hua" -o "$T/$p" >"$T/o" 2>&1 || bad "$p does not build in 300 s: $(head -c 300 "$T/o")"
   got=$("$T/$p" 2>&1 | head -c 600); [ "$got" = "$want" ] || bad "$p: got $got, want $want"

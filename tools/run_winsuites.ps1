@@ -5,7 +5,7 @@
 # With HUA_STRICT_SKIPS set (the local pre-push check) a suite also fails when it says it left something out that GitHub's runner
 # tests, and a program that runner has and this PC lacks fails the run; tools\skips.txt lists both.
 # -Only a,b runs just those suites of the list and ends with a PARTIAL line, never PASS (tools/check_changed.sh uses it).
-# -j N runs up to N suites at once (default 1). Suites in $alone never share the machine: they watch the console or a window,
+# -j N runs up to N suites at once (default 1), the longest started first. Suites in $alone never share the machine: they watch the console or a window,
 # time something, or change the toolchain or build folder. They run afterwards, one at a time, in list order.
 param([Alias("j")][ValidateRange(1, 32)][int]$Jobs = 1, [string]$Only = "")
 $ErrorActionPreference = "Continue"
@@ -22,6 +22,9 @@ if ($Only) {
     if ($unknown.Count) { Write-Output "run_winsuites: not in the suite list: $($unknown -join ', ')"; exit 2 }
     $suites = @($suites | Where-Object { $pick -contains $_ })
 }
+# The longest start first, so none of them is the last to begin (times on GitHub's Windows runner, Jan 2027).
+$long = @("big_literals", "crypto_plugin", "stream_plugin", "os_plugins", "sqlite_plugin", "link_long_win", "mcp_confine", "l4", "win_names", "folder_test", "child_procs", "detached", "defer")
+$suites = @($long | Where-Object { $suites -contains $_ }) + @($suites | Where-Object { $long -notcontains $_ })
 $failed = 0; $gaps = @()
 # the first line in which a suite says it left something out and tools\skips.txt does not allow it (only with HUA_STRICT_SKIPS)
 $rules = @(); if ($env:HUA_STRICT_SKIPS) { $rules = @(Get-Content -LiteralPath (Join-Path $root "tools\skips.txt")) }

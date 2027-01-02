@@ -19,7 +19,7 @@
 # further Linux copy. It needs a few GB of memory and adds to the load.
 # The speed budgets are not timed when the systems run side by side (the load would fail them); -Serial times them.
 # -ListWindows prints the steps found in ci-windows.yml and stops (HUA_PREPUSH_WORKFLOW names another file; for the test).
-# Logs: build\prepush\. Exit 0 pass or partial pass, 1 fail, 2 not started.
+# Logs: build\prepush\ (the step lines and the result line also in summary.log). Exit 0 pass or partial pass, 1 fail, 2 not started.
 param(
     [string]$Mac = $env:HUA_PREPUSH_MAC,
     [string]$MacKeyAlias = $env:HUA_PREPUSH_MAC_KEYALIAS,
@@ -133,6 +133,7 @@ $full = (& git rev-parse HEAD)   # the commit under test, also if HEAD moves dur
 $dirty = @(& git status --porcelain 2>$null | Where-Object { $_ })
 $logs = Join-Path $root "build\prepush"; New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $bundle = Join-Path $logs "head.bundle"
+$summary = Join-Path $logs "summary.log"; Set-Content -LiteralPath $summary -Value "commit $full"
 & git bundle create $bundle HEAD 2>$null
 if ($LASTEXITCODE -ne 0) { Write-Output "PREPUSH: not started (git bundle failed)"; exit 2 }
 & git show "${full}:.github/workflows/ci-windows.yml" | Set-Content -Encoding UTF8 -LiteralPath (Join-Path $logs "ci-windows.yml")   # as committed
@@ -143,7 +144,9 @@ $results = @()   # each: name, ok, seconds
 $skips = @()
 function Add-Result($name, $ok, $secs, $note) {
     $script:results += , @($name, $ok, $secs)
-    Write-Output ("{0,-40} {1,-7} {2,5}s  {3}" -f $name, $(if ($ok) { "ok" } else { "FAILED" }), $secs, $note)
+    $text = "{0,-40} {1,-7} {2,5}s  {3}" -f $name, $(if ($ok) { "ok" } else { "FAILED" }), $secs, $note
+    Add-Content -LiteralPath $summary -Value $text
+    Write-Output $text
 }
 # rd, not Remove-Item: PowerShell 5.1 stops at a reparse point of an unknown kind (a test makes one) and leaves the whole copy.
 function Remove-Copy($path) {
@@ -427,7 +430,7 @@ foreach ($s in ($skips | Sort-Object -Unique)) { Write-Output "SKIPPED $s" }
 $bad = @($results | Where-Object { -not $_[1] } | ForEach-Object { $_[0] })
 $secs = [int]$total.Elapsed.TotalSeconds
 $tail = "$($notRun -join '; '); $($skips.Count) skip line(s); ${secs}s"
-if ($results.Count -eq 0) { Write-Output "PREPUSH: FAIL (nothing ran); $tail"; exit 1 }
+if ($results.Count -eq 0) { $line = "PREPUSH: FAIL (nothing ran); $tail"; Add-Content -LiteralPath $summary -Value $line; Write-Output $line; exit 1 }
 # Copies are kept after a failure, to look at build\gate.log or build\winsuites.log in them (Windows: %TEMP%\hua-prepush-win<tag>\<job>).
 if (-not $bad.Count) {
     Remove-Item -LiteralPath $bundle -Force -ErrorAction SilentlyContinue
@@ -436,11 +439,12 @@ if (-not $bad.Count) {
     if ($sanJob) { & wsl.exe -- bash -c "rm -rf ~/hooah-sanitize$Tag" }
     if ($doMac) { $sshArgs = @("-o", "BatchMode=yes"); if ($MacKeyAlias) { $sshArgs += @("-o", "HostKeyAlias=$MacKeyAlias") }; & ssh @sshArgs $Mac "cd $MacDir && rm -rf prepush$Tag prepush-slow$Tag mac$Tag.bundle mac$Tag.sh mac-slow$Tag.bundle mac-slow$Tag.sh" }
 }
-if ($bad.Count) { Write-Output "PREPUSH: FAIL at $head ($($bad.Count) of $($results.Count): $($bad -join ', ')); $tail"; exit 1 }
+if ($bad.Count) { $line = "PREPUSH: FAIL at $head ($($bad.Count) of $($results.Count): $($bad -join ', ')); $tail"; Add-Content -LiteralPath $summary -Value $line; Write-Output $line; exit 1 }
 Write-Output "commit $full"
 if ($winSeconds) { Write-Output "Windows ${winSeconds}s (Linux and Mac times are on their gate lines); logs: $logs" } else { Write-Output "logs: $logs" }
 $partial = @($notRun | Where-Object { $_ -match 'NOT run' }).Count -gt 0
 $line = "PREPUSH: $(if ($partial) { 'PARTIAL PASS' } else { 'PASS' }) at $head ($($results.Count) checks); $tail"
+Add-Content -LiteralPath $summary -Value $line
 Write-Output $line
 # a full pass is recorded under its commit, so the push hook does not run the same check again
 if (-not $partial) {

@@ -51,19 +51,30 @@ for typed in 1 0; do
   # our program is killed: what start, start_rw and run_args started ends within 2 s, with its group; the detached one and what a
   # program that had ended by itself left behind go on; nothing of ours keeps the output of the killed one open
   if command -v python3 >/dev/null 2>&1; then
-    for how in start run_args shell left; do for by in KILL TERM HUP INT tty; do
-      case "$how:$by" in start:*|run_args:KILL|run_args:tty|shell:KILL|left:KILL) ;; *) continue ;; esac
-      tag="$T/$typed-$how-$by"
-      python3 "$D/parent.py" "$by" "$X" parent "$how" "$X" "$tag" >"$T/o" 2>&1
-      has "$T/o" 'its output ended in time' "$how, $by"
-      sleep 5
-      yes "$(count "$tag-deep")" 0 "$how, $by: children left"
-      yes "$(count "parent $how $X $tag")" 0 "$how, $by: the watcher"
-      yes "$(count "late 30000 $tag-detached")" 1 "$how, $by: the detached program"
+    cases='start:KILL start:TERM start:HUP start:INT start:tty run_args:KILL run_args:tty shell:KILL left:KILL'
+    # every case runs at once (each has its own tag and files) and waits as long as before; the checks follow, in this order
+    for c in $cases; do
+      how=${c%:*}; by=${c#*:}; tag="$T/$typed-$how-$by"
+      (
+        python3 "$D/parent.py" "$by" "$X" parent "$how" "$X" "$tag" >"$tag.o" 2>&1
+        sleep 5
+        count "$tag-deep" >"$tag.deep"
+        count "parent $how $X $tag" >"$tag.watcher"
+        count "late 30000 $tag-detached" >"$tag.detached"
+        [ "$how" = left ] && count "$tag-left" >"$tag.left"
+        for p in $(pgrep -f "$tag"); do kill -9 "$p" 2>/dev/null; done
+      ) &
+    done
+    wait
+    for c in $cases; do
+      how=${c%:*}; by=${c#*:}; tag="$T/$typed-$how-$by"
+      has "$tag.o" 'its output ended in time' "$how, $by"
+      yes "$(cat "$tag.deep")" 0 "$how, $by: children left"
+      yes "$(cat "$tag.watcher")" 0 "$how, $by: the watcher"
+      yes "$(cat "$tag.detached")" 1 "$how, $by: the detached program"
       # sh -c and the sleep it waits for; some shells become the sleep and lose the tag
-      [ "$how" = left ] && { n=$((n+1)); [ "$(count "$tag-left")" -ge 1 ] || bad "what a program that had ended left behind is gone"; }
-      for p in $(pgrep -f "$tag"); do kill -9 "$p" 2>/dev/null; done
-    done; done
+      [ "$how" = left ] && { n=$((n+1)); [ "$(cat "$tag.left")" -ge 1 ] || bad "what a program that had ended left behind is gone"; }
+    done
   else echo "SKIP detached: no python3, so nothing was killed from outside"; fi
 done
 [ $fail -eq 0 ] && echo "PASS detached ($n checks)"

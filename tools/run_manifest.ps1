@@ -40,15 +40,19 @@ function Invoke-Fixture($e) {
     $env:HUA_PLUGIN_ROOT = Join-Path (Join-Path (Get-Location).Path $fdir) "shipped"
     if (($f -replace "\\", "/") -like "compiler/tests/native_plugin/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/sqlite_plugin/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/secrets_plugin/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/crypto_plugin/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/os_plugins/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/win_names/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/batch2/*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/rv_faults/native_*.hua" -or ($f -replace "\\", "/") -like "compiler/tests/m3_pinning_win/*.hua" -or $fdir -like "plugins/*" -or $fdir -like "examples/*") { $env:HUA_PLUGIN_ROOT = Join-Path (Get-Location).Path "plugins" }   # Hooah's own plugins are tested against the real shipped set
     $errFile = Join-Path $env:TEMP "manifest_err_$PID.txt"
-    $out = & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>&1"
-    $rc = $LASTEXITCODE
     $stderrHasWant = $true
-    if ($e.Want -ne "" -and ($e.Class -eq "reject" -or $e.Class -eq "rejectbuild")) {   # the text must be on stderr, so the diagnostic is rerun with stderr alone
-        & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>`"$errFile`" >nul" | Out-Null
+    if ($e.Want -ne "" -and ($e.Class -eq "reject" -or $e.Class -eq "rejectbuild")) {   # the text must be on stderr: one run, with stderr kept apart
+        $out = @(& cmd /c "`"$Hua`" $verb `"$f`"$extra 2>`"$errFile`"")
+        $rc = $LASTEXITCODE
         $errText = [string](Get-Content -Raw -LiteralPath $errFile -ErrorAction SilentlyContinue)
         if ($null -eq $errText) { $errText = "" }
         $stderrHasWant = $errText.Contains($e.Want)
+        $out += @($errText -split "\r?\n" | Where-Object { $_ -ne "" })   # for the "no diagnostic" test and the lines shown on a failure
         Remove-Item -LiteralPath $errFile -ErrorAction SilentlyContinue
+    }
+    else {
+        $out = & cmd /c "`"$Hua`" $verb `"$f`"$extra 2>&1"
+        $rc = $LASTEXITCODE
     }
     $ok = switch ($e.Class) {
         "pass"   { $rc -eq 0 -and ($e.Want -eq "" -or ([string]($out | Out-String)).Contains($e.Want)) }

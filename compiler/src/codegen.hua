@@ -1666,9 +1666,83 @@ rule _lit_fns(m ast.LoadedModule, mods {Text: ast.ProgramAst}, id Int, wide [Tex
         head = f"HUA_PART void {_lit_fn(m.name, id, k)}({ps.join(", ")})"
         ctx = EmitCtx(m.name, m.prog, mods, part.names, false, "Nothing", {Int: Text}(), [[Text]()], [Int](), [Text](), {Text}(), {Text}(), {Text}(), {Text}(), "", typed, {Text: Text}(), {Int: Text}(), false, false, false, "", verify, {Text: Text}(), m.prog.exprs[id].line, "", {Text: Text}(), 1)
         pre.add(head + ";\n")
-        code.add(f"{head} {{\n{_lit_adds(ctx, id, part, "_l", "    ", false)}}}\n\n")
+        body = _lit_table(ctx, id, part, "_l", "    ")
+        if body == ""
+            body = _lit_adds(ctx, id, part, "_l", "    ", false)
+        end
+        code.add(f"{head} {{\n{body}}}\n\n")
     end
     LitFns(pre.join(""), code.join(""))
+end
+
+// A part that reads no variable, whose items differ only in their literals, is a table of those literals and one loop: a C compiler needs
+// minutes for 100,000 statements and almost nothing for as many rows of data.
+TABLE_ITEMS = 16
+
+data LitLeaf
+    id Int
+    ty Text
+    box Text
+    val Text
+end
+
+rule _lit_leaves(prog ast.ProgramAst, id Int, found [LitLeaf]) [LitLeaf]
+    when prog.exprs[id].kind
+        ast.EInt(v) =>
+            n = f"{v}LL"
+            if v == "-9223372036854775808"
+                n = "(-9223372036854775807LL - 1)"
+            end
+            found.add(LitLeaf(id, "int64_t", "hua_int", n))
+        ast.EFloat(v) => found.add(LitLeaf(id, "double", "hua_float", v))
+        ast.EBool(b) => found.add(LitLeaf(id, "bool", "hua_bool", f"{b}"))
+        ast.EStr(s) =>
+            if s.len <= BIG_LIT
+                found.add(LitLeaf(id, "const char*", "hua_text_lit", f"\"{_esc_c(s)}\""))
+            end
+        _ =>
+            each k from _all_kids(prog, id)
+                found = _lit_leaves(prog, k, found)
+            end
+    end
+    found
+end
+
+// "" when the items are not alike. Each is written with its literals read from the row; one loop stands for all only if that gives the same C.
+rule _lit_table(ctx EmitCtx, id Int, part LitPart, dst Text, indent Text) Text
+    if part.names.len > 0 or part.hi - part.lo < TABLE_ITEMS
+        return ""
+    end
+    body = ""
+    fields = ""
+    rows = [Text]()
+    each i from part.lo..part.hi
+        leaves = [LitLeaf]()
+        each e from _lit_item(ctx.prog, id, i)
+            leaves = _lit_leaves(ctx.prog, e, leaves)
+        end
+        if leaves.len == 0
+            return ""
+        end
+        one = ctx
+        cols = [Text]()
+        vals = [Text]()
+        each j from 0..leaves.len
+            one.hoisted[leaves[j].id] = f"{leaves[j].box}(_d[_i].c{j})"
+            cols.add(f"{leaves[j].ty} c{j};")
+            vals.add(leaves[j].val)
+        end
+        text = _lit_adds(one, id, LitPart(true, i, i + 1, part.names), dst, indent + "    ", false)
+        if i == part.lo
+            body = text
+            fields = cols.join(" ")
+        else if text != body or cols.join(" ") != fields
+            return ""
+        end
+        rows.add(f"{indent}    {{{vals.join(", ")}}},\n")
+    end
+    table = f"{indent}static const struct {{ {fields} }} _d[] = {{\n{rows.join("")}{indent}}};\n"
+    f"{table}{indent}for (size_t _i = 0; _i < sizeof _d / sizeof _d[0]; _i++) {{\n{body}{indent}}}\n"
 end
 
 rule _has_hoistable(ctx EmitCtx, id Int) Bool

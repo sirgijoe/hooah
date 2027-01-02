@@ -93,6 +93,32 @@ rule _verdict(row Row, code Int, out Text) Text
     ws.join("\n")
 end
 
+// How many files are checked at once.
+JOBS = 8
+
+data Job
+    at Int
+    slot Int
+    id Int
+    since Int
+    out Text
+end
+
+// The lowest number no running check holds: its output file is free.
+>> _free_slot([Job(0, 0, 1, 0, ""), Job(1, 2, 2, 0, "")]) == 1
+rule _free_slot(running [Job]) Int
+    k = 0
+    while running.any(j => j.slot == k)
+        k += 1
+    end
+    k
+end
+
+// The caller closes it when it has ended; a return with checks still running ends the program, which kills them.
+rule _start_check(r proc.Runner, hua_bin Text, f Text, slot Int) Int
+    r.start(hua_bin, ["check", f, f"build/repo_check_tmp{slot}.c"], "")
+end
+
 rule main(sys) fails Text
     hua_bin = "bin/hua"
     if sys.files.exists("bin/hua.exe")
@@ -113,6 +139,7 @@ rule main(sys) fails Text
     failed = 0
     parts = 0
     rejects = 0
+    files = [Text]()
     each raw_ln from ls.stdout.lines
         f = raw_ln.trim.replace("\\", "/")
         if f == ""
@@ -127,16 +154,60 @@ rule main(sys) fails Text
             excluded += 1
             continue
         end
-        runner = sys.proc.with_env({"HUA_PLUGIN_ROOT": f"{root}/{_plugin_root(f)}"})
-        res = runner.run_args(hua_bin, ["check", f, "build/repo_check_tmp.c"], 30000).or_err(f"failed to run {hua_bin} check {f}")?
-        checked += 1
-        if res.code != 0 and row.class == "support"
-            parts += 1
+        files.add(f)
+    end
+    // JOBS checks at a time, each with its own output file; the failures are printed afterwards, in the order of the files
+    whys = [Text]()
+    each _ from files
+        whys.add("")
+    end
+    running = [Job]()
+    next = 0
+    while next < files.len or running.len > 0
+        while next < files.len and running.len < JOBS
+            slot = _free_slot(running)
+            runner = sys.proc.with_env({"HUA_PLUGIN_ROOT": f"{root}/{_plugin_root(files[next])}"})
+            id = _start_check(runner, hua_bin, files[next], slot)
+            if sys.proc.state(id) != "running" and not sys.proc.state(id).starts_with("done:")
+                return Fail(f"failed to run {hua_bin} check {files[next]}: {sys.proc.state(id)}")
+            end
+            running.add(Job(next, slot, id, sys.clock.mono_ms(), ""))
+            next += 1
         end
-        why = _verdict(row, res.code, res.stderr + res.stdout)
-        if why != ""
+        left = [Job]()
+        each job from running
+            j = job
+            state = sys.proc.state(j.id)
+            j.out += sys.proc.poll(j.id)   // after the state: a program that has ended gives all that is left
+            f = files[j.at]
+            if state == "running"
+                if sys.clock.mono_ms() - j.since > 30000
+                    return Fail(f"failed to run {hua_bin} check {f}: timed out")
+                end
+                left.add(j)
+                continue
+            end
+            if not state.starts_with("done:")
+                return Fail(f"failed to run {hua_bin} check {f}: {state}")
+            end
+            sys.proc.close(j.id)
+            code = Int(state.replace("done:", "")).or(1)
+            row = rows.get(f).or(Row("", ""))
+            checked += 1
+            if code != 0 and row.class == "support"
+                parts += 1
+            end
+            whys[j.at] = _verdict(row, code, j.out)
+        end
+        if left.len == running.len
+            sys.clock.sleep(2)
+        end
+        running = left
+    end
+    each k from 0..files.len
+        if whys[k] != ""
             failed += 1
-            sys.warn(f"FAIL: {f}: {why}")
+            sys.warn(f"FAIL: {files[k]}: {whys[k]}")
         end
     end
     sys.print(f"repo_hua_check --strict: {checked} checked ({parts} parts of a fixture, no program by themselves), {rejects} reject fixtures and {excluded} listed files left out, {failed} failed")

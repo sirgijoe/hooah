@@ -34,24 +34,6 @@ $Gen1C = Join-Path $WorkDir "gen1.c"
 $Gen1Exe = Join-Path $WorkDir "hua_gen1.exe"
 $Gen2C = Join-Path $WorkDir "gen2.c"
 
-# Stage 0 is built from the committed seed (compiler\bootstrap\hua.c), like bootstrap.sh does, so a compiler change never depends on the installed bin\hua.exe being current.
-$SeedLine = "${EnvCmd}cl /nologo /W3 /O2 /std:c11 /I `"$RtDir`" `"$SeedC`" `"$RtDir\hua_rt.c`" /Fe:`"$SeedExe`" /Fo:`"$WorkDir\\`" /link /STACK:268435456"
-cmd /c $SeedLine
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-& $SeedExe build $EntryHua $Gen1C
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-$CmdLine = "${EnvCmd}cl /nologo /W3 /O2 /std:c11 /I `"$RtDir`" `"$Gen1C`" `"$RtDir\hua_rt.c`" /Fe:`"$Gen1Exe`" /Fo:`"$WorkDir\\`" /link /STACK:268435456"
-cmd /c $CmdLine
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-& $Gen1Exe build $EntryHua $Gen2C
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-# UNTESTED-WIN: the second round below was written on Linux and has not run on Windows.
-# After a code generator change gen1.c (made by the old code generator) and gen2.c (made by the new one) legitimately differ.
-# That used to need a manual second pass; this script now does it: it builds gen2.c, runs it to make gen3.c, and the fixpoint is gen2.c == gen3.c.
 function Get-Sha256Hex([string]$Path) {
     $sha = [System.Security.Cryptography.SHA256]::Create()
     try {
@@ -63,6 +45,31 @@ function Get-Sha256Hex([string]$Path) {
     }
 }
 
+# Stage 0 is built from the committed seed (compiler\bootstrap\hua.c), like bootstrap.sh does, so a compiler change never depends on the installed bin\hua.exe being current.
+$SeedLine = "${EnvCmd}cl /nologo /W3 /O2 /std:c11 /I `"$RtDir`" `"$SeedC`" `"$RtDir\hua_rt.c`" /Fe:`"$SeedExe`" /Fo:`"$WorkDir\\`" /link /STACK:268435456"
+cmd /c $SeedLine
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+& $SeedExe build $EntryHua $Gen1C
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# When gen1.c is the seed byte for byte, compiling it would build the compiler just built from the seed: copy that one (as bootstrap.sh does).
+if ((Get-Sha256Hex $Gen1C) -eq (Get-Sha256Hex $SeedC)) {
+    Write-Host "gen1.c is identical to the C seed: reusing the compiler built from it"
+    Copy-Item -LiteralPath $SeedExe -Destination $Gen1Exe -Force
+}
+else {
+    $CmdLine = "${EnvCmd}cl /nologo /W3 /O2 /std:c11 /I `"$RtDir`" `"$Gen1C`" `"$RtDir\hua_rt.c`" /Fe:`"$Gen1Exe`" /Fo:`"$WorkDir\\`" /link /STACK:268435456"
+    cmd /c $CmdLine
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+& $Gen1Exe build $EntryHua $Gen2C
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# UNTESTED-WIN: the second round below was written on Linux and has not run on Windows.
+# After a code generator change gen1.c (made by the old code generator) and gen2.c (made by the new one) legitimately differ.
+# That used to need a manual second pass; this script now does it: it builds gen2.c, runs it to make gen3.c, and the fixpoint is gen2.c == gen3.c.
 $H2 = Get-Sha256Hex $Gen1C
 $H3 = Get-Sha256Hex $Gen2C
 Write-Host "gen1.c SHA256: $H2"

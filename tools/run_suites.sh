@@ -3,7 +3,7 @@
 # also after one has failed, and each gets one line: ok, SKIPPED or FAILED. tools/gate and the CI workflow both call this, so they
 # run one list.
 # Usage: sh tools/run_suites.sh [-j N] [-v|-q] [--allow-skip] [--log FILE] [--list] [group ...]      no group: every group
-#   -j N          run up to N suites at once (default 1); a suite marked `alone` runs after them, by itself
+#   -j N          run up to N suites at once (default 1), the longest started first; a suite marked `alone` runs after them, by itself
 #   -v            print the output of every suite, not only of the ones that fail
 #   -q            print no suite output, only the lines (the gate: the output is in its log)
 #   --allow-skip  a suite marked `must` that prints a line starting with SKIP is reported as SKIPPED and does not fail the run
@@ -81,7 +81,10 @@ t0=$(date +%s)
 sh "$1/$3/run.sh" >"$2/$3.log" 2>&1 </dev/null; rc=$?
 echo "$rc $(( $(date +%s) - t0 ))" >"$2/$3.res"
 END
-[ "$J" -gt 1 ] && [ -s "$OUT/.pool" ] && xargs -P "$J" -n 1 sh "$OUT/.one" "$DIR" "$OUT" <"$OUT/.pool"
+# The longest start first, so none of them is the last to begin (times on GitHub's Linux and Mac runners, Jan 2027). Lines stay in list order.
+printf '%s\n' sqlite_plugin tls_plugin dev_tools os_plugins audio_plugin image_plugin stream_plugin rv_faults plugin_threads recursion_cost >"$OUT/.long"
+{ grep -xF -f "$OUT/.pool" "$OUT/.long"; grep -vxF -f "$OUT/.long" "$OUT/.pool"; } >"$OUT/.order"
+[ "$J" -gt 1 ] && [ -s "$OUT/.order" ] && xargs -P "$J" -n 1 sh "$OUT/.one" "$DIR" "$OUT" <"$OUT/.order"
 while read -r flags name desc; do
   [ -f "$OUT/$name.res" ] || sh "$OUT/.one" "$DIR" "$OUT" "$name" </dev/null
   log="$OUT/$name.log"
