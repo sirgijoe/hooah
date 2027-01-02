@@ -1,0 +1,329 @@
+// Run with: HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/httpd/tests/deadline.hua
+// The deadlines of a whole request (`request_ms`) and of a whole answer (`reply_ms`), on a fake clock: nothing waits.
+// A real socket that does not read, against `step`: slow_reader.hua.
+use event
+use httpd
+use net
+use signal
+use stream
+use time
+
+// request_ms, reply_ms, max_conns
+rule lim(req Int, rep Int, conns Int) httpd.Limits
+    httpd.Limits(8192, 16384, 64, 1048576, 100, conns, 4096, req, rep)
+end
+
+>> httpd.default_limits().request_ms == 300000
+>> httpd.default_limits().reply_ms == 600000
+>> httpd.reason(408) == "Request Timeout"
+
+GET = "GET /hello HTTP/1.1\r\nHost: h\r\n\r\n"
+HELLO = "HTTP/1.1 200 OK|content-type: text/plain; charset=utf-8|content-length: 5|server: hooah-httpd||hello"
+LATE = "HTTP/1.1 408 Request Timeout|content-type: text/plain; charset=utf-8|content-length: 16|connection: close|server: hooah-httpd||request timeout\n"
+HEAD_PART = "GET /hello HTTP/1.1\r\nHo"
+BODY_PART = "POST /hello HTTP/1.1\r\nHost: h\r\nContent-Length: 9\r\n\r\nab"
+
+rule got(n net.Net, c Int) Text
+    out = Bytes("")
+    while true
+        b = n.read(c, 65536, 0).or(Bytes(""))
+        if b.is_empty
+            break
+        end
+        out = out.concat(b)
+    end
+    out.as_text.or("<binary>").replace("\r\n", "|")
+end
+
+rule closed(n net.Net, c Int) Bool
+    when n.read(c, 10, 0)
+        Pass(b) => b.is_empty
+        Fail(_) => false
+    end
+end
+
+rule client(n net.Net) Int
+    n.connect("srv.test:80", 0).or(0)
+end
+
+// ---- step and respond --------------------------------------------------------------------------------------
+
+data World
+    n net.Net
+    clock time.Clock
+    stop signal.Watch
+    srv httpd.Server
+end
+
+rule world(l httpd.Limits) World
+    n = net.fake()
+    clock = time.fake_clock(0)
+    id = n.listen("srv.test:80").or(0)
+    srv = httpd.new_server(id, clock, l)
+    World(n, clock, signal.fake(), srv)
+end
+
+// `k` turns, every job answered
+rule turns(w World, srv httpd.Server, k Int) httpd.Server
+    s = srv
+    each i from 0..k
+        st = httpd.step(w.n, s, w.stop, 0)
+        s = st.server
+        each job from st.jobs
+            s = httpd.respond(w.n, s, job, httpd.text_response(200, "hello"))
+        end
+    end
+    s
+end
+
+// `part` arrives, then one more byte 1 ms before the deadline, then the deadline passes
+rule trickle(part Text) Text
+    w = world(lim(1000, 1000, 10))
+    c = client(w.n)
+    _ = w.n.write(c, part)
+    s = turns(w, w.srv, 3)
+    w.clock.sleep(999)
+    _ = w.n.write(c, "x")
+    s = turns(w, s, 3)
+    early = f"[{got(w.n, c)}] {s.conns.len}"
+    w.clock.sleep(1)
+    s = turns(w, s, 1)
+    f"{early} {got(w.n, c) == LATE} {closed(w.n, c)} {s.conns.len}"
+end
+
+>> trickle(HEAD_PART) == "[] 1 true true 0"
+>> trickle(BODY_PART) == "[] 1 true true 0"
+>> trickle("G") == "[] 1 true true 0"
+
+// one that never sends is closed with no answer
+rule silent() Text
+    w = world(lim(1000, 1000, 10))
+    c = client(w.n)
+    s = turns(w, w.srv, 3)
+    w.clock.sleep(1000)
+    s = turns(w, s, 1)
+    f"[{got(w.n, c)}] {closed(w.n, c)} {s.conns.len}"
+end
+
+>> silent() == "[] true 0"
+
+// a request that is whole in time is served; the next one has its own time, from when the answer went out
+rule in_time() Text
+    w = world(lim(1000, 1000, 10))
+    c = client(w.n)
+    _ = w.n.write(c, HEAD_PART)
+    s = turns(w, w.srv, 3)
+    w.clock.sleep(999)
+    _ = w.n.write(c, "st: h\r\n\r\n")
+    s = turns(w, s, 2)
+    first = got(w.n, c) == HELLO
+    w.clock.sleep(999)
+    s = turns(w, s, 2)
+    kept = s.conns.len
+    _ = w.n.write(c, GET)
+    s = turns(w, s, 2)
+    f"{first} {kept} {got(w.n, c) == HELLO}"
+end
+
+>> in_time() == "true 1 true"
+
+// the time a handler takes with a job is not the client's
+rule held_job() Text
+    w = world(lim(1000, 1000, 10))
+    c = client(w.n)
+    _ = w.n.write(c, GET)
+    st = httpd.step(w.n, w.srv, w.stop, 0)
+    st = httpd.step(w.n, st.server, w.stop, 0)
+    job = st.jobs[0]
+    w.clock.sleep(5000)
+    st = httpd.step(w.n, st.server, w.stop, 0)
+    kept = st.server.conns.len
+    _ = httpd.respond(w.n, st.server, job, httpd.text_response(200, "hello"))
+    f"{kept} {got(w.n, c) == HELLO}"
+end
+
+>> held_job() == "1 true"
+
+// 0 turns a deadline off
+rule off(part Text) Text
+    w = world(lim(0, 0, 10))
+    c = client(w.n)
+    _ = w.n.write(c, part)
+    s = turns(w, w.srv, 3)
+    w.clock.sleep(100000000)
+    s = turns(w, s, 3)
+    f"[{got(w.n, c)}] {s.conns.len}"
+end
+
+>> off(HEAD_PART) == "[] 1"
+>> off(BODY_PART) == "[] 1"
+>> off("") == "[] 1"
+
+// slow clients fill all places but one: the fast one is served all along, and their places come free
+rule crowd() Text
+    w = world(lim(1000, 1000, 5))
+    slow = [Int]()
+    each i from 0..4
+        slow.add(client(w.n))
+    end
+    fast = client(w.n)
+    s = turns(w, w.srv, 2)
+    served = 0
+    each i from 0..4
+        each c from slow
+            _ = w.n.write(c, "a")
+        end
+        _ = w.n.write(fast, GET)
+        s = turns(w, s, 3)
+        if got(w.n, fast) == HELLO
+            served += 1
+        end
+        w.clock.sleep(300)
+    end
+    s = turns(w, s, 1)
+    late = 0
+    each c from slow
+        if got(w.n, c) == LATE and closed(w.n, c)
+            late += 1
+        end
+    end
+    newer = client(w.n)
+    s = turns(w, s, 2)
+    _ = w.n.write(newer, GET)
+    _ = turns(w, s, 3)
+    f"{served} {late} {got(w.n, newer) == HELLO}"
+end
+
+>> crowd() == "4 4 true"
+
+// ---- serve, turn and reply ---------------------------------------------------------------------------------
+
+// an answer over 1000 bytes is taken `each_time` bytes at a write: a client that reads slowly
+rule _slow_write(s stream.Stream, each_time Int, buf Bytes, ms Int) Int fails stream.Error
+    if buf.len <= 1000
+        return s.write_some(buf, ms)
+    end
+    if each_time == 0
+        return Pass(0)
+    end
+    s.write_some(buf[0..each_time], ms)
+end
+
+rule _slow_stream(s stream.Stream, each_time Int) stream.Stream
+    stream.Stream(s.id, (max, ms) => s.read(max, ms), (buf, ms) => _slow_write(s, each_time, buf, ms), () => s.close(), ev => s.watch(ev), ev => s.unwatch(ev))
+end
+
+rule _slow_accept(l stream.Listener, each_time Int, ms Int) stream.Stream fails stream.Error
+    s = l.accept(ms)?
+    Pass(_slow_stream(s, each_time))
+end
+
+rule slow_listener(l stream.Listener, each_time Int) stream.Listener
+    stream.Listener(l.id, ms => _slow_accept(l, each_time, ms), () => l.close(), ev => l.watch(ev), ev => l.unwatch(ev))
+end
+
+data Loop
+    n net.Net
+    ev event.Loop
+    clock time.Clock
+    svc httpd.Service
+end
+
+rule looped(l httpd.Limits, each_time Int) Loop
+    n = net.fake()
+    clock = time.fake_clock(0)
+    ev = event.fake(clock)
+    id = n.listen("srv.test:80").or(0)
+    lis = slow_listener(stream.listen_net(n, id), each_time)
+    svc = httpd.serve(ev, clock, lis, l)
+    Loop(n, ev, clock, svc)
+end
+
+rule answer(req httpd.Request) httpd.Response
+    if req.path == "/big"
+        return httpd.text_response(200, "0123456789".repeat(500))
+    end
+    httpd.text_response(200, "hello")
+end
+
+// turns for `ms` of the fake clock; `ev.next` moves it, by what `wait_ms` says
+rule spin(w Loop, svc httpd.Service, ms Int) httpd.Service
+    s = svc
+    until = w.clock.mono_ms() + ms
+    each i from 0..100000
+        left = until - w.clock.mono_ms()
+        if left <= 0
+            break
+        end
+        t = httpd.turn(s, w.ev.next(httpd.wait_ms(s, left)))
+        s = t.service
+        each job from t.jobs
+            s = httpd.reply(s, job, answer(job.req))
+        end
+    end
+    s
+end
+
+// with no limit of the caller's, `wait_ms` ends at the deadline, so a silent client does not outlive it
+rule served(part Text) Text
+    w = looped(lim(1000, 1000, 10), 0)
+    c = client(w.n)
+    _ = w.n.write(c, part)
+    s = spin(w, w.svc, 10)
+    waits = httpd.wait_ms(s, -1)
+    s = spin(w, s, 989)
+    early = f"{waits > 900 and waits <= 1000} [{got(w.n, c)}] {s.peers.len}"
+    s = spin(w, s, 11)
+    want = LATE
+    if part.is_empty
+        want = ""
+    end
+    f"{early} {got(w.n, c) == want} {closed(w.n, c)} {s.peers.len} {httpd.wait_ms(s, -1)}"
+end
+
+>> served(HEAD_PART) == "true [] 1 true true 0 -1"
+>> served(BODY_PART) == "true [] 1 true true 0 -1"
+>> served("") == "true [] 1 true true 0 -1"
+
+rule served_off() Text
+    w = looped(lim(0, 0, 10), 0)
+    c = client(w.n)
+    _ = w.n.write(c, HEAD_PART)
+    s = spin(w, w.svc, 10)
+    waits = httpd.wait_ms(s, -1)
+    w.clock.sleep(100000000)
+    s = spin(w, s, 10)
+    f"{waits} [{got(w.n, c)}] {s.peers.len}"
+end
+
+>> served_off() == "-1 [] 1"
+
+// a client that takes nothing, and one that takes a byte at a time, are dropped when `reply_ms` is up; another is served meanwhile
+rule slow_reader(each_time Int) Text
+    w = looped(lim(1000, 2000, 10), each_time)
+    c = client(w.n)
+    _ = w.n.write(c, "GET /big HTTP/1.1\r\nHost: h\r\n\r\n")
+    s = spin(w, w.svc, 100)
+    fast = client(w.n)
+    _ = w.n.write(fast, GET)
+    s = spin(w, s, 1800)
+    other = got(w.n, fast) == HELLO
+    kept = s.peers.len
+    s = spin(w, s, 200)
+    part = got(w.n, c).len
+    f"{other} {kept} {part < 5000} {closed(w.n, c)}"
+end
+
+>> slow_reader(0) == "true 1 true true"
+>> slow_reader(1) == "true 1 true true"
+
+// with no `reply_ms` the answer stays owed
+rule owed() Text
+    w = looped(lim(1000, 0, 10), 0)
+    c = client(w.n)
+    _ = w.n.write(c, "GET /big HTTP/1.1\r\nHost: h\r\n\r\n")
+    s = spin(w, w.svc, 100000)
+    f"{s.peers.len} {closed(w.n, c)}"
+end
+
+>> owed() == "1 false"

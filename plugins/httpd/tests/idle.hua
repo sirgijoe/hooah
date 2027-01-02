@@ -4,7 +4,7 @@ use httpd
 
 rule serve(n net.Net, clock time.Clock, stop signal.Watch, out io.Out) Nothing fails net.Error
     l = n.listen("127.0.0.1:0")?
-    srv = httpd.new_server(l, httpd.default_limits())
+    srv = httpd.new_server(l, clock, httpd.default_limits())
     c = n.connect(f"127.0.0.1:{n.local_port(l)}", 5000)?
     defer n.close(c)
     n.write(c, "GET / HTTP/1.1\r\nHost: x\r\n")?

@@ -60,6 +60,7 @@ n=$((n+1))
 if sh "$HS" build "$ROOT/plugins/httpd/tests/slow_reader.hua" -o "$T/slow_reader" >"$T/build.out" 2>&1; then
   timeout 60 "$T/slow_reader" >"$T/o" 2>&1
   has "$T/o" "asked 1, quick true, other true, whole true" "httpd and a client that does not read"
+  has "$T/o" "silent dropped true, unread dropped true" "httpd deadlines on real sockets"
 else bad "slow_reader.hua does not build: $(head -c 500 "$T/build.out")"; fi
 
 # ---- an argument or a variable that is not UTF-8 becomes text with replacement marks

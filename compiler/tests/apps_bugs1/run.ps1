@@ -78,6 +78,7 @@ $script:lines = @(& cmd /c "`"$Hua`" build `"$Root\plugins\httpd\tests\slow_read
 if ($LASTEXITCODE -ne 0) { Write-Output "FAIL apps_bugs1 (Windows): build slow_reader.hua: $($script:lines -join ' | ')"; $script:fail = 1 }
 RunIn $T "`"$T\slow_reader.exe`""
 Test-Line "asked 1, quick true, other true, whole true" "httpd and a client that does not read"
+Test-Line "silent dropped true, unread dropped true" "httpd deadlines on real sockets"
 
 # files.sync
 Build "sync_real"

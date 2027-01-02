@@ -169,8 +169,8 @@ rule pages(req httpd.Request) httpd.Response
     end
 end
 
-rule service(out io.Out, files fs.Files, ev event.Loop, lis stream.Listener) Int
-    svc = httpd.serve(ev, lis, httpd.Limits(8192, 16384, 64, 4000000, 100, 100, 16384))
+rule service(out io.Out, files fs.Files, clock time.Clock, ev event.Loop, lis stream.Listener) Int
+    svc = httpd.serve(ev, clock, lis, httpd.Limits(8192, 16384, 64, 4000000, 100, 100, 16384, 300000, 600000))
     count = 0
     held = [httpd.Job]()
     timer = 0
@@ -472,7 +472,7 @@ rule main(sys) fails Text
                 l3 = sys.local
                 id3 = l3.listen(a[2]).or_err("listen")?
                 out.print(f"at {a[2]}")
-                out.print(f"served {service(out, sys.files, sys.events, stream.listen_local(l3, id3))}")
+                out.print(f"served {service(out, sys.files, sys.clock, sys.events, stream.listen_local(l3, id3))}")
                 return Pass(Nothing)
             end
             id4 = n.listen("127.0.0.1:0").or_err("listen")?
@@ -481,7 +481,7 @@ rule main(sys) fails Text
             if a[1] == "tls"
                 lis4 = tls.listener(n, id4, _pem(certs.EC_CERT), _pem(certs.EC_KEY))
             end
-            out.print(f"served {service(out, sys.files, sys.events, lis4)}")
+            out.print(f"served {service(out, sys.files, sys.clock, sys.events, lis4)}")
         "get" =>
             s = open_to(n, sys.local, a[1], a[2])?
             out.print(_show(get(s, "/" + a[3])?))

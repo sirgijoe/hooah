@@ -8,7 +8,8 @@
     "net",
     "signal",
     "event",
-    "action"
+    "action",
+    "clock"
   ],
   "requires": [
     "url 0.1.0",
@@ -20,7 +21,7 @@
   "fm": "FM-httpd.md",
   "fake": "",
   "files": {
-    "httpd.hua": "sha256:1acf0bf175fb16e4de7822648cd80a1cec127070d9a7a0a28a714aac613f99e0",
-    "FM-httpd.md": "sha256:39e383e958aec79b045457ee81e9fde96b40a22bacffc3374ff4124b7959884c"
+    "httpd.hua": "sha256:ba11851de96200ac963adcfb848d4f601fef3207b25c40ab9c256fbe66bef28c",
+    "FM-httpd.md": "sha256:039df57b2af099129f4d61a21405cd7f09a3e89e2c23bfb5d5e70949c6293b3c"
   }
 }

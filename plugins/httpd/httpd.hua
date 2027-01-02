@@ -7,6 +7,7 @@
 // Pure parts (parse_request, render, dispatch, helpers) need no capability and are tested without sockets.
 use event
 use stream
+use time
 use url
 
 // ---- types ---------------------------------------------------------------------------------------------
@@ -44,6 +45,8 @@ data Limits
     max_requests Int
     max_conns Int
     read_size Int
+    request_ms Int
+    reply_ms Int
 end
 
 choice ParseError
@@ -83,6 +86,7 @@ data Conn
     out Bytes        // the part of an answer the client has not taken yet
     last Bool        // close once `out` has gone
     stalls Int       // turns in a row, while stopping, in which the client took nothing
+    since Int        // `mono_ms` when the server began to wait for a request, or to send this answer
 end
 
 data Server
@@ -90,6 +94,7 @@ data Server
     conns [Conn]
     limits Limits
     stopping Bool
+    clock time.Clock
 end
 
 data Job
@@ -126,11 +131,11 @@ _HEXD = "0123456789abcdef"
 // ---- limits --------------------------------------------------------------------------------------------
 
 // 8 KiB per line, 16 KiB for the whole head, 64 headers, 1 MiB body, 100 requests per connection,
-// 100 connections, reads of 16 KiB.
+// 100 connections, reads of 16 KiB, 5 minutes for a whole request, 10 for a whole answer (0: no deadline).
 >> default_limits().max_body == 1048576
 >> default_limits().max_conns < 128
 rule default_limits() Limits
-    Limits(8192, 16384, 64, 1048576, 100, 100, 16384)
+    Limits(8192, 16384, 64, 1048576, 100, 100, 16384, 300000, 600000)
 end
 
 // ---- errors --------------------------------------------------------------------------------------------
@@ -741,14 +746,14 @@ end
 // ---- the server loop -----------------------------------------------------------------------------------
 
 // A server on an existing listener id (`n.listen(addr)?`), with the given limits.
-rule new_server(listener Int, lim Limits) Server
-    Server(listener, [Conn](), lim, false)
+rule new_server(listener Int, clock time.Clock, lim Limits) Server
+    Server(listener, [Conn](), lim, false, clock)
 end
 
 // Listen on addr ("0.0.0.0:8080", port 0 picks one; see `port`) and make a server.
-rule start(n net.Net, addr Text, lim Limits) Server fails net.Error
+rule start(n net.Net, clock time.Clock, addr Text, lim Limits) Server fails net.Error
     id = n.listen(addr)?
-    Pass(new_server(id, lim))
+    Pass(new_server(id, clock, lim))
 end
 
 // The port the server listens on (0 when unknown or stopped).
@@ -765,6 +770,31 @@ rule _conn_index(conns [Conn], id Int) Int
         i += 1
     end
     -1
+end
+
+// ---- deadlines (`limit` 0: none)
+
+rule _late(since Int, limit Int, now Int) Bool
+    limit > 0 and now - since >= limit
+end
+
+// The shorter of a wait of `ms` (-1: no limit) and the time left of a deadline.
+rule _sooner(ms Int, since Int, limit Int, now Int) Int
+    if limit <= 0
+        return ms
+    end
+    left = since + limit - now
+    if left < 0
+        left = 0
+    end
+    if ms < 0 or left < ms
+        return left
+    end
+    ms
+end
+
+rule _timeout_bytes() Bytes
+    render(text_response(408, "request timeout\n"), "GET", false)
 end
 
 // Read what is ready on one idle connection, then try to parse one request from its buffer.
@@ -784,7 +814,7 @@ rule _conn_step(n net.Net, c Conn, readable Bool, lim Limits) _Step
                     n.close(c.id)
                     return _Step(c, false, Absent)
                 end
-                cur = Conn(c.id, c.buf.concat(chunk), c.served, false, false, Bytes(""), false, 0)
+                cur = Conn(c.id, c.buf.concat(chunk), c.served, false, false, Bytes(""), false, 0, c.since)
         end
     end
     if cur.buf.is_empty or cur.need_more
@@ -794,7 +824,7 @@ rule _conn_step(n net.Net, c Conn, readable Bool, lim Limits) _Step
                 n.close(cur.id)
                 return _Step(cur, false, Absent)
             end
-            return _Step(Conn(cur.id, cur.buf, cur.served, cur.pending, cur.need_more, cur.out, cur.last, stalls), true, Absent)
+            return _Step(Conn(cur.id, cur.buf, cur.served, cur.pending, cur.need_more, cur.out, cur.last, stalls, cur.since), true, Absent)
         end
         return _Step(cur, true, Absent)
     end
@@ -806,9 +836,9 @@ rule _conn_step(n net.Net, c Conn, readable Bool, lim Limits) _Step
             return _Step(cur, false, Absent)
         Pass(got) =>
             when got
-                NeedMore => return _Step(Conn(cur.id, cur.buf, cur.served, false, true, Bytes(""), false, 0), true, Absent)
+                NeedMore => return _Step(Conn(cur.id, cur.buf, cur.served, false, true, Bytes(""), false, 0, cur.since), true, Absent)
                 Got(req, used) =>
-                    nc = Conn(cur.id, cur.buf[used..cur.buf.len], cur.served + 1, true, false, Bytes(""), false, 0)
+                    nc = Conn(cur.id, cur.buf[used..cur.buf.len], cur.served + 1, true, false, Bytes(""), false, 0, cur.since)
                     return _Step(nc, true, Hold(Job(cur.id, req)))
             end
     end
@@ -816,7 +846,7 @@ end
 
 // Offer a connection what is still owed to it, without waiting: a client that does not read holds up no one else. While
 // stopping, a client that takes nothing for 250 turns (about 5 s) is dropped, so that `done` is reached.
-rule _flush(n net.Net, c Conn, stopping Bool) _Step
+rule _flush(n net.Net, c Conn, stopping Bool, now Int) _Step
     sent = 0
     when n.write_some(c.id, c.out, 0)
         Fail(e) =>
@@ -829,7 +859,7 @@ rule _flush(n net.Net, c Conn, stopping Bool) _Step
             n.close(c.id)
             return _Step(c, false, Absent)
         end
-        return _Step(Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0), true, Absent)
+        return _Step(Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0, now), true, Absent)
     end
     stalls = 0
     if stopping and sent == 0
@@ -839,7 +869,7 @@ rule _flush(n net.Net, c Conn, stopping Bool) _Step
         n.close(c.id)
         return _Step(c, false, Absent)
     end
-    _Step(Conn(c.id, c.buf, c.served, true, false, c.out[sent..c.out.len], c.last, stalls), true, Absent)
+    _Step(Conn(c.id, c.buf, c.served, true, false, c.out[sent..c.out.len], c.last, stalls, c.since), true, Absent)
 end
 
 // Whether any connection still has part of an answer to take.
@@ -863,13 +893,28 @@ rule _begin_stop(n net.Net, srv Server) Server
             n.close(c.id)
         end
     end
-    Server(srv.listener, kept, srv.limits, true)
+    Server(srv.listener, kept, srv.limits, true, srv.clock)
+end
+
+// The longest `step` may wait: `ms`, or less when a deadline ends before that.
+rule _step_wait(s Server, ms Int) Int
+    now = s.clock.mono_ms()
+    out = ms
+    each c from s.conns
+        if not c.out.is_empty
+            out = _sooner(out, c.since, s.limits.reply_ms, now)
+        else if not c.pending
+            out = _sooner(out, c.since, s.limits.request_ms, now)
+        end
+    end
+    out
 end
 
 // One turn of the loop: n.wait for up to ms on the listener and every idle connection, accept, read and parse.
 // Returns the new server and the requests that are complete (answer each with `respond`). When `stop.requested()`
 // the listener and idle connections close, answers still owed are sent with `connection: close`, and `done` becomes
-// true once no connection is left. Call it again until done.
+// true once no connection is left. Call it again until done. A connection past a deadline of `Limits` is closed, and
+// one that has sent part of a request is told 408 first.
 rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
     s = srv
     if stop.requested() and not s.stopping
@@ -899,7 +944,8 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
     if buffered
         wait_ms = 0
     end
-    ready = n.wait(ids, wait_ms).to_set
+    ready = n.wait(ids, _step_wait(s, wait_ms)).to_set
+    now = s.clock.mono_ms()
     conns = s.conns
     if not s.stopping and s.listener in ready
         k = 0
@@ -907,7 +953,7 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
             a = n.accept(s.listener, 0)
             when a
                 Fail(e) => break
-                Pass(cid) => conns.add(Conn(cid, Bytes(""), 0, false, false, Bytes(""), false, 0))
+                Pass(cid) => conns.add(Conn(cid, Bytes(""), 0, false, false, Bytes(""), false, 0, now))
             end
             k += 1
         end
@@ -926,8 +972,20 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
         st = _Step(c, true, Absent)
         if c.out.is_empty
             st = _conn_step(n, c, c.id in ready, s.limits)
+            // what has just arrived counts first: a request that is whole is served
+            if st.alive and not st.conn.pending and _late(c.since, s.limits.request_ms, now)
+                if not st.conn.buf.is_empty
+                    _ = n.write_some(c.id, _timeout_bytes(), 0)
+                end
+                n.close(c.id)
+                continue
+            end
         else
-            st = _flush(n, c, s.stopping)
+            st = _flush(n, c, s.stopping, now)
+            if st.alive and not st.conn.out.is_empty and _late(c.since, s.limits.reply_ms, now)
+                n.close(c.id)
+                continue
+            end
         end
         if st.alive
             kept.add(st.conn)
@@ -936,7 +994,7 @@ rule step(n net.Net, srv Server, stop signal.Watch, ms Int) Stepped
             jobs.add(st.job.or(Job(0, Request("", "", "", "", "", [Header](), Bytes("")))))
         end
     end
-    s = Server(s.listener, kept, s.limits, s.stopping)
+    s = Server(s.listener, kept, s.limits, s.stopping, s.clock)
     Stepped(s, jobs, s.stopping and kept.is_empty)
 end
 
@@ -963,16 +1021,16 @@ rule respond(n net.Net, srv Server, job Job, resp Response) Server
         if j != i
             kept.add(srv.conns[j])
         else if not failed and sent < wire.len
-            kept.add(Conn(c.id, c.buf, c.served, true, false, wire[sent..wire.len], not keep, 0))
+            kept.add(Conn(c.id, c.buf, c.served, true, false, wire[sent..wire.len], not keep, 0, srv.clock.mono_ms()))
         else if not failed and keep
-            kept.add(Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0))
+            kept.add(Conn(c.id, c.buf, c.served, false, false, Bytes(""), false, 0, srv.clock.mono_ms()))
         end
         j += 1
     end
     if failed or (not keep and sent >= wire.len)
         n.close(job.conn)
     end
-    Server(srv.listener, kept, srv.limits, srv.stopping)
+    Server(srv.listener, kept, srv.limits, srv.stopping, srv.clock)
 end
 
 // ---- the server over streams and an event loop ----------------------------------------------------------
@@ -992,6 +1050,7 @@ data _Peer
     out Bytes
     last Bool
     stalls Int
+    since Int
 end
 
 // Hold it in a variable and take the new one from every `turn`, `reply` and `stop`.
@@ -1001,6 +1060,7 @@ data Service
     peers [_Peer]
     limits Limits
     stopping Bool
+    clock time.Clock
 end
 
 data Turned
@@ -1016,24 +1076,31 @@ data _Seen
 end
 
 // A server on a listener that is open already. It watches it on `ev`, and closes it at `stop`.
-rule serve(ev event.Loop, lis stream.Listener, lim Limits) Service
+rule serve(ev event.Loop, clock time.Clock, lis stream.Listener, lim Limits) Service
     lis.watch(ev)
-    Service(ev, lis, [_Peer](), lim, false)
+    Service(ev, lis, [_Peer](), lim, false, clock)
 end
 
 // How long `ev.next` may wait: `ms`; at most 20 while a client has not taken all of its answer (no event says that it takes bytes again);
-// 0 when a request or more bytes are known to be waiting, or when the server has stopped and nothing is left to wait for.
+// 0 when a request or more bytes are known to be waiting, or when the server has stopped and nothing is left to wait for; never past
+// the next deadline.
 rule wait_ms(svc Service, ms Int) Int
     if svc.stopping and svc.peers.is_empty
         return 0
     end
+    now = svc.clock.mono_ms()
     out = ms
     each p from svc.peers
         if not p.pending and (p.more or (not p.buf.is_empty and not p.need_more))
             return 0
         end
-        if not p.out.is_empty and (ms < 0 or ms > 20)
-            out = 20
+        if not p.out.is_empty
+            if out < 0 or out > 20
+                out = 20
+            end
+            out = _sooner(out, p.since, svc.limits.reply_ms, now)
+        else if not p.pending
+            out = _sooner(out, p.since, svc.limits.request_ms, now)
         end
     end
     out
@@ -1047,7 +1114,7 @@ rule _more_peers(svc Service) [_Peer]
             Fail(_) => break
             Pass(s) =>
                 s.watch(svc.ev)
-                peers.add(_Peer(s, Bytes(""), 0, false, false, false, Bytes(""), false, 0))
+                peers.add(_Peer(s, Bytes(""), 0, false, false, false, Bytes(""), false, 0, svc.clock.mono_ms()))
         end
         k += 1
     end
@@ -1107,7 +1174,7 @@ rule _hear(ev event.Loop, p0 _Peer, readable Bool, lim Limits) _Seen
 end
 
 // Offers a client what is still owed to it, without waiting. While stopping, one that takes nothing for 250 turns is dropped.
-rule _offer(ev event.Loop, p0 _Peer, stopping Bool) _Seen
+rule _offer(ev event.Loop, p0 _Peer, stopping Bool, now Int) _Seen
     p = p0
     sent = 0
     when p.s.write_some(p.out, 0)
@@ -1125,6 +1192,7 @@ rule _offer(ev event.Loop, p0 _Peer, stopping Bool) _Seen
         end
         p.out = Bytes("")
         p.pending = false
+        p.since = now
         p.s.watch(ev)
         return _Seen(p, true, Absent)
     end
@@ -1141,22 +1209,44 @@ rule _offer(ev event.Loop, p0 _Peer, stopping Bool) _Seen
     _Seen(p, true, Absent)
 end
 
+// `seen`, or nothing of it when its deadline has passed.
+rule _in_time(seen _Seen, lim Limits, now Int) _Seen
+    p = seen.peer
+    if not seen.alive
+        return seen
+    end
+    if not p.out.is_empty
+        if not _late(p.since, lim.reply_ms, now)
+            return seen
+        end
+    else if p.pending or not _late(p.since, lim.request_ms, now)
+        return seen
+    else if not p.buf.is_empty
+        _ = p.s.write_some(_timeout_bytes(), 0)
+    end
+    p.s.close()
+    _Seen(p, false, Absent)
+end
+
 // One event of the loop, also one that is not the server's (it then only offers what is owed and looks at what has arrived already).
 // Accepts, reads and parses without waiting. Answer each of `jobs` with `reply`, now or later. `done`: stopped, and every answer is out.
+// A connection past a deadline is closed, as by `step`.
 rule turn(svc Service, e event.Event) Turned
     s = svc
     if not s.stopping and e == event.Net(s.lis.id)
         s.peers = _more_peers(s)
     end
+    now = s.clock.mono_ms()
     kept = [_Peer]()
     jobs = [Job]()
     each p from s.peers
         seen = _Seen(p, true, Absent)
         if not p.out.is_empty
-            seen = _offer(s.ev, p, s.stopping)
+            seen = _offer(s.ev, p, s.stopping, now)
         else if not p.pending
             seen = _hear(s.ev, p, p.more or e == event.Net(p.s.id), s.limits)
         end
+        seen = _in_time(seen, s.limits, now)
         if seen.alive
             kept.add(seen.peer)
         end
@@ -1195,9 +1285,11 @@ rule reply(svc Service, job Job, resp Response) Service
             p.out = wire[sent..wire.len]
             p.last = not keep
             p.stalls = 0
+            p.since = s.clock.mono_ms()
             kept.add(p)
         else if keep
             p.pending = false
+            p.since = s.clock.mono_ms()
             p.s.watch(s.ev)
             kept.add(p)
         else

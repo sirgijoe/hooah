@@ -31,7 +31,7 @@ rule world(lim httpd.Limits) World
     ev = event.fake(clock)
     id = n.listen("srv.test:80").or(0)
     lis = stream.listen_net(n, id)
-    svc = httpd.serve(ev, lis, lim)
+    svc = httpd.serve(ev, clock, lis, lim)
     World(n, ev, clock, svc, id)
 end
 
@@ -112,7 +112,7 @@ end
 rule by_step(raw Text, lim httpd.Limits) Text
     n = net.fake()
     id = n.listen("srv.test:80").or(0)
-    srv = httpd.new_server(id, lim)
+    srv = httpd.new_server(id, time.fake_clock(0), lim)
     stop = signal.fake()
     c = n.connect("srv.test:80", 0).or(0)
     _ = n.write(c, raw)
@@ -134,7 +134,7 @@ rule by_step(raw Text, lim httpd.Limits) Text
 end
 
 rule same(raw Text) Bool
-    small = httpd.Limits(200, 400, 8, 20, 3, 5, 16)
+    small = httpd.Limits(200, 400, 8, 20, 3, 5, 16, 300000, 600000)
     a = by_turn(raw, httpd.default_limits())
     b = by_turn(raw, small)
     a.starts_with("HTTP/1.1 ") and a == by_step(raw, httpd.default_limits()) and b == by_step(raw, small)
@@ -231,7 +231,7 @@ end
 
 >> crowd() == [false, false, true, true]
 rule crowd() [Bool]
-    w = world(httpd.Limits(200, 400, 8, 20, 3, 2, 16))
+    w = world(httpd.Limits(200, 400, 8, 20, 3, 2, 16, 300000, 600000))
     a = client(w)
     b = client(w)
     c = client(w)

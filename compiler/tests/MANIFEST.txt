@@ -1198,6 +1198,7 @@ pass	plugins/httpd/tests/server.hua	70 examples: 70 passed
 pass	plugins/httpd/tests/hostile.hua	39 examples: 39 passed
 pass	plugins/httpd/tests/use_httpd.hua	18 examples: 18 passed
 pass	plugins/httpd/tests/service.hua	33 examples: 33 passed
+pass	plugins/httpd/tests/deadline.hua	34 examples: 34 passed
 # idle.hua needs real sockets and is run by compiler/tests/l4; here it is only checked
 probe	plugins/httpd/tests/idle.hua
 probe	plugins/httpd/tests/slow_reader.hua

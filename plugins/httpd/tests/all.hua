@@ -9,7 +9,7 @@ end
 
 // small limits: line 40, head 100, 4 headers, body 20, 3 requests per connection, 3 connections
 rule small() httpd.Limits
-    httpd.Limits(40, 100, 4, 20, 3, 3, 64)
+    httpd.Limits(40, 100, 4, 20, 3, 3, 64, 300000, 600000)
 end
 
 rule sumb(raw Bytes, l httpd.Limits) Text

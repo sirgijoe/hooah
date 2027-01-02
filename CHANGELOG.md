@@ -30,6 +30,7 @@ All notable changes to Hooah are documented in this file.
 - `hua run` hands the program's output on byte for byte when started from `hua.cmd` or `hua.exe`.
 - On Windows, `hua test <folder>` says when there are no tests.
 - Corrected stale lines in the `httpd`, `smtp`, `unicode` and `websocket` plugin manuals.
+- **`httpd` (breaking):** a whole request has 5 minutes and a whole answer 10 (`Limits.request_ms`, `reply_ms`; 0 is off). `start`, `new_server` and `serve` take a clock, and the plugin needs `clock`.
 - `tools/run_manifest.ps1` and `tools/run_winsuites.ps1` can run in parallel (`-j N`); CI jobs and suites run side by side.
 - `tools/prepush.ps1` checks a commit on Windows, Linux (through WSL) and a Mac (over SSH) before it is pushed.
 - 2,821 fixtures in `compiler/tests/MANIFEST.txt`.

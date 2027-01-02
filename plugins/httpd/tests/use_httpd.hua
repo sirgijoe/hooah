@@ -2,6 +2,7 @@
 //   HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh run plugins/httpd/tests/use_httpd.hua -- 127.0.0.1:8080
 // The examples below run it on net.fake() and signal.fake() instead (HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/httpd/tests/use_httpd.hua).
 use httpd
+use time
 use url
 
 // notes live in a list the loop threads through; a handler is a rule from request to response
@@ -98,7 +99,7 @@ rule session() Text
     ls = n.listen("notes.test:80").or(0)
     c = n.connect("notes.test:80", 100).or(0)
     stop = signal.fake()
-    s = httpd.new_server(ls, httpd.default_limits())
+    s = httpd.new_server(ls, time.fake_clock(0), httpd.default_limits())
     notes = Notes([Text]())
     a = ask(n, c, s, notes, stop, "GET /notes HTTP/1.1\r\nHost: h\r\n\r\n")
     n.close(c)
@@ -114,7 +115,7 @@ rule two_posts() Text
     ls = n.listen("notes.test:80").or(0)
     c = n.connect("notes.test:80", 100).or(0)
     stop = signal.fake()
-    t0 = turn(n, httpd.new_server(ls, httpd.default_limits()), Notes([Text]()), stop, 0)
+    t0 = turn(n, httpd.new_server(ls, time.fake_clock(0), httpd.default_limits()), Notes([Text]()), stop, 0)
     _ = n.write(c, "POST /notes HTTP/1.1\r\nHost: h\r\nContent-Length: 5\r\n\r\nfirst")
     t1 = turn(n, t0.srv, t0.notes, stop, 0)
     t2 = turn(n, t1.srv, t1.notes, stop, 0)
@@ -155,7 +156,7 @@ rule bad_post() Text
     ls = n.listen("notes.test:80").or(0)
     c = n.connect("notes.test:80", 100).or(0)
     stop = signal.fake()
-    s = httpd.new_server(ls, httpd.default_limits())
+    s = httpd.new_server(ls, time.fake_clock(0), httpd.default_limits())
     notes = Notes([Text]())
     a = ask(n, c, s, notes, stop, "POST /notes HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n")
     n.close(c)
@@ -171,7 +172,7 @@ rule stops() Bool
     ls = n.listen("notes.test:80").or(0)
     stop = signal.fake()
     stop.trigger("SIGTERM")
-    t = turn(n, httpd.new_server(ls, httpd.default_limits()), Notes([Text]()), stop, 0)
+    t = turn(n, httpd.new_server(ls, time.fake_clock(0), httpd.default_limits()), Notes([Text]()), stop, 0)
     t.done
 end
 
@@ -184,7 +185,7 @@ rule main(sys)
     end
     n = sys.net
     stop = sys.signals
-    r = httpd.start(n, addr, httpd.default_limits())
+    r = httpd.start(n, sys.clock, addr, httpd.default_limits())
     when r
         Fail(e) => sys.print(f"cannot listen on {addr}")
         Pass(srv) =>

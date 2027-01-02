@@ -1,4 +1,5 @@
-// A client that does not read its answer must not hold up the server (B93). Real sockets on this machine.
+// A client that does not read its answer must not hold up the server (B93), and the deadlines drop it, also when `step` is told
+// to wait without limit. Real sockets on this machine.
 use httpd
 
 // the bytes of an answer far larger than a socket's buffers
@@ -11,7 +12,7 @@ rule big() Bytes
 end
 
 rule scene(n net.Net, stop signal.Watch, clock time.Clock) Text fails net.Error
-    srv = httpd.start(n, "127.0.0.1:0", httpd.default_limits())?
+    srv = httpd.start(n, clock, "127.0.0.1:0", httpd.default_limits())?
     addr = f"127.0.0.1:{httpd.port(n, srv)}"
     slow = n.connect(addr, 2000)?
     defer n.close(slow)
@@ -60,7 +61,43 @@ rule scene(n net.Net, stop signal.Watch, clock time.Clock) Text fails net.Error
     Pass(f"asked {asked}, quick {quick}, other {served and reply.len > 0}, whole {got > body.len}")
 end
 
+// `step` with no limit of its own returns at the deadline: for a client that sends nothing (300 ms to ask), then for one
+// that never takes its answer (500 ms to take it). Nothing here has to be fast; a hang is the caller's time limit.
+rule dropped(n net.Net, stop signal.Watch, clock time.Clock, lim httpd.Limits, ask Text) Bool fails net.Error
+    srv = httpd.start(n, clock, "127.0.0.1:0", lim)?
+    c = n.connect(f"127.0.0.1:{httpd.port(n, srv)}", 5000)?
+    defer n.close(c)
+    if not ask.is_empty
+        n.write(c, ask)?
+    end
+    seen = false
+    each i from 0..100000
+        st = httpd.step(n, srv, stop, -1)
+        srv = st.server
+        each job from st.jobs
+            srv = httpd.respond(n, srv, job, httpd.bytes_response(200, "text/plain", big()))
+        end
+        if not srv.conns.is_empty
+            seen = true
+        else if seen
+            break
+        end
+    end
+    n.close(srv.listener)
+    Pass(seen and srv.conns.is_empty)
+end
+
+rule deadlines(n net.Net, stop signal.Watch, clock time.Clock) Text fails net.Error
+    quiet = dropped(n, stop, clock, httpd.Limits(8192, 16384, 64, 1048576, 100, 100, 16384, 300, 600000), "")?
+    unread = dropped(n, stop, clock, httpd.Limits(8192, 16384, 64, 1048576, 100, 100, 16384, 600000, 500), "GET /big HTTP/1.1\r\nhost: a\r\n\r\n")?
+    Pass(f"silent dropped {quiet}, unread dropped {unread}")
+end
+
 rule main(sys)
+    when deadlines(sys.net, sys.signals, sys.clock)
+        Pass(t) => sys.print(t)
+        Fail(e) => sys.print(f"failed: {e}")
+    end
     when scene(sys.net, sys.signals, sys.clock)
         Pass(t) => sys.print(t)
         Fail(e) => sys.print(f"failed: {e}")
