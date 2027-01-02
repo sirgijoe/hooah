@@ -16,7 +16,7 @@
   "data": ["data/zones.bin"],
   "files": {
     "zones.hua": "sha256:a906dee7e364473372b554df1c741464dac0af1257efb57c6a72a7d5a5ac102d",
-    "FM-zones.md": "sha256:a91b4f2646d3a21ab6ea1b5b2f9a31a3554b6b1aacaf03c0d9f43d8d1e836634",
+    "FM-zones.md": "sha256:5a7f51f188ef2b9841d76bd52544546e16f8cd06443c83288099d11ee5653586",
     "data/zones.bin": "sha256:df4652a4b7a624399cf1eae2faaa87d9cb4307cdaa3dd21d17ad69f3e95d330f"
   }
 }

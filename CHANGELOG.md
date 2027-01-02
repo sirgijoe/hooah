@@ -4,7 +4,28 @@ All notable changes to Hooah are documented in this file.
 
 ## [Unreleased]
 
+Not released: there is no tag or published release for this work yet.
+
+### Breaking changes
+- A `when` over `event.Event` needs an arm for the new `Signal(name)` (or `_`): after `w.catch`, the event loop hands on SIGHUP, SIGUSR1 and SIGUSR2.
+- A native plugin whose C code asks the system for random bytes lists `random` in `needs`, and `hua trust` says so. The shipped `tls` now needs `["net", "random"]` and `sqlite` `["fs", "random"]`. A Hooah plugin cannot list it; it takes a `rand.Source` (`rand`).
+- `httpd`: `start`, `new_server` and `serve` take a clock, and the plugin needs `clock`. A whole request has 5 minutes and a whole answer 10 (`Limits.request_ms`, `reply_ms`; 0 is off).
+- `proc.Runner.run(cmd)` is now `run_shell(cmd)`; the error for `.run` names `.run_shell` and `.run_args`.
+- `u.clip_get()` now returns `Text?` (`Hold("")` when the clipboard is empty, `Absent` when it cannot be read: another program keeps it, or it holds no text).
+- A value whose type the compiler does not know is a compile error where it is used, and large rules reach the recursion limit earlier (both described below).
+- Printing to a terminal shows control and direction characters as `\u{..}`; `out.write_bytes` stays raw.
+
 ### Language and runtime
+- `x.context("msg")` on a Result with a `Text` error: a failure reads `msg: <original>`. A typed error is refused; use `.or_err` first.
+- Fault report to a file: `files.fault_report(path)` in the program, or `HUA_FAULT_FILE=path` set by the user. A fault then also adds its message, stack and time to that file.
+- `use embed`: `embed.file("path")` is a project file as `Text` and `embed.bytes("path")` as `Bytes`, compiled into the program. The path is a literal inside the project; a file over 16 MiB is refused.
+- `net`: `n.close_write(conn)` ends sending while the answer can still be read; `n.set_option(id, name, value)` sets `nodelay`, `keepalive`, `broadcast`, `multicast_loop` and `multicast_ttl`; `n.udp_bind_shared`, `n.join_group`, `n.leave_group` and `n.multicast_via` are for multicast.
+- `signal`: `w.catch(name)` takes SIGHUP, SIGUSR1 or SIGUSR2, which then reach a loop that watches `w` as `event.Signal(name)` and are not a stop. On Windows `catch` answers `false`; only `w.trigger` sends one there.
+- `proc`: `runner.with_only_env(vars)` gives the child only the variables named (give `PATH`; Windows programs may need `SystemRoot`).
+- `http`: `client.public_only()` refuses every hop that is not a public address (`http.Failed`). It does not work through a proxy, and not yet on Windows.
+- `rand`: `rng.secret_bytes(n)` and `rng.secret_int(lo, hi)` come from the system only and fault (R811) on a fake; `hua check` warns when `main` can reach `rand.fake`.
+- `t.visible` gives the text as a terminal prints it. `fs.fake_links(routes, links)` is a fake file system with symbolic links, and a file's info has `.mode` (permission bits; 0 on Windows).
+- `clock.sleep` on macOS ends a long wait on time: the last 12 ms are a wait of their own.
 - Screen readers can read `ui` windows: `u.control(role, name, value, state, x, y, w, h)` describes a drawn control, `u.controls_done()` publishes the list (UI Automation, NSAccessibility, AT-SPI), `u.fake_controls()` reads it in tests.
 - Input methods: `u.step` answers `compose:<caret>:<text>` while text is composed (commits stay `text:`), `u.ime_at(x, y, h)` places the candidate list, `u.fake_ime()` reads it back in tests. Real windows compose on Windows only so far.
 - macOS: files dropped on the main window arrive as `drop:<path>` events.
@@ -15,8 +36,6 @@ All notable changes to Hooah are documented in this file.
 - The recursion limit (R815) is worked out from the source: a rule of more than 24 expressions counts for one call per 8 of them (128 at most), so a program stops at the same call with every C compiler. Large rules stop earlier than before; up to 24 expressions the limit stays 400,000 calls. The stack is looked at on every call of a large rule.
 - Faster: `contains`, `starts_with`, `ends_with`, `index_of`, `max` and `min` are no longer read into temporaries to keep the order, where they can neither fault nor have an effect.
 - A value whose type the compiler does not know is a compile error where an operator, an index, a slice, a field, a method, a loop or `when` uses it. An empty `[]`, `{}` or `Absent` takes its type from the place it goes to.
-- `proc.Runner.run(cmd)` is now `run_shell(cmd)`; the error for `.run` names `.run_shell` and `.run_args`.
-- `u.clip_get()` now returns `Text?` (`Hold("")` when the clipboard is empty, `Absent` when it cannot be read: another program keeps it, or it holds no text).
 - `http` on Linux and macOS trusts the system's certificate store (the built-in Mozilla roots only where there is none), so a locally added root works; `SSL_CERT_FILE` still adds to it. macOS and Windows use the system's proxy settings; Windows also reads `http_proxy`, `https_proxy` and `no_proxy`.
 - `plugins/supervise`: a parent restarts a faulted worker with a growing delay and a limit, passes stop requests on and keeps the listening port (`runner.ask_stop`, `n.share`).
 - Generics: a module's generic rule keeps the caller's types apart from its own of the same name and reads its own constants; type parameters work inside `[Box<T>]()`, in inline rules and in `Cell`; a generic record of plain data goes in a `Cell`; a generic rule used as a value is an error; types nested more than 200 deep are an error.
@@ -32,9 +51,18 @@ All notable changes to Hooah are documented in this file.
 - `u.place` and `u.geometry` act on the window `u.target` chose (they always took the main one). After that window was closed, `u.place` answers `false` until the next `u.target`.
 - `memcached`, `mysql`, `postgres`: bytes the server sends beyond the end of a reply close the connection with a protocol error, so they are never read as the next answer.
 - Linux: files dropped on a window arrive as `drop:<path>` events, as on Windows.
-- `install.sh` and `install.ps1` install a released Hooah into `~/.hooah` after checking its SHA-256; `tools/package.sh` and a release workflow started by hand build the archives as a draft release. There is no release yet.
+- `install.sh` and `install.ps1` install a released Hooah into `~/.hooah` after checking its SHA-256; `tools/package.sh` and a release workflow started by hand build the archives as a draft release. The workflow has never been run and there is no release, so the install scripts have nothing to download yet; they are tested against an archive built locally.
 
 ### CLI, plugins and tests
+- `hua pack <file> [-o folder] [--target windows|linux|macos] [-Gui]` makes a Windows folder, a Linux folder and a macOS app of one program, each with its licence files. The bundled compiler (`hua toolchain`) builds all three from any system; another C compiler builds only for its own. A program whose plugins need Apple's frameworks is packed for macOS on a Mac. The test runs the program built for its own system and only inspects the others. Nothing is signed.
+- `hua fmt`, `rename`, `patch`, `lsp` and `mcp`: fixes for unusual input. A symbolic link stays a link, a byte order mark is kept, `patch` leaves the examples of other rules alone, `rename` keeps a field label that has the rule's name, `lsp` reads percent-encoded paths and counts columns in UTF-16, and `mcp` drops a cached answer when a file it came from changes.
+- Plugins, stricter with damaged or hostile input, each with tests: `dates`, `html`, `ini`, `ipnet`, `semver`, `tar`, `textdiff`, `toml`, `unicode`, `xml`, `yaml`, `zones`; `memcached`, `mqtt`, `mysql`, `postgres`, `redis`, `sqlite`; `smtp`, `websocket`, `jwt`, `log`, `sigv4`, `totp`, `cron`; and the native parts of `audio`, `image`, `secrets`, `sysinfo`, `tls` and `watch`.
+  - `cron`: day of month and day of week are joined by "or" only when neither field starts with `*`.
+  - `jwt`: a `crit` header is refused by `verify`.
+  - `log`: control characters in messages, keys and values are escaped.
+  - `mqtt`: a wildcard in a published or will topic, and a string or will payload over 65,535 bytes, are `MqMisuse`.
+  - `postgres`: `commit` on a failed transaction is an error (`PgServer` 25P02).
+  - `sigv4`: control characters, a header spelled twice and a bad method are refused.
 - New plugin `textedit`: a multi-line text editor widget over `ui` (cursor, selection, clipboard, undo and redo, scrolling, word wrap).
 - New plugin `menus`: a drop-down choice list and an in-window menu bar over `ui`.
 - Plugin `pdf` reads PDFs: `pdf.open_file` / `open_bytes`, `count_pages`, `page_size`, `info` and `page_text` (text in reading order). Encrypted and damaged files are errors. The plugin now needs `fs`.
@@ -42,11 +70,11 @@ All notable changes to Hooah are documented in this file.
 - New plugin `serial`: USB and other serial ports on Windows, Linux and macOS (`hua fm --topic serial`).
 - `hua run` hands the program's output on byte for byte when started from `hua.cmd` or `hua.exe`.
 - On Windows, `hua test <folder>` says when there are no tests.
-- Corrected stale lines in the `httpd`, `smtp`, `unicode` and `websocket` plugin manuals.
-- **`httpd` (breaking):** a whole request has 5 minutes and a whole answer 10 (`Limits.request_ms`, `reply_ms`; 0 is off). `start`, `new_server` and `serve` take a clock, and the plugin needs `clock`.
+- Corrected stale lines in the `httpd`, `smtp`, `tls`, `unicode`, `websocket` and `zones` plugin manuals.
 - `tools/run_manifest.ps1` and `tools/run_winsuites.ps1` can run in parallel (`-j N`); CI jobs and suites run side by side.
+- `tools/suites.txt` lists the Linux and macOS test suites once; `tools/run_suites.sh` runs them for both `tools/gate` and CI.
 - `tools/prepush.ps1` checks a commit on Windows, Linux (through WSL) and a Mac (over SSH) before it is pushed.
-- 2,821 fixtures in `compiler/tests/MANIFEST.txt`.
+- 2,979 fixtures in `compiler/tests/MANIFEST.txt`.
 
 ## [3.0.0] - 2026-12-31 (Core Freeze)
 

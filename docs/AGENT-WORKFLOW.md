@@ -22,4 +22,4 @@ Read less: use these commands instead of whole `.hua` files or the whole manual.
 `hua mcp` offers the same tools as `hua_*`. It reads and writes only inside `--root` (default: the current folder) and refuses to patch the compiler or plugins without `--allow-self-patch`. Standalone `hua patch` is confined only with `--root <dir>`.
 
 ## Exit codes
-0 ok; 1 failed or refused; 2 usage error; 3 `impact`/`context` answer is ambiguous, unknown, not tracked or incomplete. `hua run` returns the program's own code.
+0 ok; 1 failed or refused; 2 usage error; 3 `impact`/`context` answer is ambiguous, unknown, not tracked or incomplete; 124 an example ran out of time in `hua test`. `hua run` returns the program's own code.

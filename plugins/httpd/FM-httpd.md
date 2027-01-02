@@ -1,6 +1,6 @@
 # FM-httpd
 
-`use httpd` is an HTTP/1.1 server in Hooah over `net.Net`. It needs `net`, `signal` and a clock (from `main`: `sys.net`, `sys.signals`, `sys.clock`; tests use `net.fake()`, `signal.fake()`, `time.fake_clock(0)`). It also uses the `url` and `stream` plugins (`requires`); its `needs` list `event` and `action` for `httpd.serve`. Hooah has no rule values, so the server cannot call your handler: you write the loop, one `httpd.step` per turn, and answer each ready request with `httpd.respond`. For TLS, a local socket, or also waiting on timers, a window or children, use `httpd.serve`.
+`use httpd` is an HTTP/1.1 server in Hooah over `net.Net`. It needs `net`, `signal` and a clock (from `main`: `sys.net`, `sys.signals`, `sys.clock`; tests use `net.fake()`, `signal.fake()`, `time.fake_clock(0)`). It also uses the `url` and `stream` plugins (`requires`); its `needs` list `event` and `action` for `httpd.serve`. The server does not call a handler: you write the loop, one `httpd.step` per turn, and answer each ready request with `httpd.respond`. For TLS, a local socket, or also waiting on timers, a window or children, use `httpd.serve`.
 
 ```
 use httpd

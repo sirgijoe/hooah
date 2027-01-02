@@ -6,7 +6,44 @@ https://sirgijoe.com
 
 This product includes Unicode(R) Character Database data files (Unicode 17.0.0)
 in plugins/unicode/tools/ucd/ under the Unicode License V3; see
-plugins/unicode/tools/ucd/LICENSE.
+plugins/unicode/tools/ucd/LICENSE. The case table in
+compiler/runtime/hua_case_table.h was generated from Unicode 16.0.0 data.
+
+Third-party software and data in this repository. Each entry names where the
+licence text or the source note is. `hua pack` puts Hooah's LICENSE and NOTICE,
+the font and Unicode licences, and the licence and SOURCE.txt files of the
+native plugins a program uses beside the packed program.
+
+In the runtime (compiler/runtime/), built into programs that open a window:
+- Inter 4.0, a subset, as compiler/runtime/hua_font_data.h. Copyright (c) 2016
+  The Inter Project Authors. SIL Open Font License 1.1; see
+  compiler/runtime/fonts/OFL-Inter.txt.
+- stb_truetype 1.28, Sean Barrett. Public domain or MIT; the text is at the end
+  of compiler/runtime/stb_truetype.h.
+
+In plugins, built into programs that use them:
+- plugins/tls: Mbed TLS 4.2.0 with TF-PSA-Crypto, trimmed and configured. Used
+  under the Apache License 2.0; see plugins/tls/vendor/mbedtls/LICENSE,
+  plugins/tls/vendor/mbedtls/tf-psa-crypto/LICENSE and
+  plugins/tls/vendor/SOURCE.txt. On Linux and macOS the `http` module uses this
+  plugin.
+- plugins/tls/data/cacert.pem: Mozilla's list of root certificates, as shipped
+  in certifi 2026.11.20. Mozilla Public License 2.0; see
+  plugins/tls/vendor/SOURCE.txt.
+- plugins/sqlite: SQLite 3.55.0. Public domain; see
+  plugins/sqlite/vendor/SOURCE.txt.
+- plugins/image: stb_image 2.29 and stb_image_write 1.16, Sean Barrett and
+  contributors, with three marked patches. Public domain or MIT; see
+  plugins/image/vendor/SOURCE.txt.
+- plugins/audio: dr_wav 0.14.6, dr_flac 0.13.4 and dr_mp3 0.7.4, David Reid
+  (public domain or MIT No Attribution; dr_mp3 contains minimp3, CC0), taken
+  from miniaudio 0.11.26, and stb_vorbis 1.22, Sean Barrett (public domain or
+  MIT), patched. See plugins/audio/vendor/SOURCE.txt.
+- plugins/crypto: Monocypher 4.0.3. BSD-2-Clause or CC0-1.0; the text is at
+  the top of each file in plugins/crypto/vendor/monocypher/.
+- plugins/zones/data/zones.bin: built from the IANA Time Zone Database
+  (tzdata 2026.6, IANA 2026f), which is in the public domain; see
+  plugins/zones/tools/README.txt.
 
 This product includes math functions in compiler/runtime/hua_math.h (pow, asin, acos, and the tables
 and steps of exp and log; sin, cos, tan, atan and atan2 are Hooah's own), adapted from:

@@ -19,7 +19,7 @@
   "data": ["data/xor.bin"],
   "files": {
     "websocket.hua": "sha256:8287e3c14e678985541c7d2363e0d98db805afecfdeb4e5f313c1beb733490e1",
-    "FM-websocket.md": "sha256:ac641231d3f8f1698e4db97060057b1d25c0a13682d7f09beeaa5f52932b1fa1",
+    "FM-websocket.md": "sha256:5d48f305f5636d9043c9de71e3ce8e69ced53271b5988b81413eb0ded62be5a2",
     "data/xor.bin": "sha256:f0a3a4299328c597af0b56eaec469cd984b24aea6b5af3cfaa321e63e76d7033"
   }
 }

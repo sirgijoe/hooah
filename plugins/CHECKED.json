@@ -35,7 +35,7 @@
     },
     "httpd": {
       "version": "0.1.0",
-      "manifest": "sha256:4730de8285556d4e47e438c4b9b864b6747e6c46e748df723dc6c3788f741c7f"
+      "manifest": "sha256:c002bdc092781bc058774c94b225478021b12ead33dd0dee8a32ad53a41b24f5"
     },
     "image": {
       "version": "0.1.0",
@@ -151,7 +151,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:cc6b4333395cdb2d134acaa4762236bb5d3b9e83f83bb1cebeeafb76e0df74e8"
+      "manifest": "sha256:0be687dfe483dce8d24e4f1a0b13dff57db3c1c302a1ad60ed2326f6b20b7e23"
     },
     "toml": {
       "version": "0.1.0",
@@ -179,7 +179,7 @@
     },
     "websocket": {
       "version": "0.1.0",
-      "manifest": "sha256:bd1a9804faa3955ede9552dbca5cb8cc2735970a7ab3f6f70d17d238b47f9324"
+      "manifest": "sha256:5838a12bba866606809c1d949d698f62803e30ed1a7d468372ae68d123b887ac"
     },
     "xml": {
       "version": "0.1.0",
@@ -191,7 +191,7 @@
     },
     "zones": {
       "version": "0.1.0",
-      "manifest": "sha256:1fe30305a061aaa0ed205728a04b2fe0f6304cce0e705c418b2d7a3dffdb1ee8"
+      "manifest": "sha256:126c22e0d33eee386298a4e20dd585acea9c6c21b80602616e2db30ac47bdff9"
     }
   }
 }

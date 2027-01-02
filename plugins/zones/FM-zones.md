@@ -43,6 +43,6 @@ end
 
 To refresh when tzdata changes (a few times a year):
 
-1. `cd plugins/zones && python3 tools/gen_zones.py --version <new tzdata version> --check` (downloads the package with `pip download --no-deps`, rebuilds `data/zones.bin`, compares every distinct zone with `zoneinfo` from 1970 to 2045 and prints the number of differences; `--zoneinfo DIR` uses an unpacked folder instead). It prints the zoneinfo folder it used.
+1. Unpack the new PyPI `tzdata` package (`pip download --no-deps`) and run `sh hua.sh run plugins/zones/tools/gen_zones.hua -- <tzdata/zoneinfo folder> plugins/zones/data/zones.bin <version>`; `tools/README.txt` has each command.
 2. `python3 tools/gen_tests.py --zoneinfo <that folder>` rewrites `tests/compare.hua` (49 zones, tables from `zoneinfo`; `--full --out /tmp/x.hua` makes a table for every name to run once by hand).
 3. Update the version text and the name count in `zones.hua` and `tests/all.hua` (`version()`, `names().len`) and any hand-written example a law change affected, bump the plugin `version`, run `./hua.sh pin plugins/zones` and `sh tools/ship_plugins.sh <repo>`, then `HUA_PLUGIN_ROOT=$PWD/plugins ./hua.sh test plugins/zones/tests/all.hua` (and `compare.hua`).
