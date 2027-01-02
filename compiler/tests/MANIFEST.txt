@@ -1395,10 +1395,10 @@ probe	compiler/tests/http_tls/driver.hua
 pass	plugins/smtp/tests/message.hua	185 examples: 185 passed
 pass	plugins/smtp/tests/session.hua	149 examples: 149 passed
 pass	plugins/smtp/tests/secure.hua	13 examples: 13 passed
-pass	plugins/websocket/tests/frames.hua	134 examples: 134 passed
-pass	plugins/websocket/tests/handshake.hua	111 examples: 111 passed
-pass	plugins/websocket/tests/loopback.hua	136 examples: 136 passed
-pass	plugins/websocket/tests/fuzz.hua	24 examples: 24 passed
+pass	plugins/websocket/tests/frames.hua	147 examples: 147 passed
+pass	plugins/websocket/tests/handshake.hua	132 examples: 132 passed
+pass	plugins/websocket/tests/loopback.hua	155 examples: 155 passed
+pass	plugins/websocket/tests/fuzz.hua	37 examples: 37 passed
 pass	plugins/smtp/tests/starttls.hua	7 examples: 7 passed
 # postgres plugin (G2)
 pass	plugins/postgres/tests/all.hua	359 examples: 359 passed

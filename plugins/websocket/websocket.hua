@@ -33,6 +33,7 @@ end
 
 // Settings. `max_message` / `max_frame`: the largest message and the largest single incoming frame payload (bytes); `frame_size`: outgoing
 // messages longer than this are sent as several frames; `timeout_ms`: the wait of `connect` / `accept` per step (0 or less: no limit);
+// `handshake_ms`: the longest a whole opening handshake may take, TLS of a `wss://` client included (0 or less: no limit);
 // `protocols`: sub-protocols offered (client) or supported (server); `headers`: extra request headers of a client (for example Origin);
 // `origins` / `paths`: what a server accepts (empty: anything); `tls`: options of a `wss://` client; `auto_pong`: answer pings by itself.
 data Config
@@ -40,6 +41,7 @@ data Config
     max_frame Int
     frame_size Int
     timeout_ms Int
+    handshake_ms Int
     protocols [Text]
     headers [Header]
     origins [Text]
@@ -61,10 +63,15 @@ data Conn
     server Bool
     rng rand.Source?
     cfg Config
+    clock time.Clock
+    since Int           // `mono_ms` when the handshake began
     state Int
     buf Bytes
+    more [Bytes]        // bytes after `buf`, in pieces, while the frame in `buf` is not whole
     frag_op Int
-    frag Bytes
+    frag [Bytes]        // the message so far, in pieces
+    frag_len Int
+    frag_count Int      // the frames it came in
     path Text
     host Text
     protocol Text
@@ -112,12 +119,14 @@ OP_PONG = 10
 MAX_HEAD = 16384
 MAX_STEPS = 100000
 READ_SIZE = 65536
+// a message may come in this many frames, and one more for each 64 bytes of `max_message`
+MAX_FRAGMENTS = 16384
 
 // ---- settings ------------------------------------------------------------------------------------------
 
-// 1 MiB messages, 16 KiB outgoing frames, 15 s handshake wait, no sub-protocols, the bundled TLS roots, pings answered.
+// 1 MiB messages, 16 KiB outgoing frames, 15 s handshake wait per step and 60 s in all, no sub-protocols, the bundled TLS roots, pings answered.
 rule default_config() Config
-    Config(1048576, 1048576, 16384, 15000, [Text](), [Header](), [Text](), [Text](), tls.default_options(), true)
+    Config(1048576, 1048576, 16384, 15000, 60000, [Text](), [Header](), [Text](), [Text](), tls.default_options(), true)
 end
 
 rule with_limits(c Config, max_message Int, max_frame Int) Config
@@ -133,6 +142,11 @@ end
 
 rule with_timeout(c Config, ms Int) Config
     c.timeout_ms = ms
+    c
+end
+
+rule with_handshake_ms(c Config, ms Int) Config
+    c.handshake_ms = ms
     c
 end
 
@@ -606,6 +620,48 @@ rule is_open(c Conn) Bool
     c.state == 1
 end
 
+// `parts` with `b` after them. Pieces are joined as they come, each at least twice as long as the next: there are few, and a byte is copied
+// only a few times however small the pieces arrive.
+>> _with([Bytes("abcd"), Bytes("x")], Bytes("y")) == [Bytes("abcd"), Bytes("xy")]
+>> _with([Bytes("abcd"), Bytes("xy")], Bytes("zz")) == [Bytes("abcdxyzz")]
+rule _with(parts [Bytes], b Bytes) [Bytes]
+    i = parts.len
+    total = b.len
+    while i > 0 and parts[i - 1].len < 2 * total
+        i -= 1
+        total += parts[i].len
+    end
+    out = parts[0..i]
+    out.add(parts[i..parts.len].concat([b]).join(Bytes("")))
+    out
+end
+
+// What is left of `limit` ms that began at `since`, -1 when there is no limit.
+>> _time_left(100, 50, 120) == 30
+>> _time_left(100, 50, 200) == 0
+>> _time_left(100, 0, 900000) == -1
+rule _time_left(since Int, limit Int, now Int) Int
+    if limit <= 0
+        return -1
+    end
+    left = since + limit - now
+    if left < 0
+        return 0
+    end
+    left
+end
+
+// The shorter of two waits, where a negative one is no limit.
+>> _sooner(-1, 30) == 30
+>> _sooner(20, -1) == 20
+>> _sooner(20, 30) == 20
+rule _sooner(a Int, b Int) Int
+    if a < 0 or (b >= 0 and b < a)
+        return b
+    end
+    a
+end
+
 // ---- handshake: client ---------------------------------------------------------------------------------
 
 data _Target
@@ -697,13 +753,13 @@ rule _hostport(t _Target) Text
     f"{t.host}:{t.port}"
 end
 
-rule _new_conn(link Link, server Bool, rng rand.Source?, cfg Config) Conn
-    Conn(link, server, rng, cfg, 0, Bytes(""), 0, Bytes(""), "/", "", "", "", [Header]())
+rule _new_conn(clock time.Clock, link Link, server Bool, rng rand.Source?, cfg Config) Conn
+    Conn(link, server, rng, cfg, clock, clock.mono_ms(), 0, Bytes(""), [Bytes](), 0, [Bytes](), 0, 0, "/", "", "", "", [Header]())
 end
 
 // Start a client on a link you made yourself (a TCP id from `plain_link`, or a finished `tls.Conn` from `tls_link`): sends the opening
 // request for `host` (as in the Host header) and `path`. Finish with `advance`. If the write fails the socket is closed.
-rule client_over(n net.Net, rng rand.Source, link Link, host Text, path Text, cfg Config) Conn fails Error
+rule client_over(n net.Net, clock time.Clock, rng rand.Source, link Link, host Text, path Text, cfg Config) Conn fails Error
     key = _random_key(rng)
     req = client_request(host, path, key, cfg.protocols, cfg.headers)?
     when _lwrite(n, link, Bytes(req))
@@ -711,7 +767,7 @@ rule client_over(n net.Net, rng rand.Source, link Link, host Text, path Text, cf
             _lclose(n, link)
             return Fail(e)
         Pass(v) =>
-            c = _new_conn(link, false, Hold(rng), cfg)
+            c = _new_conn(clock, link, false, Hold(rng), cfg)
             c.key = key
             c.host = host
             c.path = path
@@ -720,13 +776,14 @@ rule client_over(n net.Net, rng rand.Source, link Link, host Text, path Text, cf
 end
 
 // Connect to a ws:// or wss:// URL and send the opening request; call `advance` until the connection is open (or use `connect`).
-rule start_client(n net.Net, rng rand.Source, url Text, cfg Config) Conn fails Error
+rule start_client(n net.Net, clock time.Clock, rng rand.Source, url Text, cfg Config) Conn fails Error
     t = _split_url(url)?
+    since = clock.mono_ms()
     link = plain_link(0)
     if t.secure
-        when tls.connect_with(n, t.host, t.port, cfg.tls)
+        when tls.start_client(n, t.host, t.port, cfg.tls)
             Fail(e) => return Fail(_tlserr(e))
-            Pass(tc) => link = tls_link(tc)
+            Pass(tc) => link = tls_link(_tls_up(n, clock, tc, since, cfg)?)
         end
     else
         addr = f"{t.host}:{t.port}"
@@ -739,12 +796,40 @@ rule start_client(n net.Net, rng rand.Source, url Text, cfg Config) Conn fails E
             Pass(id) => link = plain_link(id)
         end
     end
-    client_over(n, rng, link, _hostport(t), t.path, cfg)
+    c = client_over(n, clock, rng, link, _hostport(t), t.path, cfg)?
+    c.since = since
+    Pass(c)
 end
 
-// Connect and finish the handshake (waits up to `cfg.timeout_ms` per step). On any failure the socket is closed.
-rule connect(n net.Net, rng rand.Source, url Text, cfg Config) Conn fails Error
-    c = start_client(n, rng, url, cfg)?
+// Runs the TLS handshake of a `wss://` client to its end. It waits on the socket and then takes what is there, so that a server that sends
+// a byte at a time does not outlast `handshake_ms`. On any failure the socket is closed.
+rule _tls_up(n net.Net, clock time.Clock, tc tls.Conn, since Int, cfg Config) tls.Conn fails Error
+    step_ms = cfg.tls.timeout_ms
+    if step_ms <= 0
+        step_ms = -1
+    end
+    while true
+        when tls.advance(n, tc, 0)
+            Fail(e) =>
+                n.close(tc.id)
+                return Fail(_tlserr(e))
+            Pass(done) =>
+                if done
+                    return Pass(tc)
+                end
+        end
+        left = _time_left(since, cfg.handshake_ms, clock.mono_ms())
+        if left == 0 or n.wait([tc.id], _sooner(step_ms, left)).is_empty
+            break
+        end
+    end
+    n.close(tc.id)
+    Fail(WsTimeout("the TLS handshake did not finish in time"))
+end
+
+// Connect and finish the handshake (waits up to `cfg.timeout_ms` per step, `cfg.handshake_ms` in all). On any failure the socket is closed.
+rule connect(n net.Net, clock time.Clock, rng rand.Source, url Text, cfg Config) Conn fails Error
+    c = start_client(n, clock, rng, url, cfg)?
     _finish(n, c)
 end
 
@@ -753,17 +838,7 @@ rule _finish(n net.Net, c Conn) Conn fails Error
     if wait <= 0
         wait = -1
     end
-    cur = c
-    steps = 0
-    while steps < MAX_STEPS
-        steps += 1
-        cur = advance(n, cur, wait)?
-        if cur.state != 0
-            return Pass(cur)
-        end
-    end
-    _lclose(n, cur.link)
-    Fail(WsTimeout("the handshake did not finish"))
+    advance(n, c, wait)
 end
 
 rule _client_check(c Conn, h _Head) Conn fails Error
@@ -815,21 +890,21 @@ end
 // ---- handshake: server ---------------------------------------------------------------------------------
 
 // A server on a link you made yourself (an accepted TCP id from `plain_link`, or `tls.accept(..)` through `tls_link`). Finish with `advance`.
-rule server_over(link Link, cfg Config) Conn
-    _new_conn(link, true, Absent, cfg)
+rule server_over(clock time.Clock, link Link, cfg Config) Conn
+    _new_conn(clock, link, true, Absent, cfg)
 end
 
 // Accept one TCP connection on a listener (`n.listen(..)`) and wait up to `ms` for it; finish with `advance`.
-rule start_server(n net.Net, listener Int, cfg Config, ms Int) Conn fails Error
+rule start_server(n net.Net, clock time.Clock, listener Int, cfg Config, ms Int) Conn fails Error
     when n.accept(listener, ms)
         Fail(e) => Fail(_neterr(e))
-        Pass(id) => Pass(server_over(plain_link(id), cfg))
+        Pass(id) => Pass(server_over(clock, plain_link(id), cfg))
     end
 end
 
-// Accept a connection and finish the handshake (waits up to `cfg.timeout_ms` per step).
-rule accept(n net.Net, listener Int, cfg Config, ms Int) Conn fails Error
-    c = start_server(n, listener, cfg, ms)?
+// Accept a connection and finish the handshake (waits up to `cfg.timeout_ms` per step, `cfg.handshake_ms` in all).
+rule accept(n net.Net, clock time.Clock, listener Int, cfg Config, ms Int) Conn fails Error
+    c = start_server(n, clock, listener, cfg, ms)?
     _finish(n, c)
 end
 
@@ -927,7 +1002,8 @@ end
 // ---- the handshake step --------------------------------------------------------------------------------
 
 // Work on the opening handshake with the bytes on hand. With `ms` 0 it never waits and gives the connection back unchanged (state 0) when
-// the peer has not finished; with any other `ms` it waits up to that long for each read and a silent peer is `WsTimeout`. A finished
+// the peer has not finished; with any other `ms` it waits up to that long for each read and a silent peer is `WsTimeout`. So is, with any
+// `ms`, a handshake that is not finished `cfg.handshake_ms` after it began. A finished
 // connection has state 1 (`is_open`); a connection already past the handshake is returned as it is. On any failure the socket is closed
 // (a server first sends the HTTP refusal).
 rule advance(n net.Net, c Conn, ms Int) Conn fails Error
@@ -964,15 +1040,20 @@ rule advance(n net.Net, c Conn, ms Int) Conn fails Error
             _lclose(n, cur.link)
             return Fail(_hs("the handshake head is over 16 KiB"))
         end
-        rd = _lread(n, cur.link, 4096, ms)
+        // what is there is taken first, then it waits: a peer that sends a byte at a time does not outlast the deadline
+        rd = _lread(n, cur.link, 4096, 0)
         when rd
             Fail(err) =>
                 _lclose(n, cur.link)
                 return Fail(err)
             Pass(got) =>
                 if got.timed_out
-                    if ms == 0
+                    left = _time_left(cur.since, cur.cfg.handshake_ms, cur.clock.mono_ms())
+                    if left != 0 and ms == 0
                         return Pass(cur)
+                    end
+                    if left != 0 and not n.wait([cur.link.id], _sooner(ms, left)).is_empty
+                        continue
                     end
                     _lclose(n, cur.link)
                     return Fail(WsTimeout("the peer did not finish the handshake in time"))
@@ -1202,7 +1283,7 @@ end
 
 rule _deliver(c Conn, op Int, payload Bytes) Recv fails Error
     c.frag_op = 0
-    c.frag = Bytes("")
+    c.frag = [Bytes]()
     if op == OP_TEXT
         return Pass(Recv(c, TextMessage(_text_of(payload)?)))
     end
@@ -1244,12 +1325,20 @@ rule _on_frame(n net.Net, c Conn, f Frame) _Step fails Error
         if c.frag_op == 0
             return Fail(_proto("a continuation frame without a message to continue"))
         end
-        if c.frag.len + f.payload.len > c.cfg.max_message
+        if c.frag_len + f.payload.len > c.cfg.max_message
             return Fail(WsTooBig(f"the message is over the limit of {c.cfg.max_message} bytes"))
         end
-        c.frag = c.frag.concat(f.payload)
+        most = MAX_FRAGMENTS + c.cfg.max_message div 64
+        if c.frag_count >= most
+            return Fail(WsTooBig(f"the message comes in more than {most} frames"))
+        end
+        if not f.payload.is_empty
+            c.frag = _with(c.frag, f.payload)
+        end
+        c.frag_len += f.payload.len
+        c.frag_count += 1
         if f.fin
-            r = _deliver(c, c.frag_op, c.frag)?
+            r = _deliver(c, c.frag_op, c.frag.join(Bytes("")))?
             return Pass(_Step(r.conn, Hold(r.event)))
         end
         return Pass(_Step(c, Absent))
@@ -1265,8 +1354,46 @@ rule _on_frame(n net.Net, c Conn, f Frame) _Step fails Error
         return Pass(_Step(r.conn, Hold(r.event)))
     end
     c.frag_op = op
-    c.frag = f.payload
+    c.frag = [f.payload]
+    c.frag_len = f.payload.len
+    c.frag_count = 1
     Pass(_Step(c, Absent))
+end
+
+rule _raw(xs [Int]) Bytes
+    Bytes(xs).or(Bytes(""))
+end
+
+// How long the frame is that `b` starts with, 0 while that is not known. `parse_frame` has found nothing wrong with its head.
+>> _frame_len(_raw([129, 133])) == 11
+>> _frame_len(_raw([129, 5])) == 7
+>> _frame_len(_raw([129, 126, 1])) == 0
+>> _frame_len(_raw([129, 126, 1, 0])) == 260
+>> _frame_len(_raw([129, 255, 0, 0, 0, 0, 0, 1, 0, 0])) == 65550
+rule _frame_len(b Bytes) Int
+    if b.len < 2
+        return 0
+    end
+    plen = b[1] % 128
+    at = 2
+    if plen == 126
+        at = 4
+    else if plen == 127
+        at = 10
+    end
+    if b.len < at
+        return 0
+    end
+    if at > 2
+        plen = 0
+        each i from 2..at
+            plen = plen * 256 + b[i]
+        end
+    end
+    if b[1] >= 128
+        at += 4
+    end
+    at + plen
 end
 
 // Wait up to `ms` (0 = do not wait, -1 = no limit; per read) for the next message or control frame. Text and binary messages arrive whole
@@ -1285,39 +1412,48 @@ rule recv(n net.Net, c Conn, ms Int) Recv fails Error
     steps = 0
     while steps < MAX_STEPS
         steps += 1
-        pr = parse_frame(cur.buf, cur.server, cur.cfg.max_frame)
-        when pr
-            Fail(e) => return Fail(_abort(n, cur, e))
-            Pass(p) =>
-                when p
-                    FrameGot(f, used) =>
-                        cur.buf = cur.buf[used..cur.buf.len]
-                        st = _on_frame(n, cur, f)
-                        when st
-                            Fail(e) => return Fail(_abort(n, cur, e))
-                            Pass(s) =>
-                                cur = s.conn
-                                when s.event
-                                    Hold(ev) => return Pass(Recv(cur, ev))
-                                    Absent => steps = steps
-                                end
-                        end
-                    FrameMore =>
-                        rd = _lread(n, cur.link, READ_SIZE, ms)
-                        when rd
-                            Fail(e) =>
-                                _lclose(n, cur.link)
-                                return Fail(e)
-                            Pass(got) =>
-                                if got.timed_out
-                                    return Pass(Recv(cur, NoMessage))
-                                end
-                                if got.bytes.len == 0
-                                    _lclose(n, cur.link)
-                                    return Fail(WsClosed("the peer closed the connection without a close frame"))
-                                end
-                                cur.buf = cur.buf.concat(got.bytes)
-                        end
+        if cur.more.is_empty
+            when parse_frame(cur.buf, cur.server, cur.cfg.max_frame)
+                Fail(e) => return Fail(_abort(n, cur, e))
+                Pass(p) =>
+                    when p
+                        FrameGot(f, used) =>
+                            cur.buf = cur.buf[used..cur.buf.len]
+                            when _on_frame(n, cur, f)
+                                Fail(e) => return Fail(_abort(n, cur, e))
+                                Pass(s) =>
+                                    cur = s.conn
+                                    when s.event
+                                        Hold(ev) => return Pass(Recv(cur, ev))
+                                        Absent => continue
+                                    end
+                            end
+                        FrameMore => Nothing
+                    end
+            end
+        end
+        rd = _lread(n, cur.link, READ_SIZE, ms)
+        when rd
+            Fail(e) =>
+                _lclose(n, cur.link)
+                return Fail(e)
+            Pass(got) =>
+                if got.timed_out
+                    return Pass(Recv(cur, NoMessage))
+                end
+                if got.bytes.len == 0
+                    _lclose(n, cur.link)
+                    return Fail(WsClosed("the peer closed the connection without a close frame"))
+                end
+                // the frame is looked at again when it can be whole
+                cur.more = _with(cur.more, got.bytes)
+                have = cur.buf.len
+                each m from cur.more
+                    have += m.len
+                end
+                if have >= _frame_len(cur.buf)
+                    cur.buf = [cur.buf].concat(cur.more).join(Bytes(""))
+                    cur.more = [Bytes]()
                 end
         end
     end

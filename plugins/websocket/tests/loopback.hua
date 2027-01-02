@@ -55,15 +55,15 @@ data Pair
 end
 
 rule _spare() websocket.Conn
-    websocket.server_over(websocket.plain_link(0), websocket.default_config())
+    websocket.server_over(time.fake_clock(0), websocket.plain_link(0), websocket.default_config())
 end
 
 rule pair(ccfg websocket.Config, scfg websocket.Config) Pair fails Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
     defer n.close(l)
-    c = websocket.start_client(n, rand.fake(7), "ws://example.test/chat", ccfg).or_err("start_client")?
-    s = websocket.start_server(n, l, scfg, 0).or_err("start_server")?
+    c = websocket.start_client(n, time.fake_clock(0), rand.fake(7), "ws://example.test/chat", ccfg).or_err("start_client")?
+    s = websocket.start_server(n, time.fake_clock(0), l, scfg, 0).or_err("start_server")?
     s = websocket.advance(n, s, 0).or_err("server advance")?
     c = websocket.advance(n, c, 0).or_err("client advance")?
     if c.state != 1 or s.state != 1
@@ -655,7 +655,7 @@ rule before_open(which Int) Text
     n = net.fake()
     lsn = n.listen("0.0.0.0:80").or(0)
     defer n.close(lsn)
-    c = websocket.start_client(n, rand.fake(1), "ws://example.test/", websocket.default_config()).or(_spare())
+    c = websocket.start_client(n, time.fake_clock(0), rand.fake(1), "ws://example.test/", websocket.default_config()).or(_spare())
     if which == 0
         when websocket.send_text(n, c, "x")
             Fail(e) => return _en(e)
@@ -745,7 +745,7 @@ rule accept_blocking() Text
     cl = n.connect("example.test:80", 0).or(0)
     defer n.close(cl)
     _ = n.write(cl, Bytes("GET /x HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"))
-    when websocket.accept(n, l, websocket.default_config(), 0)
+    when websocket.accept(n, time.fake_clock(0), l, websocket.default_config(), 0)
         Fail(e) => _en(e)
         Pass(c) => f"{c.state} {c.path}"
     end
@@ -758,7 +758,7 @@ rule connect_silent() Text
     lsn2 = n.listen("0.0.0.0:80").or(0)
     defer n.close(lsn2)
     cfg = websocket.with_timeout(websocket.default_config(), 30)
-    when websocket.connect(n, rand.fake(1), "ws://example.test/", cfg)
+    when websocket.connect(n, time.fake_clock(0), rand.fake(1), "ws://example.test/", cfg)
         Fail(e) => _en(e)
         Pass(c) => "ok"
     end
@@ -768,7 +768,7 @@ end
 
 rule connect_nobody() Text
     n = net.fake()
-    when websocket.connect(n, rand.fake(1), "ws://example.test/", websocket.default_config())
+    when websocket.connect(n, time.fake_clock(0), rand.fake(1), "ws://example.test/", websocket.default_config())
         Fail(e) => _en(e)
         Pass(c) => "ok"
     end
@@ -780,7 +780,7 @@ rule accept_nobody() Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
     defer n.close(l)
-    when websocket.accept(n, l, websocket.default_config(), 0)
+    when websocket.accept(n, time.fake_clock(0), l, websocket.default_config(), 0)
         Fail(e) => _en(e)
         Pass(c) => "ok"
     end
@@ -822,8 +822,8 @@ rule secure_pair(roots Bytes) Secure fails Text
         return Fail("tls did not finish")
     end
     cfg = websocket.default_config()
-    c = websocket.client_over(n, rand.fake(9), websocket.tls_link(tc), "example.test", "/chat", cfg).or_err("client_over")?
-    s = websocket.server_over(websocket.tls_link(ts), cfg)
+    c = websocket.client_over(n, time.fake_clock(0), rand.fake(9), websocket.tls_link(tc), "example.test", "/chat", cfg).or_err("client_over")?
+    s = websocket.server_over(time.fake_clock(0), websocket.tls_link(ts), cfg)
     s = websocket.advance(n, s, 0).or_err("server ws")?
     c = websocket.advance(n, c, 0).or_err("client ws")?
     Pass(Secure(n, c, s))
@@ -880,3 +880,57 @@ end
 >> wss_hostile() == "E:Protocol"
 
 >> secure_pair(_b(fixtures.OTHER_CERT)).is_fail
+
+// ---- messages in very many frames, and frames that arrive in small pieces
+rule many_frames(count Int, piece Bytes) Text
+    p = pair(websocket.default_config(), websocket.with_limits(websocket.default_config(), 64000, 64000)).or(dpair())
+    first = websocket.encode_frame(2, false, piece, Bytes("abcd")).or(Bytes(""))
+    next_one = websocket.encode_frame(0, false, piece, Bytes("abcd")).or(Bytes(""))
+    _ = p.n.write(p.c.link.id, first)
+    each _ from 1..count
+        _ = p.n.write(p.c.link.id, next_one)
+    end
+    a = get(p.n, p.s, 0)
+    if a.text != "none"
+        return a.text + " " + get(p.n, p.c, 0).text
+    end
+    _ = p.n.write(p.c.link.id, websocket.encode_frame(0, true, piece, Bytes("abcd")).or(Bytes("")))
+    get(p.n, a.conn, 0).text
+end
+
+>> many_frames(17383, Bytes("x")) == "B:17384"
+>> many_frames(17385, Bytes("x")) == "E:TooBig C:1009:"
+>> many_frames(17385, Bytes("")) == "E:TooBig C:1009:"
+
+// the same messages whatever the pieces they arrive in, with nothing lost at the joins
+rule in_pieces(size Int) Text
+    p = dpair()
+    all = Bytes("")
+    each len from [0, 5, 126, 65536]
+        all = all.concat(websocket.encode_frame(2, true, _fill(len, 7), Bytes("abcd")).or(Bytes("")))
+    end
+    s = p.s
+    out = ""
+    at = 0
+    while at < all.len
+        end_at = at + size
+        if end_at > all.len
+            end_at = all.len
+        end
+        _ = p.n.write(p.c.link.id, all[at..end_at])
+        at = end_at
+        while true
+            g = get(p.n, s, 0)
+            s = g.conn
+            if g.text == "none"
+                break
+            end
+            out += g.text + " "
+        end
+    end
+    out
+end
+
+>> in_pieces(1) == "B:0 B:5 B:126 B:65536 "
+>> in_pieces(7) == "B:0 B:5 B:126 B:65536 "
+>> in_pieces(70000) == "B:0 B:5 B:126 B:65536 "

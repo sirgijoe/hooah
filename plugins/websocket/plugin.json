@@ -6,7 +6,8 @@
   "hua": "3.0",
   "needs": [
     "net",
-    "rand"
+    "rand",
+    "clock"
   ],
   "requires": [
     "tls 0.1.0"
@@ -18,8 +19,8 @@
   "fake": "",
   "data": ["data/xor.bin"],
   "files": {
-    "websocket.hua": "sha256:8287e3c14e678985541c7d2363e0d98db805afecfdeb4e5f313c1beb733490e1",
-    "FM-websocket.md": "sha256:5d48f305f5636d9043c9de71e3ce8e69ced53271b5988b81413eb0ded62be5a2",
+    "websocket.hua": "sha256:84522dbfd03c7f2677908814cdc1daafb046b40f0cc34cd31f910ef29f98e114",
+    "FM-websocket.md": "sha256:13f1bddeddee3110c871d8524140ab9e580441724cae71be6daf96219496cdc9",
     "data/xor.bin": "sha256:f0a3a4299328c597af0b56eaec469cd984b24aea6b5af3cfaa321e63e76d7033"
   }
 }

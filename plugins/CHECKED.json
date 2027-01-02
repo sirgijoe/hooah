@@ -179,7 +179,7 @@
     },
     "websocket": {
       "version": "0.1.0",
-      "manifest": "sha256:5838a12bba866606809c1d949d698f62803e30ed1a7d468372ae68d123b887ac"
+      "manifest": "sha256:618d33227768b078bc6c2603834c452ed98a3822d1f4bdc1be3cfdb8e1262886"
     },
     "xml": {
       "version": "0.1.0",

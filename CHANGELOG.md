@@ -11,6 +11,7 @@ Not released: there is no tag or published release for this work yet.
 - A native plugin whose C code asks the system for random bytes lists `random` in `needs`, and `hua trust` says so. The shipped `tls` now needs `["net", "random"]` and `sqlite` `["fs", "random"]`. A Hooah plugin cannot list it; it takes a `rand.Source` (`rand`).
 - `httpd`: `start`, `new_server` and `serve` take a clock, and the plugin needs `clock`. A whole request has 5 minutes and a whole answer 10 (`Limits.request_ms`, `reply_ms`; 0 is off).
 - `postgres`: a password the server asks for in clear or as md5 goes out only over TLS; `allow_plain_password(o)` lets it go without, for a server on the same machine. SCRAM and trust logins are as before.
+- `websocket`: `connect`, `accept`, `start_client`, `start_server`, `client_over` and `server_over` take a clock, and the plugin needs `clock`. A whole opening handshake has 60 seconds (`with_handshake_ms`; 0 is off).
 - `proc.Runner.run(cmd)` is now `run_shell(cmd)`; the error for `.run` names `.run_shell` and `.run_args`.
 - `u.clip_get()` now returns `Text?` (`Hold("")` when the clipboard is empty, `Absent` when it cannot be read: another program keeps it, or it holds no text).
 - A value whose type the compiler does not know is a compile error where it is used, and large rules reach the recursion limit earlier (both described below).
@@ -62,6 +63,7 @@ Not released: there is no tag or published release for this work yet.
 - Plugins, stricter with damaged or hostile input, each with tests: `dates`, `html`, `ini`, `ipnet`, `semver`, `tar`, `textdiff`, `toml`, `unicode`, `xml`, `yaml`, `zones`; `memcached`, `mqtt`, `mysql`, `postgres`, `redis`, `sqlite`; `smtp`, `websocket`, `jwt`, `log`, `sigv4`, `totp`, `cron`; and the native parts of `audio`, `image`, `secrets`, `sysinfo`, `tls` and `watch`.
   - `cron`: day of month and day of week are joined by "or" only when neither field starts with `*`.
   - `httpd`: a request that arrives in pieces is read once, not again from its start with every piece. The size lines of a chunked body have a limit (16 times `max_body` plus 64 KiB, then 413). A quiet connection ends by its deadline only, no longer after 250 turns of `step`.
+  - `websocket`: a message may come in 16,384 frames plus one for each 64 bytes of `max_message`; messages and frames in many small pieces are joined faster.
   - `jwt`: a `crit` header is refused by `verify`.
   - `log`: control characters in messages, keys and values are escaped.
   - `mqtt`: a wildcard in a published or will topic, and a string or will payload over 65,535 bytes, are `MqMisuse`.

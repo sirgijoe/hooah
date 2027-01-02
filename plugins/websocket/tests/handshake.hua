@@ -48,7 +48,7 @@ rule _start(url Text, cfg websocket.Config) Started fails Text
     defer n.close(l)
     l2 = n.listen("0.0.0.0:8080").or(0)
     defer n.close(l2)
-    c = websocket.start_client(n, rand.fake(3), url, cfg).or_err("start_client")?
+    c = websocket.start_client(n, time.fake_clock(0), rand.fake(3), url, cfg).or_err("start_client")?
     id = n.accept(l, 0).or(0)
     if id == 0
         id = n.accept(l2, 0).or(0)
@@ -189,7 +189,7 @@ rule start_err(url Text) Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
     defer n.close(l)
-    when websocket.start_client(n, rand.fake(1), url, websocket.default_config())
+    when websocket.start_client(n, time.fake_clock(0), rand.fake(1), url, websocket.default_config())
         Fail(e) => _en(e)
         Pass(c) => "ok"
     end
@@ -217,7 +217,7 @@ end
 
 rule refused() Text
     n = net.fake()
-    when websocket.start_client(n, rand.fake(1), "ws://nobody.test:9/", websocket.default_config())
+    when websocket.start_client(n, time.fake_clock(0), rand.fake(1), "ws://nobody.test:9/", websocket.default_config())
         Fail(e) => _en(e)
         Pass(c) => "ok"
     end
@@ -230,7 +230,7 @@ rule v6() Text
     n = net.fake()
     l = n.listen("[::1]:9000").or(0)
     defer n.close(l)
-    when websocket.start_client(n, rand.fake(1), "ws://[::1]:9000/x", websocket.default_config())
+    when websocket.start_client(n, time.fake_clock(0), rand.fake(1), "ws://[::1]:9000/x", websocket.default_config())
         Fail(e) => _en(e)
         Pass(c) =>
             id = n.accept(l, 0).or(0)
@@ -256,7 +256,7 @@ rule serve(req Text, cfg websocket.Config) Srv fails Text
     defer n.close(l)
     cl = n.connect("example.test:80", 0).or(0)
     _ = n.write(cl, Bytes(req))
-    when websocket.start_server(n, l, cfg, 0)
+    when websocket.start_server(n, time.fake_clock(0), l, cfg, 0)
         Pass(s) => Pass(Srv(n, cl, s))
         Fail(_) =>
             n.close(cl)
@@ -334,7 +334,7 @@ rule slow_client() Text
     defer n.close(l)
     cl = n.connect("example.test:80", 0).or(0)
     defer n.close(cl)
-    s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    s = websocket.start_server(n, time.fake_clock(0), l, websocket.default_config(), 0).or(websocket.server_over(time.fake_clock(0), websocket.plain_link(0), websocket.default_config()))
     s0 = websocket.advance(n, s, 0).or(s)
     _ = n.write(cl, Bytes(OKREQ[0..30]))
     s1 = websocket.advance(n, s0, 0).or(s)
@@ -351,7 +351,7 @@ rule silent_client(ms Int) Text
     defer n.close(l)
     cl = n.connect("example.test:80", 0).or(0)
     defer n.close(cl)
-    s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    s = websocket.start_server(n, time.fake_clock(0), l, websocket.default_config(), 0).or(websocket.server_over(time.fake_clock(0), websocket.plain_link(0), websocket.default_config()))
     when websocket.advance(n, s, ms)
         Fail(e) => _en(e)
         Pass(c) => f"state {c.state}"
@@ -368,7 +368,7 @@ rule client_hangs_up() Text
     cl = n.connect("example.test:80", 0).or(0)
     _ = n.write(cl, Bytes("GET /chat HTT"))
     n.close(cl)
-    s = websocket.start_server(n, l, websocket.default_config(), 0).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    s = websocket.start_server(n, time.fake_clock(0), l, websocket.default_config(), 0).or(websocket.server_over(time.fake_clock(0), websocket.plain_link(0), websocket.default_config()))
     when websocket.advance(n, s, 0)
         Fail(e) => _en(e)
         Pass(c) => f"state {c.state}"
@@ -394,7 +394,7 @@ rule no_listener_client() Text
     n = net.fake()
     l = n.listen("0.0.0.0:80").or(0)
     defer n.close(l)
-    when websocket.start_server(n, l, websocket.default_config(), 0)
+    when websocket.start_server(n, time.fake_clock(0), l, websocket.default_config(), 0)
         Fail(e) => _en(e)
         Pass(c) => "ok"
     end
@@ -429,8 +429,8 @@ rule two_keys() Bool
     l = n.listen("0.0.0.0:80").or(0)
     defer n.close(l)
     r = rand.fake(5)
-    a = websocket.start_client(n, r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
-    b = websocket.start_client(n, r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(websocket.plain_link(0), websocket.default_config()))
+    a = websocket.start_client(n, time.fake_clock(0), r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(time.fake_clock(0), websocket.plain_link(0), websocket.default_config()))
+    b = websocket.start_client(n, time.fake_clock(0), r, "ws://example.test/", websocket.default_config()).or(websocket.server_over(time.fake_clock(0), websocket.plain_link(0), websocket.default_config()))
     a.key != b.key and a.key != ""
 end
 
@@ -456,3 +456,88 @@ end
 >> shake(with_field("a\rb"), websocket.default_config()) == "Handshake "
 >> shake(with_field("a\u{1b}[2Jb"), websocket.default_config()) == "Handshake "
 >> answer(HEAD101 + "X-Note: a\nSet-Cookie: x\r\n\r\n", websocket.default_config()) == "Handshake"
+
+// ---- the deadline of a whole handshake (`handshake_ms`), on a clock the test moves
+
+UPGRADE = "GET /x HTTP/1.1\r\nHost: h\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+
+// the client sends one byte of its request every `every` ms; what became of the server's side, and after how many bytes
+rule drip(every Int, limit Int) Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
+    cl = n.connect("example.test:80", 0).or(0)
+    defer n.close(cl)
+    clock = time.fake_clock(5000)
+    s = websocket.start_server(n, clock, l, websocket.with_handshake_ms(websocket.default_config(), limit), 0).or(_spare())
+    b = Bytes(UPGRADE)
+    each i from 0..b.len
+        _ = n.write(cl, b[i..i + 1])
+        when websocket.advance(n, s, 0)
+            Fail(e) => return f"{_en(e)} {i}"
+            Pass(c) => s = c
+        end
+        clock.sleep(every)
+    end
+    f"open {s.state}"
+end
+
+rule _spare() websocket.Conn
+    websocket.server_over(time.fake_clock(0), websocket.plain_link(0), websocket.default_config())
+end
+
+>> websocket.default_config().handshake_ms == 60000
+>> drip(1000, 60000) == "Timeout 60"
+>> drip(1000, 0) == "open 1"
+>> drip(100, 60000) == "open 1"
+
+// a request that is whole when it is looked at is served, however late; a server that answers too slowly is given up
+rule late_but_whole() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
+    cl = n.connect("example.test:80", 0).or(0)
+    defer n.close(cl)
+    clock = time.fake_clock(0)
+    s = websocket.start_server(n, clock, l, websocket.default_config(), 0).or(_spare())
+    _ = n.write(cl, Bytes(UPGRADE))
+    clock.sleep(70000)
+    when websocket.advance(n, s, 0)
+        Fail(e) => _en(e)
+        Pass(c) => f"open {c.state}"
+    end
+end
+
+>> late_but_whole() == "open 1"
+
+rule slow_answer(ms Int) Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:80").or(0)
+    defer n.close(l)
+    clock = time.fake_clock(0)
+    c = websocket.start_client(n, clock, rand.fake(1), "ws://example.test/", websocket.default_config()).or(_spare())
+    sv = n.accept(l, 0).or(0)
+    defer n.close(sv)
+    _ = n.write(sv, Bytes("HTTP/1.1 101 Switch"))
+    clock.sleep(ms)
+    when websocket.advance(n, c, 0)
+        Fail(e) => _en(e)
+        Pass(k) => f"waiting {k.state}"
+    end
+end
+
+>> slow_answer(59999) == "waiting 0"
+>> slow_answer(60000) == "Timeout"
+
+// the TLS handshake of a wss:// client counts too
+rule slow_tls() Text
+    n = net.fake()
+    l = n.listen("0.0.0.0:443").or(0)
+    defer n.close(l)
+    when websocket.connect(n, time.fake_clock(0), rand.fake(1), "wss://example.test/", websocket.default_config())
+        Fail(e) => _en(e)
+        Pass(_) => "open"
+    end
+end
+
+>> slow_tls() == "Timeout"
