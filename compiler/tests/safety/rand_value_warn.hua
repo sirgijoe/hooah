@@ -1,0 +1,10 @@
+// reached through a rule value only.
+use rand
+
+rule seeded(n Int) Int
+    rand.fake(n).int(1, 6)
+end
+
+rule main(sys)
+    sys.print([1, 2].map(seeded))
+end

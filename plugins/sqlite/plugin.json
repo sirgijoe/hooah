@@ -5,7 +5,8 @@
   "kind": "native",
   "hua": "3.0",
   "needs": [
-    "fs"
+    "fs",
+    "random"
   ],
   "requires": [],
   "modules": [
@@ -22,7 +23,7 @@
     "FM-sqlite.md": "sha256:aa28672bd3c71ec48afab1c7d22759ad6fb9359458986077b6a470b34c79afbb",
     "native/shim.c": "sha256:a4886ede93c6ba416cad01f09851d7fe97aadeae8321be51a5afeb297db0f366",
     "vendor/sqlite3.c": "sha256:d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a",
-    "native/AUDIT.txt": "sha256:8765623f744e0e093d709d3e5451c76b34f536461e64baab8f122822f7ee1d28",
+    "native/AUDIT.txt": "sha256:97852334f50429ed9fd660b0be60ee34ca7805fc97c802a48d1b68e48aded976",
     "vendor/SOURCE.txt": "sha256:f9f2f2c36f40a6eeffcdacbdab9c03518c5a89bebf91c67628d83962cf15d99b",
     "vendor/sqlite3.h": "sha256:40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6"
   }

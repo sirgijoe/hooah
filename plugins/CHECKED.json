@@ -123,7 +123,7 @@
     },
     "sqlite": {
       "version": "0.1.0",
-      "manifest": "sha256:f918a78166fe94004489c3726656944e83ad06e2d69d763baf847742eb4fe074"
+      "manifest": "sha256:458c38884054d55a00de74fdc28c01e8798cfa322e448809070d0dff51072fe3"
     },
     "stream": {
       "version": "0.1.0",
@@ -147,7 +147,7 @@
     },
     "tls": {
       "version": "0.1.0",
-      "manifest": "sha256:bc1aa905e0b6afe3ad12568b5b43a860ebeb4b4867e9e44fe258abe3c37d6905"
+      "manifest": "sha256:cc6b4333395cdb2d134acaa4762236bb5d3b9e83f83bb1cebeeafb76e0df74e8"
     },
     "toml": {
       "version": "0.1.0",

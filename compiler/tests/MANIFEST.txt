@@ -3040,3 +3040,11 @@ probe compiler/tests/fault_report/refused.hua
 support compiler/tests/fault_report/quiet.hua
 reject	compiler/tests/fault_report/bad_read_only.hua	fs.Read
 reject	compiler/tests/context/bad_no_message.hua	takes one Text
+pass	compiler/tests/safety/api.hua
+probe	compiler/tests/safety/rand_warn.hua	`rand.fake` is reachable from `main`
+probe	compiler/tests/safety/rand_value_warn.hua	`rand.fake` is reachable from `main`
+probe	compiler/tests/safety/rand_quiet.hua
+probe	compiler/tests/safety/secret.hua	`rand.fake` is reachable from `main`
+probe	compiler/tests/safety/term.hua
+probe	compiler/tests/safety/env_clean.hua
+probe	compiler/tests/safety/public_real.hua

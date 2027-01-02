@@ -1,0 +1,7 @@
+rule main(sys)
+    t = "A\u{1B}[2J\u{202E}Z"
+    sys.print(t)
+    sys.warn(t)
+    sys.out.print([t])
+    sys.out.write_bytes(Bytes("raw\u{1B}[0m\n"))
+end

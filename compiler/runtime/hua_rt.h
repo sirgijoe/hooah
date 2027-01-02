@@ -259,6 +259,8 @@ struct HuaCap {
     HuaVal* fake_http;
     int64_t http_timeout_ms;   /* http.Client.with_timeout(ms): the most a whole request may take; 0 = no limit */
     int64_t http_max_bytes;    /* http.Client.with_max_bytes(n): the longest body of one reply; 0 = the default */
+    bool http_public_only;     /* http.Client.public_only: private and local addresses are refused */
+    bool proc_env_only;        /* proc.Runner.with_only_env: the child gets proc_env and nothing else */
     bool http_no_redirects;    /* http.Client.no_redirects(): a 3xx reply is an answer like any other */
     HuaVal* fake_headers;      /* http.fake(routes, statuses, headers): url -> the header map of its replies */
     HuaVal* fake_procs;
@@ -896,6 +898,12 @@ HuaVal hua_rand_fake(int64_t seed);
 int64_t hua_rand_int(HuaVal cap, int64_t lo, int64_t hi);
 double hua_rand_float(HuaVal cap);
 HuaVal hua_rand_bytes(HuaVal cap, int64_t n);
+HuaVal hua_rand_secret_bytes(HuaVal cap, int64_t n);
+int64_t hua_rand_secret_int(HuaVal cap, int64_t lo, int64_t hi);
+HuaVal hua_text_visible(HuaVal t);
+HuaVal hua_fs_fake_links(HuaVal files, HuaVal links);
+HuaVal hua_http_public_only(HuaVal cap);
+HuaVal hua_proc_with_only_env(HuaVal cap, HuaVal only);
 HuaVal hua_rand_pick(HuaVal cap, HuaVal list);
 HuaVal hua_json_emit(HuaVal v);
 HuaVal hua_json_emit_pretty(HuaVal v);

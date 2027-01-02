@@ -605,7 +605,7 @@ rule _op_need(name Text) Text
     if name in ["add", "pop", "remove_at", "sum", "first", "last", "min", "max", "map", "keep", "any", "all", "fold", "sorted", "unique", "reversed", "concat", "join"]
         return "a list"
     end
-    if name in ["trim", "lower", "upper", "words", "lines", "chars", "codes", "split", "replace", "after", "pad_start", "pad_end", "repeat", "starts_with", "ends_with", "is_digits", "is_letters"]
+    if name in ["trim", "lower", "upper", "words", "lines", "chars", "codes", "split", "replace", "after", "pad_start", "pad_end", "repeat", "starts_with", "ends_with", "is_digits", "is_letters", "visible"]
         return "Text"
     end
     if name in ["count", "index_of", "contains"]
@@ -1107,7 +1107,7 @@ rule _std_mod_fns(m Text) [Text]
     if m == "io"
         fns = ["fake_out"]
     else if m == "fs"
-        fns = ["fake", "fake_read", "NotFound", "Denied", "BadPath", "Failed"]
+        fns = ["fake", "fake_read", "fake_links", "NotFound", "Denied", "BadPath", "Failed"]
     else if m == "path"
         fns = ["join", "name", "stem", "ext", "parent", "is_absolute", "safe_name"]
     else if m == "time"
@@ -3192,12 +3192,15 @@ rule _builtin_sig(kind Text, name Text) Text
         "rand.int" => return "I,I"
         "rand.float" => return "-"
         "rand.bytes" => return "I"
+        "rand.secret_bytes" => return "I"
+        "rand.secret_int" => return "I,I"
         "rand.pick" => return "L"
         "rand.shuffled" => return "L"
         "http.get" => return "T"
         "http.with_timeout" => return "I"
         "http.with_max_bytes" => return "I"
         "http.no_redirects" => return "-"
+        "http.public_only" => return "-"
         "http.post" => return "T,TY,T"
         "http.request" => return "T,T,TY,M"
         "http.stream" => return "T,T,T,M"
@@ -3210,6 +3213,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "http.close" => return "I"
         "proc.run_shell" => return "T"
         "proc.with_env" => return "TM"
+        "proc.with_only_env" => return "TM"
         "proc.run_args" => return "T,TL,I"
         "proc.start" => return "T,TL,T"
         "proc.poll" => return "I"
@@ -3344,6 +3348,7 @@ rule _builtin_sig(kind Text, name Text) Text
         "mod:io.fake_out" => return "-"
         "mod:fs.fake" => return "FM|FM,I"
         "mod:fs.fake_read" => return "FM"
+        "mod:fs.fake_links" => return "FM,TM"
         "mod:fs.NotFound" => return "T"
         "mod:fs.Denied" => return "T"
         "mod:fs.BadPath" => return "T"
@@ -4070,7 +4075,7 @@ rule _prop_misfit(bt Text, fname Text) Text
     if fname == "now_ms" and bt != "time.Clock"
         return f"`.now_ms` reads a clock, found `{_ty_show(bt)}`; take the time from the clock capability: `sys.clock.now_ms` in `main`, or pass `clock time.Clock` to the rule and write `clock.now_ms`"
     end
-    if fname in ["trim", "lower", "upper", "words", "lines", "chars", "is_digits", "is_letters"] and pk != "text"
+    if fname in ["trim", "lower", "upper", "words", "lines", "chars", "is_digits", "is_letters", "visible"] and pk != "text"
         return f"`.{fname}` needs Text, found `{_ty_show(bt)}`"
     end
     if fname in ["len", "is_empty"] and not (pk in ["text", "list", "map", "set"])
@@ -6812,10 +6817,12 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                 else if bt == "fs.Info"
                     if fname in ["size", "modified"]
                         ty = "Int"
+                    else if fname == "mode"
+                        ty = "Int"
                     else if fname == "is_folder" or fname == "is_link"
                         ty = "Bool"
                     else
-                        prog.errors.add(f"line {ln}: `fs.Info` has no field `.{fname}`; it has `.size`, `.modified`, `.is_folder` and `.is_link`")
+                        prog.errors.add(f"line {ln}: `fs.Info` has no field `.{fname}`; it has `.size`, `.modified`, `.is_folder`, `.is_link` and `.mode`")
                     end
                 else if bt == "fs.Space"
                     if fname in ["free", "total"]
@@ -6883,7 +6890,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             end
                         Absent => _ = 0
                     end
-                    if ty == "?" and not is_rec and bt in ["Int", "Float", "Bool"] and fname in ["len", "is_empty", "trim", "lower", "upper", "words", "lines", "chars", "codes", "is_digits", "is_letters", "first", "last", "min", "max", "sum", "unique", "reversed", "sorted", "keys", "values", "to_list", "to_set", "printed", "warned"]
+                    if ty == "?" and not is_rec and bt in ["Int", "Float", "Bool"] and fname in ["len", "is_empty", "trim", "lower", "upper", "words", "lines", "chars", "codes", "is_digits", "is_letters", "visible", "first", "last", "min", "max", "sum", "unique", "reversed", "sorted", "keys", "values", "to_list", "to_set", "printed", "warned"]
                         prog.errors.add(f"line {ln}: `{bt}` has no field or property `.{fname}`; it works on a list, map, set or Text, not on {bt} values")
                         ty = "?"
                     else if ty == "?" and not is_rec and _prop_misfit(bt, fname) != ""
@@ -6893,7 +6900,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                             ty = "Bool"
                         else if fname in ["len", "floor", "ceil", "now_ms", "count"]
                             ty = "Int"
-                        else if fname in ["trim", "lower", "upper", "join"]
+                        else if fname in ["trim", "lower", "upper", "join", "visible"]
                             ty = "Text"
                         else if fname in ["words", "lines", "chars", "printed", "warned", "asked"]
                             ty = "[Text]"
@@ -7886,7 +7893,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         end
                     else if bt == "StdMod:http" and mname in ["BadUrl", "Unreachable", "TimedOut", "Tls", "Failed"]
                         ty = "http.Error"
-                    else if bt == "http.Client" and mname in ["with_timeout", "with_max_bytes", "no_redirects"]
+                    else if bt == "http.Client" and mname in ["with_timeout", "with_max_bytes", "no_redirects", "public_only"]
                         if mname == "with_max_bytes" and args.len == 1
                             when prog.exprs[args[0]].kind
                                 ast.EUnary(mb_op, mb_r) =>
@@ -7923,7 +7930,7 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "proc.Result!Text"
                     else if bt == "proc.Runner" and mname in ["run_shell", "run_args"]
                         ty = "proc.Result!Text"
-                    else if bt == "proc.Runner" and mname == "with_env" and args.len == 1
+                    else if bt == "proc.Runner" and mname in ["with_env", "with_only_env"] and args.len == 1
                         ty = "proc.Runner"
                     else if bt == "proc.Runner" and mname == "start" and args.len == 3
                         ty = "Int"
@@ -7961,6 +7968,8 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "fs.Files"
                     else if bt == "StdMod:fs" and mname == "fake_read"
                         ty = "fs.Read"
+                    else if bt == "StdMod:fs" and mname == "fake_links"
+                        ty = "fs.Files"
                     else if bt == "StdMod:time" and mname == "fake_clock"
                         ty = "time.Clock"
                     else if bt == "StdMod:time" and mname == "from_ms"
@@ -8086,8 +8095,10 @@ rule _check_expr(prog ast.ProgramAst, env Env, id Int, want Text) ast.ProgramAst
                         ty = "Int"
                     else if mname == "float"
                         ty = "Float"
-                    else if mname == "bytes" and bt == "rand.Source"
+                    else if mname in ["bytes", "secret_bytes"] and bt == "rand.Source"
                         ty = "Bytes"
+                    else if mname == "secret_int" and bt == "rand.Source"
+                        ty = "Int"
                     else if mname == "pick" and args.len >= 1
                         ty = _opt_of(_elem_type(prog.exprs[args[0]].ty))
                     else if mname == "read" and (bt == "System" or bt == "fs.Files" or bt == "fs.Read" or bt == "?")
@@ -11562,7 +11573,7 @@ end
 
 // `s.len()`: a property called like a method gives "`.len` is a property, drop the `()` (`s.len`)"; "" otherwise.
 rule _prop_call_hint(prog ast.ProgramAst, base_id Int, mname Text, args [Int]) Text
-    props = ["len", "is_empty", "is_digits", "is_letters", "is_pass", "is_fail", "is_hold", "is_absent", "trim", "lower", "upper", "words", "lines", "chars", "codes", "char", "first", "last", "min", "max", "sum", "unique", "reversed", "keys", "values", "to_list", "to_set", "floor", "ceil", "abs", "sqrt", "as_text"]
+    props = ["len", "is_empty", "is_digits", "is_letters", "is_pass", "is_fail", "is_hold", "is_absent", "trim", "lower", "upper", "words", "lines", "chars", "codes", "char", "visible", "first", "last", "min", "max", "sum", "unique", "reversed", "keys", "values", "to_list", "to_set", "floor", "ceil", "abs", "sqrt", "as_text"]
     if args.len > 0 or not (mname in props)
         return ""
     end
@@ -14835,6 +14846,7 @@ rule builtin_signatures() [Text]
         "`fs.fake(routes)` -> `fs.Files`",
         "`fs.fake(routes, size)` -> `fs.Files`",
         "`fs.fake_read(routes)` -> `fs.Read`",
+        "`fs.fake_links(routes, links)` -> `fs.Files`",
         "`files.open(p)` -> `Int fails fs.Error`",
         "`files.read_chunk(id, max)` -> `Bytes? fails fs.Error`",
         "`files.read_line(id)` -> `Text? fails fs.Error`",
@@ -14863,6 +14875,8 @@ rule builtin_signatures() [Text]
         "`time.from_ms(ms)` -> `time.DateTime`",
         "`time.iso(dt)` -> `Text`",
         "`rand.fake(seed)` -> `rand.Source`",
+        "`rng.secret_bytes(n)` -> `Bytes`",
+        "`rng.secret_int(lo, hi)` -> `Int`",
         "`rng.int(lo, hi)` -> `Int`",
         "`rng.float()` -> `Float`",
         "`rng.bytes(n)` -> `Bytes`",
@@ -14900,11 +14914,13 @@ rule builtin_signatures() [Text]
         "`client.with_timeout(ms)` -> `http.Client`",
         "`client.with_max_bytes(n)` -> `http.Client`",
         "`client.no_redirects()` -> `http.Client`",
+        "`client.public_only()` -> `http.Client`",
         "`proc.fake(routes)` -> `proc.Runner`",
         "`proc.fake(routes, codes)` -> `proc.Runner`",
         "`runner.run_shell(cmd)` -> `proc.Result fails Text`",
         "`runner.run_args(program, [args], timeout_ms)` -> `proc.Result fails Text`",
         "`runner.with_env(vars)` -> `proc.Runner`",
+        "`runner.with_only_env(vars)` -> `proc.Runner`",
         "`runner.start(program, [args], cwd)` -> `Int`",
         "`runner.start_rw(program, [args], cwd)` -> `Int`",
         "`runner.start_detached(program, [args], cwd)` -> `Text fails Text`",

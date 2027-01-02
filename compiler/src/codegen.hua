@@ -5132,6 +5132,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
             if fname == "trim"
                 return f"hua_text_trim({be})"
             end
+            if fname == "visible"
+                return f"hua_text_visible({be})"
+            end
             if fname == "lower"
                 return f"hua_text_lower({be})"
             end
@@ -5362,6 +5365,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                             end
                             if bname == "fs" and mname == "fake"
                                 return f"hua_fs_fake({_emit_expr(ctx, args[0])})"
+                            end
+                            if bname == "fs" and mname == "fake_links" and args.len == 2
+                                return f"hua_fs_fake_links({_emit_expr(ctx, args[0])}, {_emit_expr(ctx, args[1])})"
                             end
                             if bname == "fs" and mname == "fake_read"
                                 return f"hua_fs_fake_read({_emit_expr(ctx, args[0])})"
@@ -5811,6 +5817,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     if mname == "no_redirects" and args.len == 0 and ctx.prog.exprs[base_id].ty == "http.Client"
                         return f"hua_http_no_redirects({be})"
                     end
+                    if mname == "public_only" and args.len == 0 and ctx.prog.exprs[base_id].ty == "http.Client"
+                        return f"hua_http_public_only({be})"
+                    end
                     if mname == "status" and args.len == 1 and ctx.prog.exprs[base_id].ty == "http.Client"
                         return f"hua_http_status({be}, ({_emit_expr(ctx, args[0])}))"
                     end
@@ -5862,6 +5871,9 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if mname == "with_env" and args.len == 1 and ctx.prog.exprs[base_id].ty == "proc.Runner"
                         return f"hua_proc_with_env({be}, {_emit_expr(ctx, args[0])})"
+                    end
+                    if mname == "with_only_env" and args.len == 1 and ctx.prog.exprs[base_id].ty == "proc.Runner"
+                        return f"hua_proc_with_only_env({be}, {_emit_expr(ctx, args[0])})"
                     end
                     if mname == "read_only" and args.len == 1
                         return f"hua_cap_read_only({be}, {_emit_expr(ctx, args[0])})"
@@ -6030,6 +6042,12 @@ rule _emit_plain(ctx EmitCtx, id Int) Text
                     end
                     if mname == "bytes" and args.len == 1 and ctx.prog.exprs[base_id].ty == "rand.Source"
                         return f"hua_rand_bytes({be}, ({_emit_expr(ctx, args[0])}).as.i)"
+                    end
+                    if mname == "secret_bytes" and args.len == 1 and ctx.prog.exprs[base_id].ty == "rand.Source"
+                        return f"hua_rand_secret_bytes({be}, ({_emit_expr(ctx, args[0])}).as.i)"
+                    end
+                    if mname == "secret_int" and args.len == 2 and ctx.prog.exprs[base_id].ty == "rand.Source"
+                        return f"hua_int(hua_rand_secret_int({be}, ({_emit_expr(ctx, args[0])}).as.i, ({_emit_expr(ctx, args[1])}).as.i))"
                     end
                     if mname == "float" and args.len == 0
                         return f"hua_float(hua_rand_float({be}))"

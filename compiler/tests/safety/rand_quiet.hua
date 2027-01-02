@@ -1,0 +1,16 @@
+// `rand.fake` in a test helper that main never reaches: no warning (the gate runs `check --strict` on this file).
+use rand
+
+rule roll(r rand.Source) Int
+    r.int(1, 6)
+end
+
+rule fixed() Int
+    roll(rand.fake(7))
+end
+
+>> fixed() >= 1
+
+rule main(sys)
+    sys.print(roll(sys.random))
+end

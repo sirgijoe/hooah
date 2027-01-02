@@ -1,0 +1,106 @@
+// Safety features: Text.visible, fs.fake_links and permission bits, http public_only on a fake, proc with_only_env.
+use fs
+use http
+use proc
+
+>> "a\u{1B}[31mb".visible == "a\\u{1B}[31mb"
+>> "x\u{202E}y\u{2066}z\u{200F}".visible == "x\\u{202E}y\\u{2066}z\\u{200F}"
+>> "a\tb\nc\r\nd".visible == "a\tb\nc\r\nd"
+>> "bad\rgood \u{7F}\u{9B}\u{8}".visible == "bad\\u{D}good \\u{7F}\\u{9B}\\u{8}"
+>> "héllo 😀 \u{200D}".visible == "héllo 😀 \u{200D}"
+
+rule disk() fs.Files
+    fs.fake_links({"box/a.txt": "mine", "secret/key": "k3y"}, {"box/out": "../secret/key", "box/in": "a.txt", "box/gone": "nothing", "box/dir": "../secret"})
+end
+
+rule read_or(f fs.Read, p Text) Text
+    when f.read(p)
+        Pass(t) => t
+        Fail(e) => Text(e)
+    end
+end
+
+rule links() Text fails fs.Error
+    f = disk()
+    box = f.within("box")
+    i = f.info("box/out")?
+    g = f.info("box/gone")?
+    a = f"{read_or(f, "box/out")} {read_or(box, "in")} {read_or(box, "out")} {read_or(box, "dir/key")}"
+    b = f"{i.is_link} {i.size} {g.is_link} {f.exists("box/gone")} {f.exists("box/in")}"
+    Pass(f"{a} | {b} | {f.list("box")?.join(",")}")
+end
+
+>> links() == Pass("k3y mine fs.Denied(path: \"out\") fs.Denied(path: \"dir/key\") | true 3 true false true | a.txt,dir,gone,in,out")
+
+// writing through a link changes the file it names; replacing it (write_private) and removing it leave that file alone
+rule through() Text fails fs.Error
+    f = disk()
+    f.write("box/out", "new")?
+    one = f.read("secret/key")?
+    f.write_private("box/out", "mine now")?
+    two = f"{f.read("secret/key")?} {f.read("box/out")?} {f.info("box/out")?.is_link}"
+    f.remove("box/in")?
+    three = f"{f.read("box/a.txt")?} {f.info("box/in").is_pass}"
+    Pass(f"{one} | {two} | {three} | {f.write("box/gone", "x").is_fail} {f.write_new("box/gone", "x").is_fail}")
+end
+
+>> through() == Pass("new | new mine now false | mine false | true true")
+
+rule modes() [Int] fails fs.Error
+    f = fs.fake({"a": "1", "s.sh": "2"})
+    seeded = f.info("a")?.mode
+    f.write_private("k", "3")?
+    f.write("k", "4")?
+    f.make_private("a")?
+    f.make_runnable("s.sh")?
+    f.copy("k", "k2")?
+    f.move("k", "k3")?
+    f.write("new", "5")?
+    f.write("p", "6")?
+    f.replace("p", "a")?
+    f.make_dir("d")?
+    Pass([seeded, f.info("k3")?.mode, f.info("a")?.mode, f.info("s.sh")?.mode, f.info("k2")?.mode, f.info("new")?.mode, f.info("d")?.mode])
+end
+
+>> modes() == Pass([420, 384, 384, 493, 384, 420, 493])
+
+rule fetch(c http.Client, url Text) Text
+    when c.get(url)
+        Pass(r) => f"{r.status} {r.url}"
+        Fail(e) => Text(e)
+    end
+end
+
+rule site(to Text) http.Client
+    http.fake({"http://a.example/": "", "http://b.example/": "b", to: "inner"}, {"http://a.example/": 302}, {"http://a.example/": ["Location: " + to]})
+end
+
+rule refused(to Text) Bool
+    c = site(to)
+    fetch(c, "http://a.example/") == f"200 {to}" and fetch(c.public_only(), "http://a.example/").contains("not a public address")
+end
+
+>> refused("http://127.0.0.1/")
+>> refused("http://169.254.169.254/latest")
+>> refused("http://10.1.2.3/")
+>> refused("http://192.168.0.1/")
+>> refused("http://172.16.0.1/")
+>> refused("http://100.64.0.1/")
+>> refused("http://0.0.0.0/")
+>> refused("http://[::1]/")
+>> refused("http://[fd00::1]/")
+>> refused("http://[fe80::1]/")
+>> refused("http://[::ffff:127.0.0.1]/")
+>> refused("http://2130706433/")
+>> refused("http://localhost/")
+>> refused("http://x.localhost./")
+>> fetch(site("http://b.example/").public_only(), "http://a.example/") == "200 http://b.example/"
+>> fetch(site("http://93.184.216.34/").public_only(), "http://a.example/") == "200 http://93.184.216.34/"
+>> fetch(site("http://[2606:4700::1]/").public_only(), "http://a.example/") == "200 http://[2606:4700::1]/"
+>> fetch(site("http://127.0.0.1/").no_redirects().public_only(), "http://a.example/") == "302 http://a.example/"
+
+rule clean(r proc.Runner) {Text: Text}
+    r.with_env({"A": "1"}).with_only_env({"B": "2"}).with_env({"C": "3"}).env
+end
+
+>> clean(proc.fake({"x": ""})) == {"B": "2", "C": "3"}

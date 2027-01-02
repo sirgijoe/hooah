@@ -159,7 +159,7 @@ else echo "note tls_plugin: sanitizers not available here; skipped"; fi
 
 # 6 the plugin can reach the network only through the net capability: its symbol audit is current and shows no socket, no process, no file API of the program's
 sh tools/plugin_audit.sh plugins/tls --check >"$T/aud" 2>&1 || bad "tls's symbol audit: $(cat "$T/aud")"
-tr -d '\n ' < plugins/tls/plugin.json | grep -q '"needs":\["net"\]' || bad "the tls plugin asks for a capability other than net"
+tr -d '\n ' < plugins/tls/plugin.json | grep -q '"needs":\["net","random"\]' || bad "the tls plugin asks for a capability other than net and random"
 for s in socket connect bind listen accept send recv sendto recvfrom getaddrinfo gethostbyname system popen fork execv posix_spawn getenv open opendir; do
   grep -qx "$s" plugins/tls/native/AUDIT.txt && bad "the tls plugin's C calls $s"
 done

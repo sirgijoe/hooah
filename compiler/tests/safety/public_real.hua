@@ -1,0 +1,22 @@
+// public_only on the real client: refused before anything is sent.
+use http
+
+rule fetch(c http.Client, url Text) Text
+    when c.get(url)
+        Pass(r) => f"{r.status}"
+        Fail(e) => Text(e)
+    end
+end
+
+rule main(sys)
+    sys.print(fetch(sys.http.public_only(), "http://127.0.0.1:1/"))
+    sys.print(fetch(sys.http.public_only(), "http://localhost:1/"))
+    sys.print(fetch(sys.http.public_only(), "http://[::1]:1/"))
+    c = sys.http.public_only()
+    id = c.stream("GET", "http://127.0.0.1:1/", "", {Text: Text}())
+    defer c.close(id)
+    while c.state(id) == "running"
+        _ = c.read(id)
+    end
+    sys.print(c.state(id))
+end

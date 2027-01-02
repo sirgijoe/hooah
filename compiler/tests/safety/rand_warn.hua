@@ -1,0 +1,14 @@
+// `rand.fake` reached from main through a helper: check warns.
+use rand
+
+rule source() rand.Source
+    rand.fake(7)
+end
+
+rule roll(r rand.Source) Int
+    r.int(1, 6)
+end
+
+rule main(sys)
+    sys.print(roll(source()))
+end

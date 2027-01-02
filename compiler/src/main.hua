@@ -282,8 +282,11 @@ rule _manifest_errors(m Manifest, keys [Text], nkeys [Text], folder Text) [Text]
     errs = _native_errors(m, nkeys, errs)
     errs = _data_errors(m, errs)
     each need from m.needs
-        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "event", "env", "keyring", "local", "audio", "mic", "midi", "ui", "action"])
-            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, local, audio, mic, midi, ui, action")
+        if not (need in ["fs", "clock", "rand", "http", "proc", "model", "jobs", "net", "signal", "event", "env", "keyring", "local", "audio", "mic", "midi", "ui", "action", "random"])
+            errs.add(f"needs lists `{need}`; allowed: fs, clock, rand, http, proc, model, jobs, net, signal, event, env, keyring, local, audio, mic, midi, ui, action, random")
+        end
+        if need == "random" and m.kind != "native"
+            errs.add("needs lists `random`, which is for the C code of a native plugin; a Hooah rule takes a `rand.Source` (\"rand\")")
         end
     end
     each rq from m.requires
@@ -1386,7 +1389,8 @@ rule _plugin_errors(mods [ast.LoadedModule], ms [Manifest]) [Text]
             end
         end
         each nd from m.needs
-            if not (nd in used)
+            // `random` is about C code (the symbol audit holds a plugin to it): no rule takes a parameter for it
+            if not (nd in used) and nd != "random"
                 bad.add(f"plugin `{m.name}` lists \"{nd}\" in needs but no rule takes it")
             end
         end
@@ -1534,7 +1538,7 @@ rule _trust(folder Text, files fs.Files, app_dir Text, env_root Text?, out io.Ou
     out.print(f"trusted {m.name} {m.version} in {tpath}")
     out.print(f"note: `{m.name}` is native code. It runs with full access to this machine and your account; its `needs` list does not limit it. Keep this trust only if you trust whoever wrote it.")
     each nd from m.needs
-        what = {"audio": "play sound", "mic": "use the microphone", "midi": "use the MIDI ports", "action": "be handed actions (its Hooah code can then use whatever your program puts in one; its C code is never handed one)"}.get(nd).or("")
+        what = {"random": "ask the system for random bytes", "audio": "play sound", "mic": "use the microphone", "midi": "use the MIDI ports", "action": "be handed actions (its Hooah code can then use whatever your program puts in one; its C code is never handed one)"}.get(nd).or("")
         if what != ""
             out.print(f"note: `{m.name}` asks to {what} (`{nd}` in its needs).")
         end
@@ -4300,6 +4304,88 @@ end
 
 HUA_COMMANDS = ["help", "check", "build", "test", "run", "patch", "pin", "trust", "toolchain", "fmt", "outline", "impact", "context", "fm", "search", "deps", "slice", "rename", "status", "new", "diagnose", "version", "testlist", "mcp", "lsp"]
 
+// `rand.fake` that `main` can reach, through calls and rule values, in any module: one warning per place. Tests stay quiet, since `main` does
+// not reach them. A name is taken for a rule of its module wherever it stands, so this can only warn too often, never too seldom.
+rule _fake_rand_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
+    rules = {Text: Int}()
+    each lm from mods
+        each i from 0..lm.prog.rules.len
+            rules[f"{lm.name}.{lm.prog.rules[i].name}"] = i
+        end
+    end
+    uses = {Text: [Text]}()
+    fakes = {Text: [Int]}()
+    each lm from mods
+        owner = {Int: Text}()
+        each r from lm.prog.rules
+            each ln from r.line..r.end_line + 1
+                owner[ln] = f"{lm.name}.{r.name}"
+            end
+        end
+        each e from lm.prog.exprs
+            at = owner.get(e.line).or("")
+            if at == ""
+                continue
+            end
+            to = ""
+            when e.kind
+                ast.EIdent(nm) => to = f"{lm.name}.{nm}"
+                ast.EField(b, nm) =>
+                    if b < 0 or b >= lm.prog.exprs.len
+                        continue
+                    end
+                    when lm.prog.exprs[b].kind
+                        ast.EIdent(m) =>
+                            to = f"{m}.{nm}"
+                            if to == "rand.fake"
+                                found = fakes.get(at).or([Int]())
+                                found.add(e.line)
+                                fakes[at] = found
+                            end
+                        _ => _ = 0
+                    end
+                _ => _ = 0
+            end
+            if to in rules
+                next = uses.get(at).or([Text]())
+                next.add(to)
+                uses[at] = next
+            end
+        end
+    end
+    out = [Text]()
+    if fakes.len == 0
+        return out
+    end
+    queue = ["entry.main"]
+    seen = {"entry.main"}
+    at = 0
+    while at < queue.len
+        each to from uses.get(queue[at]).or([Text]())
+            if to not in seen
+                seen.add(to)
+                queue.add(to)
+            end
+        end
+        at += 1
+    end
+    each lm from mods
+        fname = _mod_file(lm)
+        if lm.name == "entry"
+            fname = entry_name
+        end
+        each r from lm.prog.rules
+            key = f"{lm.name}.{r.name}"
+            if key in seen
+                each ln from fakes.get(key).or([Int]())
+                    out.add(f"{fname}: line {ln}: warning: `rand.fake` is reachable from `main`: its numbers follow from the seed and can be guessed; draw from `sys.random`, and keep `rand.fake` for tests")
+                end
+            end
+        end
+    end
+    out
+end
+
 // C10: one warning line per local that is assigned but never read (group 14: and per silent no-op, checker.silent_warnings), in the files of the program (not plugins), at most 5 then `(+N more warnings)`.
 rule _all_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
     found = [Text]()
@@ -4327,6 +4413,7 @@ rule _all_warnings(mods [ast.LoadedModule], entry_name Text) [Text]
             end
         end
     end
+    found = found.concat(_fake_rand_warnings(mods, entry_name))
     found.unique   // group 26: a warning found once per pattern of a multi-pattern `when` arm prints once
 end
 

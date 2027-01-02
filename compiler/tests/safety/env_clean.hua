@@ -1,0 +1,32 @@
+rule env_of(r proc.Runner) Text
+    when r.run_args("env", [Text](), 0)
+        Pass(x) => x.stdout.trim
+        Fail(e) => "fail " + e
+    end
+end
+
+rule sh(r proc.Runner) Text
+    when r.run_shell("echo [$HOME] $ONLY")
+        Pass(x) => x.stdout.trim
+        Fail(e) => "fail " + e
+    end
+end
+
+rule bare(r proc.Runner) Text
+    when r.run_args("/usr/bin/env", [Text](), 0)
+        Pass(x) => "[" + x.stdout.trim + "]"
+        Fail(e) => "fail " + e
+    end
+end
+
+rule main(sys)
+    r = sys.proc.with_only_env({"ONLY": "yes", "PATH": "/usr/bin:/bin"})
+    // the shell adds PWD (and SHLVL, _) by itself
+    sys.print(env_of(r))
+    sys.print(sh(r))
+    sys.print(bare(sys.proc.with_only_env({Text: Text}())))
+    id = r.start("env", [Text](), ".")
+    defer r.close(id)
+    line = r.read_line(id)
+    sys.print(line.or("none"))
+end

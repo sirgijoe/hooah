@@ -38,6 +38,7 @@ allow all * strace not installed
 allow macos events the window part (Linux only)
 allow macos events ring_race (no thread sanitizer here)
 allow macos plugin_window Linux only
+allow macos safety no util-linux script
 allow macos sound_caps the audit part (Linux with nm)
 # the suites use the sanitizers on Linux only
 allow macos crypto_plugin sanitizers not available here

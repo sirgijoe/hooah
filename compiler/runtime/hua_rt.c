@@ -498,6 +498,9 @@ static void rt_handles_close_new(void);
 static char hua_test_err[256] = {0};
 static char hua_test_loc[640] = {0};
 
+static bool g_out_tty = false, g_err_tty = false;
+static void term_line(FILE* f, const char* s, bool tty);
+
 void hua_fault(const char* code, const char* msg) {
     if (hua_fuzz_jmp) {
         g_fuzz_faulted = true;
@@ -513,7 +516,8 @@ void hua_fault(const char* code, const char* msg) {
     obs_stack();
 #endif
     fflush(stdout);
-    fprintf(stderr, "fault[%s]: %s\n", code, msg);
+    fprintf(stderr, "fault[%s]: ", code);
+    term_line(stderr, msg, g_err_tty);
     char where[640];
     fault_where(where, sizeof where);
     if (where[0]) fprintf(stderr, "  %s\n", where);
@@ -3933,6 +3937,13 @@ void hua_sys_init(int argc, char** argv) {
 #endif
     g_argc = argc;
     g_argv = argv;
+#ifdef _WIN32
+    g_out_tty = _isatty(_fileno(stdout)) != 0;
+    g_err_tty = _isatty(_fileno(stderr)) != 0;
+#else
+    g_out_tty = isatty(STDOUT_FILENO) != 0;
+    g_err_tty = isatty(STDERR_FILENO) != 0;
+#endif
 #ifndef _WIN32
     /* A write past the file-size limit must answer an error, not end the program (B98). A handler, not SIG_IGN: exec puts a
        caught signal back to its default, so every program started from here gets the default. Already ignored: left so. */
@@ -3997,6 +4008,43 @@ HuaVal hua_sys_args(void) {
     return list;
 }
 
+/* Outside text on a terminal: a control or text-direction character is shown as \u{..}, so it cannot move the cursor, recolour, retitle or
+   reorder what is read. Tab, newline and the CR of CR LF pass. Only a terminal: a pipe or a file gets the bytes as they are. */
+static void sb_visible(SB* out, const char* text) {
+    const unsigned char* s = (const unsigned char*)text;
+    for (size_t i = 0; s[i]; ) {
+        unsigned c = s[i];
+        size_t n = 1;
+        bool hide = (c < 0x20 && c != '\n' && c != '\t' && !(c == '\r' && s[i + 1] == '\n')) || c == 0x7F;
+        if (c == 0xC2 && s[i + 1] >= 0x80 && s[i + 1] <= 0x9F) { c = s[i + 1]; n = 2; hide = true; }   /* C1 */
+        else if (c == 0xD8 && s[i + 1] == 0x9C) { c = 0x61C; n = 2; hide = true; }
+        else if (c == 0xE2 && (s[i + 1] == 0x80 || s[i + 1] == 0x81) && s[i + 2]) {
+            unsigned u = 0x2000u + (unsigned)((s[i + 1] & 0x3F) << 6) + (s[i + 2] & 0x3F);
+            if (u == 0x200E || u == 0x200F || (u >= 0x202A && u <= 0x202E) || (u >= 0x2066 && u <= 0x2069)) { c = u; n = 3; hide = true; }
+        }
+        if (hide) { char b[16]; snprintf(b, sizeof b, "\\u{%X}", c); sb_str(out, b); }
+        else sb_append(out, (const char*)s + i, n);
+        i += n;
+    }
+}
+
+HuaVal hua_text_visible(HuaVal t) {
+    SB out = {0};
+    sb_visible(&out, t.tag == HUA_TEXT && t.as.t ? t.as.t : "");
+    HuaVal r = hua_text(out.buf ? out.buf : "");
+    xfree(out.buf);
+    return r;
+}
+
+/* the text and a newline, in one write (stderr has no buffer, and fprintf there wrote each character by itself on Windows) */
+static void term_line(FILE* f, const char* s, bool tty) {
+    SB out = {0};
+    if (tty) sb_visible(&out, s); else sb_str(&out, s);
+    sb_append(&out, "\n", 1);
+    fwrite(out.buf, 1, out.len, f);
+    xfree(out.buf);
+}
+
 void hua_sys_print(HuaVal v) {
     if (v.tag == HUA_LIST) {
         bool all_text = true;
@@ -4005,14 +4053,14 @@ void hua_sys_print(HuaVal v) {
         }
         if (all_text) {
             for (int64_t i = 0; i < v.as.l->len; i++) {
-                printf("%s\n", v.as.l->items[i].as.t);
+                term_line(stdout, v.as.l->items[i].as.t, g_out_tty);
             }
             out_sent();
             return;
         }
     }
     HuaVal s = hua_to_text(v);
-    printf("%s\n", s.as.t);
+    term_line(stdout, s.as.t, g_out_tty);
     out_sent();
 }
 
@@ -4028,12 +4076,7 @@ void hua_sys_exit(HuaVal code) {
 
 void hua_sys_warn(HuaVal v) {
     HuaVal s = hua_to_text(v);
-    size_t n = strlen(s.as.t);
-    char* line = (char*)xmalloc(n + 1);   /* the line in one write: stderr has no buffer, and fprintf there wrote each character by itself on Windows */
-    memcpy(line, s.as.t, n);
-    line[n] = '\n';
-    fwrite(line, 1, n + 1, stderr);
-    xfree(line);
+    term_line(stderr, s.as.t, g_err_tty);
 }
 
 /* Everything from here to the end of the file. `sz` is what the system says it holds and is only a first guess: /proc and /sys report 0
@@ -4611,7 +4654,9 @@ HuaVal hua_cap_warned(HuaVal cap) {
    a trailing slash means "must be a folder". A path that climbs above the start folder never exists. */
 #define FFS_SEP(c) ((c) == '/' || (c) == '\\')
 
-typedef struct { char* p; bool slash; bool bad; } FfsPath;
+typedef struct { char* p; bool slash; bool bad;
+    bool above;
+} FfsPath;
 
 static bool ffs_root(const char* c) { return c[0] == '\0' || (c[0] == '/' && c[1] == '\0'); }
 
@@ -4636,11 +4681,24 @@ static bool ffs_dir(HuaVal mp, const char* c) {
 
 static bool ffs_file(HuaVal mp, const char* c) { return !ffs_root(c) && ffs_has_key(mp, c); }
 
+/* A link of fs.fake_links is a file whose value is a record holding its target. ffs_canon follows every link of a path; with g_ffs_self the
+   last name stays what it is (info, remove, move and the like act on the link). A link to nothing, or a loop, is `bad` and `p` says where it
+   would lead. `above`: the path or a link climbed over the top of the disk. */
+static char* ffs_parent(const char* c);
+static char* ffs_cat3(const char* a, const char* b, const char* c);
+static bool g_ffs_self = false;
+static int g_ffs_depth = 0;
+static bool ffs_is_link(HuaVal mp, const char* c) {
+    if (!ffs_file(mp, c)) return false;
+    return hua_map_get(mp, hua_text(c)).as.opt.inner->tag == HUA_DATA;
+}
+
 static FfsPath ffs_canon(HuaVal mp, const char* raw, bool check_dd) {
     FfsPath r;
     size_t n = strlen(raw);
     r.slash = n > 0 && FFS_SEP(raw[n - 1]);
     r.bad = (n == 0);
+    r.above = false;
     char* acc = (char*)xmalloc(n + 2);
     size_t al = 0;
     acc[0] = '\0';
@@ -4654,7 +4712,7 @@ static FfsPath ffs_canon(HuaVal mp, const char* raw, bool check_dd) {
         size_t cl = (size_t)(p - st);
         if (cl == 1 && st[0] == '.') continue;
         if (cl == 2 && st[0] == '.' && st[1] == '.') {
-            if (al == 0) { r.bad = true; continue; }
+            if (al == 0) { r.bad = r.above = true; continue; }
             if (al == 1 && acc[0] == '/') continue;
             if (check_dd && !ffs_dir(mp, acc)) r.bad = true;
             long i = (long)al - 1;
@@ -4667,8 +4725,39 @@ static FfsPath ffs_canon(HuaVal mp, const char* raw, bool check_dd) {
         memcpy(acc + al, st, cl);
         al += cl;
         acc[al] = '\0';
+        const char* rest = p;
+        while (FFS_SEP(*rest)) rest++;
+        if ((*rest || r.slash || !g_ffs_self) && ffs_is_link(mp, acc)) {
+            const char* to = hua_field_get(*hua_map_get(mp, hua_text(acc)).as.opt.inner, "target").as.t;
+            char* par = ffs_parent(acc);
+            char* full = (FFS_SEP(to[0]) || !par[0]) ? xstrdup(to) : ffs_cat3(par, "/", to);
+            bool self = g_ffs_self;
+            g_ffs_self = false;
+            FfsPath t = { NULL, false, true, false };
+            if (g_ffs_depth < 40) { g_ffs_depth++; t = ffs_canon(mp, full, false); g_ffs_depth--; }
+            g_ffs_self = self;
+            if (t.bad || (!ffs_dir(mp, t.p) && !ffs_file(mp, t.p))) r.bad = true;
+            r.above = r.above || t.above;
+            if (t.p) {
+                al = strlen(t.p);
+                char* na = (char*)xmalloc(al + n + 2);
+                memcpy(na, t.p, al + 1);
+                xfree(acc);
+                xfree(t.p);
+                acc = na;
+            }
+            xfree(full);
+            xfree(par);
+        }
     }
     r.p = acc;
+    return r;
+}
+
+static FfsPath ffs_canon_self(HuaVal mp, const char* raw) {
+    g_ffs_self = true;
+    FfsPath r = ffs_canon(mp, raw, true);
+    g_ffs_self = false;
     return r;
 }
 
@@ -4757,8 +4846,33 @@ static int64_t ffs_mtime(HuaVal mp, const char* c) {
     return t;
 }
 
+/* Permission bits of the fake disk, kept with the stamps under "//mode:<key>"; without one a file is 0644 and a folder 0755. */
+static int ffs_mode_set(HuaVal mp, const char* c) {   /* -1: none */
+    char* k = ffs_cat3("//mode:", c, "");
+    HuaVal sm = ffs_stamps(mp);
+    HuaVal o = hua_map_get(sm, hua_text(k));
+    int m = o.as.opt.has ? (int)o.as.opt.inner->as.i : -1;
+    hua_drop(sm);
+    xfree(k);
+    return m;
+}
+static int ffs_mode(HuaVal mp, const char* c) {
+    int m = ffs_mode_set(mp, c);
+    return m >= 0 ? m : (c[0] && c[strlen(c) - 1] == '/') ? 0755 : 0644;
+}
+static void ffs_put_mode(HuaVal* mpp, const char* c, int m) {   /* m < 0 removes it */
+    char* k = ffs_cat3("//mode:", c, "");
+    HuaVal sm = ffs_stamps(*mpp);
+    if (m >= 0) hua_map_set(&sm, hua_text(k), hua_int(m));
+    else if (hua_map_get(sm, hua_text(k)).as.opt.has) hua_map_remove(&sm, hua_text(k));
+    hua_map_set(mpp, hua_text(""), sm);
+    hua_drop(sm);
+    xfree(k);
+}
+
 /* t <= 0 removes the stamp of c; the counter itself is the entry "" of the stamp map */
 static void ffs_set_stamp(HuaVal* mpp, const char* c, int64_t t) {
+    if (t <= 0) ffs_put_mode(mpp, c, -1);
     HuaVal sm = ffs_stamps(*mpp);
     if (t > 0) hua_map_set(&sm, hua_text(c), hua_int(t));
     else if (hua_map_get(sm, hua_text(c)).as.opt.has) hua_map_remove(&sm, hua_text(c));
@@ -4844,6 +4958,35 @@ HuaVal hua_fs_fake_sized(HuaVal files, HuaVal size) {
     return v;
 }
 
+/* fs.fake_links(files, links): fs.fake(files) with symbolic links {link path: target}; a relative target counts from the link's folder. */
+HuaVal hua_fs_fake_links(HuaVal files, HuaVal links) {
+    HuaVal v = hua_fs_fake(files);
+    HuaVal* mpp = v.as.cap->fake_files;
+    HuaVal ks = hua_map_keys(links);
+    for (int64_t i = 0; i < ks.as.l->len; i++) {
+        FfsPath c = ffs_canon(*mpp, ks.as.l->items[i].as.t, false);
+        if (c.bad || c.slash || ffs_root(c.p) || ffs_dir(*mpp, c.p) || ffs_file(*mpp, c.p)) hua_fault("R814", "fs.fake_links: a link needs a free file name");
+        char* par = ffs_parent(c.p);
+        if (!ffs_mkdirs(mpp, par, true)) hua_fault("R814", "fs.fake_links: a file is in the way of a link");
+        const char* fn[1] = { "target" };
+        HuaVal fv[1] = { *hua_map_get(links, ks.as.l->items[i]).as.opt.inner };
+        hua_map_set(mpp, hua_text(c.p), hua_data("fs.Link", 0, 1, fn, fv, NULL));
+        xfree(par);
+        xfree(c.p);
+    }
+    return v;
+}
+
+/* a limited fake capability may not be led out of its folder by a link */
+static bool ffs_leads_out(HuaVal mp, const char* root, const char* full) {
+    FfsPath r = ffs_canon(mp, root, false), f = ffs_canon(mp, full, false);
+    size_t n = strlen(r.p);
+    bool out = f.above || (n == 0 ? f.p[0] == '/' : strncmp(f.p, r.p, n) != 0 || (f.p[n] != '\0' && f.p[n] != '/' && r.p[n - 1] != '/'));
+    xfree(r.p);
+    xfree(f.p);
+    return out;
+}
+
 static HuaVal ffs_fail_path(const char* tag, HuaVal path) {
     HuaVal fv[1] = { path };
     const char* fn[1] = { "path" };
@@ -4898,6 +5041,12 @@ static HuaVal ffs_write(HuaVal* mpp, const char* full, HuaVal content, HuaVal or
         xfree(par);
     }
     bool full_disk = ok && !ffs_fits(*mpp, c.p, ffs_len(content));
+    if (c.bad) {
+        FfsPath l = ffs_canon_self(*mpp, full);
+        bool link = !l.bad && ffs_is_link(*mpp, l.p);
+        xfree(l.p);
+        if (link) { xfree(c.p); return ffs_failed(orig, "it is a link to a file that does not exist"); }
+    }
     if (ok && !full_disk) { hua_map_set(mpp, hua_text(c.p), content); ffs_stamp(mpp, c.p); }
     xfree(c.p);
     if (full_disk) return ffs_failed(orig, FFS_FULL_WHY);
@@ -4971,7 +5120,7 @@ static HuaVal ffs_make_dir(HuaVal* mpp, const char* full, HuaVal orig) {
 static void fw_renamed(HuaVal* mpp, const char* from, const char* to);
 
 static HuaVal ffs_remove(HuaVal* mpp, const char* full, HuaVal orig) {
-    FfsPath c = ffs_canon(*mpp, full, true);
+    FfsPath c = ffs_canon_self(*mpp, full);
     HuaVal r;
     const char* why = "cannot remove (in use, protected, or a folder that is not empty)";
     if (c.bad) r = ffs_fail_path("fs.NotFound", orig);
@@ -4999,10 +5148,13 @@ static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
         if (strcmp(s, d) != 0) { fw_renamed(mpp, d, NULL); fw_renamed(mpp, s, d); }
         HuaVal val = *hua_map_get(*mpp, hua_text(s)).as.opt.inner;
         int64_t st = ffs_mtime(*mpp, s);
+        int m = ffs_mode_set(*mpp, s);
+        if (m < 0) m = ffs_mode_set(*mpp, d);
         hua_map_remove(mpp, hua_text(s));
         hua_map_set(mpp, hua_text(d), val);
         ffs_set_stamp(mpp, s, 0);
         ffs_set_stamp(mpp, d, st);
+        ffs_put_mode(mpp, d, m);
         return;
     }
     char* spre = ffs_marker(s);
@@ -5017,12 +5169,14 @@ static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
         const char* k = keys.as.l->items[i].as.t;
         HuaVal val = *hua_map_get(*mpp, hua_text(k)).as.opt.inner;
         int64_t st = ffs_mtime(*mpp, k);
+        int m = ffs_mode_set(*mpp, k);
         hua_map_remove(mpp, hua_text(k));
         char* nk = ffs_cat3(d, "/", k + sl);
         fw_renamed(mpp, k, nk);
         hua_map_set(mpp, hua_text(nk), val);
         ffs_set_stamp(mpp, k, 0);
         ffs_set_stamp(mpp, nk, st);
+        ffs_put_mode(mpp, nk, m);
         xfree(nk);
     }
     ffs_put_marker(mpp, d);
@@ -5031,8 +5185,8 @@ static void ffs_rename(HuaVal* mpp, const char* s, const char* d, bool is_dir) {
 
 /* replace: also a file already at d is replaced (never a folder). move: nothing is replaced. */
 static HuaVal ffs_move(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal orig, bool replace) {
-    FfsPath s = ffs_canon(*mpp, sfull, true);
-    FfsPath d = ffs_canon(*mpp, dfull, true);
+    FfsPath s = ffs_canon_self(*mpp, sfull);
+    FfsPath d = ffs_canon_self(*mpp, dfull);
     HuaVal r = hua_pass(hua_nothing());
     bool s_file = !s.bad && ffs_file(*mpp, s.p);
     bool s_dir = !s.bad && ffs_dir(*mpp, s.p);
@@ -5351,7 +5505,7 @@ static HuaVal join_rel_try(const char* root, const char* rel, bool fake, bool* d
     if (rel_leaves_root(rel)) { if (below) xfree(below); *denied = true; return hua_text(""); }
     HuaVal full = hua_path_join(hua_text(root), hua_text(rel));
     if (below) xfree(below);
-    if (fake) return full;   /* a fake disk has no links, and what is on the real one does not matter to it */
+    if (fake) return full;   /* cap_join follows the fake disk's own links; what is on the real one does not matter to it */
 #ifndef _WIN32
     {
         char rr[4096], rf[4096], parent[4096];
@@ -5384,7 +5538,12 @@ static HuaVal join_rel_try(const char* root, const char* rel, bool fake, bool* d
 /* the capability's own root, or a root that nothing is inside (a read_only("../x") that left its folder) */
 static HuaVal cap_join(HuaVal cap, const char* rel, bool* denied) {
     if (cap.as.cap->deny_all) { *denied = true; return hua_text(""); }
-    return join_rel_try(cap.as.cap->root_dir, rel, cap.as.cap->fake_files != NULL, denied);
+    HuaVal full = join_rel_try(cap.as.cap->root_dir, rel, cap.as.cap->fake_files != NULL, denied);
+    if (!*denied && cap.as.cap->fake_files && cap.as.cap->limited && ffs_leads_out(*cap.as.cap->fake_files, cap.as.cap->root_dir, full.as.t)) {
+        *denied = true;
+        return hua_text("");
+    }
+    return full;
 }
 
 #ifdef _WIN32
@@ -5400,7 +5559,7 @@ typedef int Dh;
 /* a place: a name in an open folder ("." is the folder itself). slash: the path ended in a separator, so only a folder fits. via_link: the
    last name was reached through a link. */
 typedef struct { Dh dir; char* name; bool slash, via_link; } CfAt;
-typedef struct { bool there, dir, link, regular; int64_t size, ms; } CfSt;
+typedef struct { bool there, dir, link, regular; int64_t size, ms, mode; } CfSt;
 typedef enum { CF_FOLLOW, CF_SELF, CF_NOLINK } CfHow;   /* a link as the last name: walk it, or stop at the link itself; CF_NOLINK refuses every link */
 typedef enum { CF_R, CF_W, CF_A, CF_NEW } CfMode;
 #define CF_OUT 1     /* the path leads out of the folder */
@@ -7501,6 +7660,14 @@ HuaVal hua_rand_shuffled(HuaVal cap, HuaVal list) {
     }
     return out;
 }
+
+/* rng.secret_bytes / secret_int: the operating system's random source or a fault, never rand.fake's guessable stream. */
+static void rand_secret(HuaVal cap) {
+    if (!cap.as.cap->rng_real)
+        hua_fault("R811", "a secret needs the operating system's random source (sys.random); this source is rand.fake, whose numbers can be guessed");
+}
+HuaVal hua_rand_secret_bytes(HuaVal cap, int64_t n) { rand_secret(cap); return hua_rand_bytes(cap, n); }
+int64_t hua_rand_secret_int(HuaVal cap, int64_t lo, int64_t hi) { rand_secret(cap); return hua_rand_int(cap, lo, hi); }
 
 HuaVal hua_sys_model(void) {
     return make_cap(CAP_MODEL);
@@ -13081,6 +13248,12 @@ static int64_t proc_fake_code(HuaVal cap, HuaVal key) {
     return (o.as.opt.has && o.as.opt.inner->tag == HUA_INT) ? o.as.opt.inner->as.i : 0;
 }
 
+static void hua_map_set_all(HuaVal* into, HuaVal from) {
+    if (from.tag != HUA_MAP) return;
+    HuaVal ks = hua_map_keys(from);
+    for (int64_t i = 0; i < ks.as.l->len; i++) hua_map_set(into, ks.as.l->items[i], *hua_map_get(from, ks.as.l->items[i]).as.opt.inner);
+}
+
 /* ---- proc.Runner.with_env({name: value}): a narrowed runner whose children get the parent's environment plus these names.
    Overrides pile up (r.with_env(a).with_env(b) has both, the later one wins). A fake runner keeps its routes and records the
    names (runner.env), nothing is launched. A name that is empty or holds "=" makes every call on that runner fail
@@ -13108,6 +13281,17 @@ HuaVal hua_proc_with_env(HuaVal cap, HuaVal over) {
         }
     }
     v.as.cap->proc_env = make_cap_box(merged);
+    v.as.cap->proc_env_only = cap.tag == HUA_CAP && cap.as.cap->proc_env_only;
+    return v;
+}
+
+/* runner.with_only_env(vars): the child's environment is exactly these names; nothing of the parent's is passed on. */
+HuaVal hua_proc_with_only_env(HuaVal cap, HuaVal only) {
+    HuaVal v = hua_proc_with_env(cap, hua_nothing());
+    v.as.cap->proc_env_only = true;
+    HuaVal ks = hua_map_keys(*v.as.cap->proc_env);   /* what an earlier with_env added goes too */
+    for (int64_t i = 0; i < ks.as.l->len; i++) hua_map_remove(v.as.cap->proc_env, ks.as.l->items[i]);
+    hua_map_set_all(v.as.cap->proc_env, only);
     return v;
 }
 
@@ -13118,7 +13302,7 @@ HuaVal hua_proc_env(HuaVal cap) {
 }
 
 static bool proc_has_env(HuaVal cap) {
-    return cap.tag == HUA_CAP && cap.as.cap->proc_env && cap.as.cap->proc_env->as.m->len > 0;
+    return cap.tag == HUA_CAP && cap.as.cap->proc_env && (cap.as.cap->proc_env->as.m->len > 0 || cap.as.cap->proc_env_only);
 }
 
 static bool proc_env_bad(HuaVal cap) {
@@ -13143,7 +13327,7 @@ static wchar_t* proc_env_block(HuaVal cap) {
     size_t cnt = 0, capn = 64;
     wchar_t** ent = (wchar_t**)xmalloc(capn * sizeof(wchar_t*));
     LPWCH env = GetEnvironmentStringsW();
-    for (LPWCH p = env; p && *p; p += wcslen(p) + 1) {
+    for (LPWCH p = env; !cap.as.cap->proc_env_only && p && *p; p += wcslen(p) + 1) {
         const wchar_t* eq = wcschr(p[0] == L'=' ? p + 1 : p, L'=');
         size_t nl = eq ? (size_t)(eq - p) : wcslen(p);
         bool replaced = false;
@@ -13171,12 +13355,13 @@ static wchar_t* proc_env_block(HuaVal cap) {
         xfree(kv.buf);
     }
     qsort(ent, cnt, sizeof(wchar_t*), proc_env_cmp);
-    size_t total = 1;
+    size_t total = cnt ? 1 : 2;   /* an empty block is two NULs */
     for (size_t i = 0; i < cnt; i++) total += wcslen(ent[i]) + 1;
     wchar_t* blk = (wchar_t*)xmalloc(total * sizeof(wchar_t));
     size_t at = 0;
     for (size_t i = 0; i < cnt; i++) { size_t l = wcslen(ent[i]) + 1; memcpy(blk + at, ent[i], l * sizeof(wchar_t)); at += l; xfree(ent[i]); }
     blk[at] = 0;
+    if (!cnt) blk[1] = 0;
     xfree(ent);
     return blk;
 }
@@ -13191,7 +13376,7 @@ static char** proc_envp(HuaVal cap) {
     for (char** e = environ; e && *e; e++) n++;
     char** out = (char**)xmalloc((n + (size_t)ks.as.l->len + 1) * sizeof(char*));
     size_t k = 0;
-    for (char** e = environ; e && *e; e++) {
+    for (char** e = environ; !cap.as.cap->proc_env_only && e && *e; e++) {
         const char* eq = strchr(*e, '=');
         size_t nl = eq ? (size_t)(eq - *e) : strlen(*e);
         bool replaced = false;
@@ -19627,10 +19812,10 @@ static HuaVal zfake_zip(HuaVal cap, HuaVal dest, HuaVal paths) {
    seeded and never written, 0 for a folder): only the order of two values means something there.
    files.copy(src, dst) -> Nothing fails fs.Error: copies one file's bytes to a new name. Never replaces what is there (Failed
    "the destination already exists"), the folder of dst must exist, a folder as src is refused. UNTESTED-MAC. */
-static HuaVal make_fs_info(int64_t size, int64_t modified, bool is_folder, bool is_link) {
-    const char* fn[4] = { "size", "modified", "is_folder", "is_link" };
-    HuaVal fv[4] = { hua_int(size), hua_int(modified), hua_bool(is_folder), hua_bool(is_link) };
-    return hua_data("fs.Info", 0, 4, fn, fv, NULL);
+static HuaVal make_fs_info(int64_t size, int64_t modified, bool is_folder, bool is_link, int64_t mode) {
+    const char* fn[5] = { "size", "modified", "is_folder", "is_link", "mode" };
+    HuaVal fv[5] = { hua_int(size), hua_int(modified), hua_bool(is_folder), hua_bool(is_link), hua_int(mode) };
+    return hua_data("fs.Info", 0, 5, fn, fv, NULL);
 }
 
 #ifdef _WIN32
@@ -19660,7 +19845,7 @@ static HuaVal real_info(const char* p, HuaVal orig) {
     uint64_t sz = ((uint64_t)fa.nFileSizeHigh << 32) | (uint64_t)fa.nFileSizeLow;
     uint64_t ft = ((uint64_t)fa.ftLastWriteTime.dwHighDateTime << 32) | (uint64_t)fa.ftLastWriteTime.dwLowDateTime;
     int64_t ms = ft >= 116444736000000000ULL ? (int64_t)((ft - 116444736000000000ULL) / 10000ULL) : 0;
-    return hua_pass(make_fs_info(dir ? 0 : (int64_t)sz, ms, dir, lnk));
+    return hua_pass(make_fs_info(dir ? 0 : (int64_t)sz, ms, dir, lnk, 0));
 #else
     struct stat lst;
     bool lnk = (lstat(p, &lst) == 0 && S_ISLNK(lst.st_mode));
@@ -19677,21 +19862,27 @@ static HuaVal real_info(const char* p, HuaVal orig) {
 #else
     int64_t ms = (int64_t)st.st_mtim.tv_sec * 1000 + (int64_t)(st.st_mtim.tv_nsec / 1000000);
 #endif
-    return hua_pass(make_fs_info(dir ? 0 : (int64_t)st.st_size, ms, dir, lnk));
+    return hua_pass(make_fs_info(dir ? 0 : (int64_t)st.st_size, ms, dir, lnk, st.st_mode & 07777));
 #endif
 }
 
 static HuaVal ffs_info(HuaVal* mpp, const char* full, HuaVal orig) {
-    FfsPath c = ffs_canon(*mpp, full, true);
+    FfsPath c = ffs_canon_self(*mpp, full);
+    bool link = !c.bad && !c.slash && ffs_is_link(*mpp, c.p);
+    if (link) {
+        xfree(c.p);
+        c = ffs_canon(*mpp, full, true);
+        if (c.bad) { xfree(c.p); return hua_pass(make_fs_info(0, 0, false, true, 0777)); }   /* a link that leads nowhere */
+    }
     HuaVal r;
     if (c.bad) r = fs_notfound(orig);
-    else if (ffs_dir(*mpp, c.p)) { char* m = ffs_marker(c.p); r = hua_pass(make_fs_info(0, ffs_mtime(*mpp, m), true, false)); xfree(m); }
-    else if (!c.slash && ffs_file(*mpp, c.p)) {
-        HuaVal stored = *hua_map_get(*mpp, hua_text(c.p)).as.opt.inner;
-        int64_t n = 0;
-        if (stored.tag == HUA_BYTES) n = stored.as.y ? stored.as.y->len : 0;
-        else if (stored.tag == HUA_TEXT && stored.as.t) n = (int64_t)strlen(stored.as.t);
-        r = hua_pass(make_fs_info(n, ffs_mtime(*mpp, c.p), false, false));
+    else if (ffs_dir(*mpp, c.p)) {
+        char* m = ffs_marker(c.p);
+        r = hua_pass(make_fs_info(0, ffs_mtime(*mpp, m), true, link, ffs_mode(*mpp, m)));
+        xfree(m);
+    } else if (!c.slash && ffs_file(*mpp, c.p)) {
+        int64_t n = ffs_len(*hua_map_get(*mpp, hua_text(c.p)).as.opt.inner);
+        r = hua_pass(make_fs_info(n, ffs_mtime(*mpp, c.p), false, link, ffs_mode(*mpp, c.p)));
     } else r = fs_notfound(orig);
     xfree(c.p);
     return r;
@@ -19833,7 +20024,7 @@ static HuaVal real_copy(const char* s, const char* d, HuaVal src) {
 
 static HuaVal ffs_copy(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal orig) {
     FfsPath s = ffs_canon(*mpp, sfull, true);
-    FfsPath d = ffs_canon(*mpp, dfull, true);
+    FfsPath d = ffs_canon_self(*mpp, dfull);
     HuaVal r;
     bool s_file = !s.bad && !s.slash && ffs_file(*mpp, s.p);
     bool s_dir = !s.bad && ffs_dir(*mpp, s.p);
@@ -19855,6 +20046,7 @@ static HuaVal ffs_copy(HuaVal* mpp, const char* sfull, const char* dfull, HuaVal
             else {
                 hua_map_set(mpp, hua_text(d.p), val);
                 ffs_stamp(mpp, d.p);
+                ffs_put_mode(mpp, d.p, ffs_mode_set(*mpp, s.p));
                 r = hua_pass(hua_nothing());
             }
         }
@@ -20380,6 +20572,7 @@ static int cf_link(Dh dir, const char* name, char** target) {
 }
 
 static void cf_stat_of(const struct stat* s, CfSt* st) {
+    st->mode = s->st_mode & 07777;
     st->there = true;
     st->dir = S_ISDIR(s->st_mode);
     st->link = S_ISLNK(s->st_mode);
@@ -21088,7 +21281,7 @@ static HuaVal cf_info(HuaVal cap, HuaVal path) {
     (void)to;
 #endif
     if (slash && !st.dir) return fs_notfound(path);
-    return hua_pass(make_fs_info(st.size, st.ms, st.dir, lnk));
+    return hua_pass(make_fs_info(st.size, st.ms, st.dir, lnk, st.mode));
 }
 
 static HuaVal cf_sync(HuaVal cap, HuaVal path) {
@@ -21227,7 +21420,7 @@ HuaVal hua_cap_write_new(HuaVal cap, HuaVal path, HuaVal data) {
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
     if (den) return fs_denied(path);
-    FfsPath c = ffs_canon(*cap.as.cap->fake_files, full.as.t, true);
+    FfsPath c = ffs_canon_self(*cap.as.cap->fake_files, full.as.t);
     bool there = !c.bad && (ffs_file(*cap.as.cap->fake_files, c.p) || ffs_dir(*cap.as.cap->fake_files, c.p));
     xfree(c.p);
     return there ? fs_failed(path, "the destination already exists") : ffs_write(cap.as.cap->fake_files, full.as.t, data, path);
@@ -21239,7 +21432,14 @@ HuaVal hua_cap_write_private(HuaVal cap, HuaVal path, HuaVal data) {
     if (cap.tag != HUA_CAP || !cap.as.cap->fake_files) return cf_write_private(cap, path, data);
     bool den = false;
     HuaVal full = cap_join(cap, path.as.t, &den);
-    return den ? fs_denied(path) : ffs_write(cap.as.cap->fake_files, full.as.t, data, path);
+    if (den) return fs_denied(path);
+    HuaVal* mpp = cap.as.cap->fake_files;
+    FfsPath c = ffs_canon_self(*mpp, full.as.t);
+    if (!c.bad && !c.slash && ffs_is_link(*mpp, c.p)) hua_map_remove(mpp, hua_text(c.p));   /* the link is replaced, not followed */
+    HuaVal r = ffs_write(mpp, full.as.t, data, path);
+    if (r.as.res.ok) ffs_put_mode(mpp, c.p, 0600);
+    xfree(c.p);
+    return r;
 }
 
 /* a fake disk has one user: only the answers are the same */
@@ -21250,9 +21450,15 @@ static HuaVal ffs_set_rights(HuaVal cap, HuaVal path, bool runnable) {
     HuaVal mp = *cap.as.cap->fake_files;
     FfsPath c = ffs_canon(mp, full.as.t, true);
     HuaVal r;
-    if (!c.bad && ffs_dir(mp, c.p)) r = runnable ? fs_failed(path, "it is a folder, not a file") : hua_pass(hua_nothing());
-    else if (!c.bad && !c.slash && ffs_file(mp, c.p)) r = hua_pass(hua_nothing());
-    else r = fs_notfound(path);
+    bool dir = !c.bad && ffs_dir(mp, c.p);
+    if (dir && runnable) r = fs_failed(path, "it is a folder, not a file");
+    else if (dir || (!c.bad && !c.slash && ffs_file(mp, c.p))) {
+        char* key = dir ? ffs_marker(c.p) : xstrdup(c.p);
+        int m = ffs_mode(mp, key);
+        ffs_put_mode(cap.as.cap->fake_files, key, runnable ? m | ((m & 0444) >> 2) : m & 0700);
+        xfree(key);
+        r = hua_pass(hua_nothing());
+    } else r = fs_notfound(path);
     xfree(c.p);
     return r;
 }
@@ -21451,6 +21657,9 @@ static HuaVal ffs_temp(HuaVal cap, HuaVal name, bool folder) {
     hua_drop(sm);
     if (!r.as.res.ok) return r;
     FfsPath c = ffs_canon(*mpp, full.as.t, false);
+    char* key = folder ? ffs_marker(c.p) : xstrdup(c.p);
+    ffs_put_mode(mpp, key, folder ? 0700 : 0600);
+    xfree(key);
     char* mark = ffs_cat3("//temp:", c.p, "");
     sm = ffs_stamps(*mpp);
     hua_map_set(&sm, hua_text("//temp"), hua_int(k));
@@ -22509,6 +22718,45 @@ static int hc_ieq_n(const char* a, const char* b, size_t n) {
     return 1;
 }
 
+/* client.public_only: an address is public when it is not loopback, private, link-local, shared, reserved or multicast. IPv6: global unicast
+   only, and a form that carries an IPv4 address is judged by that address. */
+static bool ip4_is_public(const unsigned char* a) {
+    if (a[0] == 0 || a[0] == 10 || a[0] == 127 || a[0] >= 224) return false;
+    if (a[0] == 100 && (a[1] & 0xC0) == 64) return false;
+    if (a[0] == 169 && a[1] == 254) return false;
+    if (a[0] == 172 && (a[1] & 0xF0) == 16) return false;
+    if (a[0] == 192 && (a[1] == 168 || (a[1] == 0 && (a[2] == 0 || a[2] == 2)) || (a[1] == 88 && a[2] == 99))) return false;
+    if (a[0] == 198 && ((a[1] & 0xFE) == 18 || (a[1] == 51 && a[2] == 100))) return false;
+    if (a[0] == 203 && a[1] == 0 && a[2] == 113) return false;
+    return true;
+}
+static bool ip_is_public(const struct sockaddr* sa) {
+    if (sa->sa_family == AF_INET) return ip4_is_public((const unsigned char*)&((const struct sockaddr_in*)sa)->sin_addr);
+    if (sa->sa_family != AF_INET6) return false;
+    const unsigned char* a = (const unsigned char*)&((const struct sockaddr_in6*)sa)->sin6_addr;
+    static const unsigned char mapped[12] = { 0,0,0,0,0,0,0,0,0,0,0xFF,0xFF }, nat64[12] = { 0,0x64,0xFF,0x9B,0,0,0,0,0,0,0,0 };
+    if (!memcmp(a, mapped, 12) || !memcmp(a, nat64, 12)) return ip4_is_public(a + 12);
+    if ((a[0] & 0xE0) != 0x20) return false;
+    if (a[0] == 0x20 && a[1] == 0x02) return ip4_is_public(a + 2);                                   /* 6to4 */
+    if (a[0] == 0x20 && a[1] == 0x01 && ((a[2] == 0 && a[3] == 0) || (a[2] == 0x0D && a[3] == 0xB8))) return false;   /* Teredo, documentation */
+    if (a[0] == 0x3F && a[1] == 0xFF && (a[2] & 0xF0) == 0) return false;
+    return true;
+}
+/* a fake looks no name up: only an address written as such, and localhost, can be told from the url */
+static bool http_fake_private(const char* host) {
+    size_t n = strlen(host);
+    if (n && host[n - 1] == '.') n--;
+    if (n >= 9 && hc_ieq_n(host + n - 9, "localhost", 9) && (n == 9 || host[n - 10] == '.')) return true;
+    ns_init();
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_flags = AI_NUMERICHOST;
+    if (getaddrinfo(host, NULL, &hints, &res) != 0 || !res) return false;
+    bool no = !ip_is_public(res->ai_addr);
+    freeaddrinfo(res);
+    return no;
+}
+
 /* scheme://host[:port]/path?query */
 static HuaVal hc_target_text(const HcTarget* t) {
     char auth[300]; hc_authority(t, auth, sizeof auth);
@@ -22643,6 +22891,7 @@ typedef struct {
     uint64_t got;
     HttpCap most;
     int stay;                   /* no_redirects: a redirect is an answer like any other */
+    int public_only, refused;   /* public_only; an address was passed over because it is not public */
     char* head; size_t headn;   /* the header lines of the final reply (plain malloc: a stream takes them over), NULL until they are here */
     /* result */
     int failed; int ekind; char ewhy[300];
@@ -23179,6 +23428,11 @@ static int hc_pump(HttpC* c) {
             const char* host = c->via_proxy ? c->phost : c->t.host;
             int port = c->via_proxy ? c->pport : c->t.port;
             char why[160];
+            if (c->public_only && c->via_proxy) {
+                hc_fail(c, HCE_FAILED, "public_only cannot check an address reached through a proxy (unset http_proxy/https_proxy or list the host in no_proxy)");
+                return -1;
+            }
+            c->refused = 0;
             if (ns_resolve(host, port, SOCK_STREAM, false, &c->ai0, why, sizeof why) != 0) {
                 hc_fail(c, HCE_UNREACH, "Could not resolve host: %s", host);
                 return -1;
@@ -23188,9 +23442,14 @@ static int hc_pump(HttpC* c) {
             break;
         }
         case HCS_TRY: {
-            if (!c->ai) { hc_fail(c, HCE_UNREACH, "%s", c->lasterr[0] ? c->lasterr : "Failed to connect"); return -1; }
+            if (!c->ai) {
+                if (c->refused) hc_fail(c, HCE_FAILED, "refused: %s is not a public address", c->t.host);
+                else hc_fail(c, HCE_UNREACH, "%s", c->lasterr[0] ? c->lasterr : "Failed to connect");
+                return -1;
+            }
             struct addrinfo* ai = c->ai;
             c->ai = ai->ai_next;
+            if (c->public_only && !ip_is_public(ai->ai_addr)) { c->refused = 1; break; }
             int fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
             if (fd < 0) { hc_note_connect_err(c, errno); break; }
             ns_tune(fd);
@@ -23408,6 +23667,7 @@ static HuaVal http_native_request(HuaVal cap, const char* mstr, HuaVal url, cons
     c->all_deadline = http_deadline(http_limit_of(cap));
     c->most = http_cap_of(http_max_of(cap), false);
     c->stay = !http_follows(cap);
+    c->public_only = cap.tag == HUA_CAP && cap.as.cap->http_public_only;
     for (;;) {
         int w = hc_pump(c);
         if (w < 0) break;
@@ -23804,6 +24064,7 @@ static HuaVal http_client_like(HuaVal cap) {
     v.as.cap->http_timeout_ms = c->http_timeout_ms;
     v.as.cap->http_max_bytes = c->http_max_bytes;
     v.as.cap->http_no_redirects = c->http_no_redirects;
+    v.as.cap->http_public_only = c->http_public_only;
     return v;
 }
 
@@ -23820,6 +24081,16 @@ HuaVal hua_http_no_redirects(HuaVal cap) {
     v.as.cap->http_no_redirects = true;
     return v;
 }
+
+/* client.public_only: every address connected to, a redirect's too, must be public. */
+HuaVal hua_http_public_only(HuaVal cap) {
+    HuaVal v = http_client_like(cap);
+    v.as.cap->http_public_only = true;
+    return v;
+}
+#ifdef _WIN32
+#define HTTP_NO_PUBLIC "public_only is not supported on Windows yet"
+#endif
 
 /* client.with_max_bytes(n): a reply with a longer body (packed or unpacked) fails; 0 = the default again. */
 HuaVal hua_http_with_max_bytes(HuaVal cap, HuaVal n) {
@@ -23854,6 +24125,12 @@ static HttpFaked http_fake_run(HuaVal cap, HuaVal url) {
     HcTarget t = {0};
     HuaVal at = url;   /* the route asked */
     for (int hop = 0; ; hop++) {
+        HcTarget who = {0};
+        if (cap.as.cap->http_public_only && hc_parse_url(at.as.t, &who) == 0) {
+            bool no = http_fake_private(who.host);
+            hc_target_free(&who);
+            if (no) { r.fail = 2; r.why = hua_text("refused: not a public address"); break; }
+        }
         int ft = http_fake_take(cap, at, &r.body);
         if (ft != 1) {
             r.fail = 1;
@@ -23972,6 +24249,7 @@ HuaVal hua_http_request(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaV
     const char* ustr = (url.tag == HUA_TEXT && url.as.t) ? url.as.t : "";
     if (!ustr[0] || (strncmp(ustr, "http://", 7) != 0 && strncmp(ustr, "https://", 8) != 0)) return HTTP_BAD_URL(url);
 #ifdef _WIN32
+    if (cap.tag == HUA_CAP && cap.as.cap->http_public_only) return HTTP_FAILED(url, HTTP_NO_PUBLIC);
     SB hb = {0};
     const char* no = http_refused(mstr, headers, &hb);
     if (no) { xfree(hb.buf); return HTTP_FAILED(url, no); }
@@ -24214,6 +24492,9 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     if (strncmp(ustr, "http://", 7) != 0 && strncmp(ustr, "https://", 8) != 0) return hua_int(0);
     SB hb = {0};
     const char* no = http_refused(mstr, headers, &hb);
+#ifdef _WIN32
+    if (cap.tag == HUA_CAP && cap.as.cap->http_public_only) no = HTTP_NO_PUBLIC;
+#endif
     s->used = 1;
     if (no) {
         snprintf(s->err, sizeof(s->err), "%s", no);
@@ -24236,7 +24517,7 @@ HuaVal hua_http_stream(HuaVal cap, HuaVal method, HuaVal url, HuaVal body, HuaVa
     {
         HttpC* c = hc_new(mstr, ustr, bstr, strlen(bstr), hb.buf, 1, s, hc_sink_put, hc_sink_reset);
         if (!c) { snprintf(s->err, sizeof(s->err), "the url is not valid"); s->state = 2; }
-        else { c->all_deadline = http_deadline(http_limit_of(cap)); c->most = s->most; c->stay = s->stay; s->hc = c; }
+        else { c->all_deadline = http_deadline(http_limit_of(cap)); c->most = s->most; c->stay = s->stay; c->public_only = cap.tag == HUA_CAP && cap.as.cap->http_public_only; s->hc = c; }
         xfree(hb.buf);
     }
 #endif

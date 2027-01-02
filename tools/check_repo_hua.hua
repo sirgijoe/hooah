@@ -2,7 +2,8 @@
 //   - `reject` and `rejectbuild` fixtures of compiler/tests/MANIFEST.txt, which must fail (tools/run_manifest checks that they do);
 //   - a warning of a `pass` or `probe` fixture whose manifest text quotes that warning (the fixture is about it);
 //   - an error of a `support` file, which another fixture loads and which is no program by itself (its warnings still fail);
-//   - the files of tools/hua_check_exclusions.txt.
+//   - the files of tools/hua_check_exclusions.txt;
+//   - the `rand.fake` warning, and no other, of the files in `_seeded`, which repeat their numbers on purpose.
 // Usage: hua run tools/check_repo_hua.hua [-- <compiler>]
 use fs
 
@@ -74,6 +75,24 @@ end
 
 rule _is_warning(ln Text) Bool
     ln.contains("warning: ")
+end
+
+// Test-data and game programs whose seeded numbers guard nothing.
+rule _seeded() [Text]
+    ["compiler/tests/os_plugins/watch_random.hua", "examples/apps/delve.hua", "examples/benchmarks/log_ledger/app.hua", "plugins/postgres/tests/real_pg.hua", "tools/proof/gen_typed.hua"]
+end
+
+>> _unseeded("a.hua", "x: warning: `rand.fake` is reachable from `main`: ...") == "x: warning: `rand.fake` is reachable from `main`: ..."
+>> _unseeded("tools/proof/gen_typed.hua", "x: warning: `rand.fake` is reachable from `main`: ...\ny: warning: other") == "y: warning: other"
+rule _unseeded(f Text, out Text) Text
+    if f not in _seeded()
+        return out
+    end
+    out.lines.keep(_not_seed_warning).join("\n")
+end
+
+rule _not_seed_warning(ln Text) Bool
+    not ln.contains("warning: `rand.fake` is reachable from `main`")
 end
 
 // Why the check of one file fails, or "".
@@ -197,7 +216,7 @@ rule main(sys) fails Text
             if code != 0 and row.class == "support"
                 parts += 1
             end
-            whys[j.at] = _verdict(row, code, j.out)
+            whys[j.at] = _verdict(row, code, _unseeded(f, j.out))
         end
         if left.len == running.len
             sys.clock.sleep(2)
